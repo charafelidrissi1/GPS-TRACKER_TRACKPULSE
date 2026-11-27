@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.6.3] - 2026-11-27
+
+### Fixed
+
+- Replay page nav had Trip History and Replay in swapped order vs every
+  other page; order is now identical everywhere.
+- Settings/Users static navs were missing the Devices link (it only appeared
+  after auth.js ran, which also duplicated Settings/Users). Devices is now in
+  the static nav and auth.js only adds admin links that are absent.
+
 ## [0.6.2] - 2026-11-27
 
 ### Added

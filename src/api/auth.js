@@ -66,16 +66,24 @@
 
   function addAdminLinks(user) {
     if (user.role !== 'admin') return;
+    const links = [['/devices', 'Devices'], ['/settings', 'Settings'], ['/users', 'Users']];
     const nav = document.querySelector('.nav');
     if (nav) {
-      if (!nav.querySelector('a[href="/settings"]')) {
-        nav.insertAdjacentHTML('beforeend', '<a href="/devices">Devices</a><a href="/settings">Settings</a><a href="/users">Users</a>');
+      // Add only links that are not already in the static nav (no duplicates).
+      for (const [href, label] of links) {
+        if (!nav.querySelector(`a[href="${href}"]`)) {
+          nav.insertAdjacentHTML('beforeend', `<a href="${href}">${label}</a>`);
+        }
       }
       return;
     }
     const header = document.querySelector('body > header');
-    if (header && !header.querySelector('a[href="/settings"]')) {
-      header.insertAdjacentHTML('beforeend', '<a href="/devices">Devices</a><a href="/settings">Settings</a><a href="/users">Users</a>');
+    if (header) {
+      for (const [href, label] of links) {
+        if (!header.querySelector(`a[href="${href}"]`)) {
+          header.insertAdjacentHTML('beforeend', `<a href="${href}">${label}</a>`);
+        }
+      }
     }
   }
 
