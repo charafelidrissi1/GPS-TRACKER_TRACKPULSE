@@ -697,13 +697,15 @@ pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usi
 /// (2-byte) are accepted. The length field does not cover the pad zeros or
 /// the CRC.
 ///
-/// Returns the last record, bytes consumed, and whether the CRC validated.
-/// Callers may still accept structurally-sound packets with a non-standard
-/// CRC, mirroring the lenient Codec 8 Extended path.
+/// Returns the last record plus bytes consumed. The CRC must validate
+/// (CCITT-FALSE or ARC); anything else is rejected without consuming so the
+/// caller can keep resynchronising. This strictness is deliberate: a
+/// structural-only fallback could false-accept on resync garbage and eat
+/// bytes belonging to a packet the lenient path would otherwise recover.
 pub fn parse_avl_packet_genuine(
     buf: &[u8],
     imei: &str,
-) -> Result<(Position, usize, bool), ProtocolError> {
+) -> Result<(Position, usize), ProtocolError> {
     if buf.len() < 9 {
         return Err(ProtocolError::Incomplete);
     }
@@ -731,7 +733,6 @@ pub fn parse_avl_packet_genuine(
         return Err(ProtocolError::MalformedRecord);
     }
 
-    let mut fallback: Option<(Position, usize)> = None;
     let mut last_err = ProtocolError::MalformedRecord;
     // Genuine records have no GPS length prefix; the prefixed layout is
     // still tried in case a unit sends it.
@@ -747,12 +748,17 @@ pub fn parse_avl_packet_genuine(
         // Tail starts right after the counted region: trailing record-count
         // echo, up to 4 zero pad bytes, then the 2-byte CRC. The pad/CRC sit
         // outside the length field, so judge from available bytes: the first
-        // CRC match wins and returns the exact split. Otherwise the largest
-        // feasible pad is kept as a structural fallback (falling short would
-        // leave pad bytes that misframe the next parse; overshooting at most
-        // re-syncs a few bytes). Absence of any feasible pad means the CRC
-        // bytes are still in flight -> Incomplete.
+        // CRC match wins and returns the exact split. A pad length needing
+        // bytes not yet arrived reports Incomplete (the tail may still be in
+        // flight; unacked data is retransmitted, so this always converges).
+        // Longer pads ruled out by a non-zero byte, or a fully present tail
+        // with no CRC match, mean this is not a genuine packet.
         let tail_start = 8 + 2 + used;
+        if 2 + used + 1 > data_len {
+            // Trailer would sit outside the counted region: inconsistent.
+            last_err = ProtocolError::MalformedRecord;
+            continue;
+        }
         if buf.len() < tail_start + 1 {
             return Err(ProtocolError::Incomplete);
         }
@@ -762,10 +768,11 @@ pub fn parse_avl_packet_genuine(
         }
         let region = &buf[8..tail_start + 1]; // codec..trailing-count
         let avail = buf.len() - tail_start;
-        let mut feasible: Option<usize> = None;
+        let mut need_more = false;
         for p in 0..=4usize {
             if avail < 1 + p + 2 {
-                break; // longer pads need bytes not yet arrived
+                need_more = true;
+                break;
             }
             if !buf[tail_start + 1..tail_start + 1 + p]
                 .iter()
@@ -796,38 +803,13 @@ pub fn parse_avl_packet_genuine(
                     satellites: r.satellites,
                     io: r.io.clone(),
                 };
-                return Ok((pos, tail_start + 1 + p + 2, true));
+                return Ok((pos, tail_start + 1 + p + 2));
             }
-            feasible = Some(p);
         }
-        let p = match feasible {
-            Some(p) => p,
-            None => return Err(ProtocolError::Incomplete),
-        };
-        let r = match records.last() {
-            Some(r) => r.clone(),
-            None => continue,
-        };
-        let pos = Position {
-            imei: imei.to_string(),
-            timestamp_ms: r.timestamp_ms,
-            latitude: r.latitude,
-            longitude: r.longitude,
-            altitude: r.altitude,
-            speed: r.speed,
-            angle: r.angle,
-            satellites: r.satellites,
-            io: r.io.clone(),
-        };
-        // Structurally sound but non-standard CRC: keep as fallback.
-        // `consumed` is exact: feasibility guaranteed these bytes arrived.
-        let consumed = tail_start + 1 + p + 2;
-        if fallback.is_none() {
-            fallback = Some((pos, consumed));
+        if need_more {
+            return Err(ProtocolError::Incomplete);
         }
-    }
-    if let Some((pos, consumed)) = fallback {
-        return Ok((pos, consumed, false));
+        last_err = ProtocolError::MalformedRecord;
     }
     Err(last_err)
 }
@@ -960,9 +942,7 @@ mod tests {
     #[test]
     fn genuine_codec8_arc_roundtrip() {
         let (packet, pos) = build_genuine_packet(false, true, 2);
-        let (decoded, consumed, crc_ok) =
-            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
-        assert!(crc_ok);
+        let (decoded, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.imei, pos.imei);
         assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
@@ -978,9 +958,8 @@ mod tests {
     #[test]
     fn genuine_codec8e_ccitt_roundtrip_no_pad() {
         let (packet, pos) = build_genuine_packet(true, false, 0);
-        let (decoded, consumed, crc_ok) =
+        let (decoded, consumed) =
             parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
-        assert!(crc_ok);
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.io.get(&21), Some(&4));
         assert_eq!(decoded.io.get(&66), Some(&14_250));
@@ -1003,9 +982,7 @@ mod tests {
             Err(ProtocolError::Incomplete)
         ));
         // ...but once the rest arrives the same bytes parse exactly.
-        let (decoded, consumed, crc_ok) =
-            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
-        assert!(crc_ok);
+        let (decoded, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
     }
@@ -1020,26 +997,25 @@ mod tests {
             parse_avl_packet_genuine(&packet[..split], &pos.imei),
             Err(ProtocolError::Incomplete)
         ));
-        let (decoded, consumed, crc_ok) =
-            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
-        assert!(crc_ok);
+        let (decoded, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
     }
 
     #[test]
-    fn genuine_structural_accept_with_zero_crc() {
-        // Some firmwares send a zero CRC: framing + counts must still
-        // validate, and the packet is accepted with crc_ok == false.
+    fn genuine_zero_crc_waits_for_more_bytes() {
+        // A zero CRC never validates; with no longer pad ruled in by fresh
+        // bytes, the parser reports Incomplete rather than guessing, so a
+        // truncated tail is never mis-consumed. (Unacked data is
+        // retransmitted by the tracker, so this always converges.)
         let (mut packet, pos) = build_genuine_packet(false, true, 2);
         let n = packet.len();
         packet[n - 2] = 0;
         packet[n - 1] = 0;
-        let (decoded, consumed, crc_ok) =
-            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
-        assert!(!crc_ok);
-        assert_eq!(consumed, packet.len());
-        assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
+        assert!(matches!(
+            parse_avl_packet_genuine(&packet, &pos.imei),
+            Err(ProtocolError::Incomplete)
+        ));
     }
 
     #[test]

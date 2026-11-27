@@ -409,15 +409,8 @@ async fn handle_connection(
                 // frame it, hence the resync garbage without this branch.
                 if !accepted && buf.len() >= 9 && buf.starts_with(&[0, 0, 0, 0, 0]) {
                     match parse_avl_packet_genuine(&buf, &imei) {
-                        Ok((proto_pos, consumed, crc_ok)) => {
+                        Ok((proto_pos, consumed)) => {
                             buf.advance(consumed);
-                            if !crc_ok && !lenient_warned {
-                                eprintln!(
-                                    "[{}] accepted genuine-framed packet with non-standard CRC; continuing",
-                                    imei
-                                );
-                                lenient_warned = true;
-                            }
                             handle_record(
                                 proto_pos, &storage, &tx, &gf_state, &idle_state, &imei,
                                 &mut socket,
