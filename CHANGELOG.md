@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.5.2] - 2026-11-27
+
+### Changed
+
+- Top bar is now fixed (stays visible on scroll) and more elegant on all
+  pages: glass blur, gradient, refined pill nav with glowing active state,
+  gradient brand name. Trip History, Geofences and Events pages upgraded
+  from the minimal 48px header to the full 58px top bar with navigation.
+
 ## [0.5.1] - 2026-11-27
 
 ### Added
