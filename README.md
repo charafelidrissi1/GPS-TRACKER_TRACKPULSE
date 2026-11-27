@@ -41,7 +41,7 @@ from Google Cloud Console is pasted once in Settings → Maps (see
   events. Names are shown across the dashboard, reports, replay, trip history,
   and event log.
 - **Brand logo** — pin mark in the fixed glass top bar on every page; clicking it
-  returns to the homepage. To rebrand, replace one file: `src/api/logo.svg`.
+  returns to the homepage, and shows in the browser tab. To rebrand, replace one file: `src/api/logo.svg`.
 
 ## Quick start
 
@@ -193,5 +193,5 @@ CHANGELOG.md       release history
   variables listed above.
 - Reporting rules and CSV examples: see `docs/REPORTS.md`.
 - Google Maps key setup: see `docs/MAPS.md`.
-- Release history: see `CHANGELOG.md`. Current version: `0.6.1`
+- Release history: see `CHANGELOG.md`. Current version: `0.6.2`
   (`Cargo.toml`).

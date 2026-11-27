@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.6.2] - 2026-11-27
+
+### Added
+
+- Browser tab icon: the logo now appears in the tab via
+  `GET /favicon.ico` (public, SVG) plus `rel="icon"` / apple-touch-icon /
+  theme-color tags on all 11 pages.
+
 ## [0.6.1] - 2026-11-27
 
 ### Fixed

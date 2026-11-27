@@ -178,6 +178,7 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", get(auth::setup_page))
         .route("/auth.js", get(auth::auth_js))
         .route("/logo.svg", get(logo_svg))
+        .route("/favicon.ico", get(favicon))
         .route("/api/auth/status", get(auth::status))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/setup", post(auth::setup))
@@ -427,6 +428,17 @@ async fn logo_svg() -> impl IntoResponse {
         [(
             axum::http::header::CONTENT_TYPE,
             "image/svg+xml; charset=utf-8",
+        )],
+        include_str!("logo.svg"),
+    )
+}
+
+/// Browser tab icon (same mark; modern browsers render SVG favicons).
+async fn favicon() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "image/svg+xml",
         )],
         include_str!("logo.svg"),
     )
