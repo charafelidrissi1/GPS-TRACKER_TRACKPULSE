@@ -86,6 +86,10 @@
     var css = varsCss(':root', BASE_VARS);
     css += varsCss(':root[data-theme="dark"]', THEME_VARS.dark);
     css += varsCss(':root[data-theme="ocean"]', THEME_VARS.ocean);
+    // Map canvases: dark backdrop behind the tiles so a map-style reload
+    // cross-fades instead of flashing white. Light keeps the default.
+    css += ':root[data-theme="dark"] #map,:root[data-theme="dark"] #heatmap-map{background:#0b1220}';
+    css += ':root[data-theme="ocean"] #map,:root[data-theme="ocean"] #heatmap-map{background:#062033}';
     css += surfacesCss('dark', {
       panel2: '#0b1220',
       inputBg: '#0b1220',
@@ -127,8 +131,9 @@
     });
     // Smooth theme switching + lively online dots (elements opt in with
     // class="tp-online-dot").
-    css += 'html[data-theme] body{transition:background-color .3s ease,color .3s ease}';
-    css += 'html[data-theme] .card,html[data-theme] .panel,html[data-theme] .tp-user-menu,html[data-theme] .tp-modal,html[data-theme] .modal,html[data-theme] .table-wrap{transition:background-color .3s ease,border-color .3s ease}';
+    // Smooth cross-fade on every themed surface (colors only — never
+    // transforms, so map markers and animations are untouched).
+    css += 'html[data-theme] body,html[data-theme] body div,html[data-theme] body section,html[data-theme] body header,html[data-theme] body aside,html[data-theme] body main,html[data-theme] body table,html[data-theme] body thead,html[data-theme] body tbody,html[data-theme] body tr,html[data-theme] body th,html[data-theme] body td,html[data-theme] body input,html[data-theme] body select,html[data-theme] body button,html[data-theme] body a{transition:background-color .3s ease,color .3s ease,border-color .3s ease}';
     css += '@keyframes tp-pulse{0%{box-shadow:0 0 0 0 rgba(16,185,129,.55)}70%{box-shadow:0 0 0 9px rgba(16,185,129,0)}100%{box-shadow:0 0 0 0 rgba(16,185,129,0)}}';
     css += '.tp-online-dot{animation:tp-pulse 2.2s ease-out infinite}';
     css += '@media (prefers-reduced-motion: reduce){.tp-online-dot{animation:none}html[data-theme] body{transition:none}}';

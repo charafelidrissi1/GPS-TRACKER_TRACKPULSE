@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.9] - 2026-11-27
+
+### Fixed
+
+- Theme switching no longer flashes white: the theme is applied in `<head>`
+  before first paint (no more light-flash on load), every themed surface
+  cross-fades together, and map canvases keep a dark backdrop while tiles
+  reload on Dark / Ocean.
+
 ## [0.7.8] - 2026-11-27
 
 ### Added
