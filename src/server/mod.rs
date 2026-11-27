@@ -354,8 +354,11 @@ async fn handle_connection(
 
     // ---- Phase 2: AVL data stream ----
     // `lenient_warned` throttles the non-standard-CRC warning to once per
-    // connection so a chatty device does not flood the logs.
+    // connection so a chatty device does not flood the logs. `dump_warned`
+    // does the same for the first unparseable chunk (hex) — invaluable when
+    // a unit changes its dialect in the wild.
     let mut lenient_warned = false;
+    let mut dump_warned = false;
     loop {
         match parse_avl_packet(&buf, &imei) {
             Ok((proto_pos, consumed)) => {
@@ -436,6 +439,16 @@ async fn handle_connection(
                     continue;
                 }
                 eprintln!("[{}] parse error: {:?}; resyncing", imei, e);
+                if !dump_warned {
+                    dump_warned = true;
+                    let n = buf.len().min(96);
+                    let hex: String = buf[..n]
+                        .iter()
+                        .map(|b| format!("{:02x}", b))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    eprintln!("[{}] rejected bytes ({}): {}", imei, n, hex);
+                }
                 if !buf.is_empty() {
                     buf.advance(1);
                 } else {
