@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.6] - 2026-11-27
+
+### Fixed
+
+- Store every record of a multi-record AVL packet instead of only the last
+  one, and ACK the tracker with the record count. Batches (e.g. 19 records
+  per packet) previously collapsed to a single point, leaving sparse
+  straight-line tracks in replay and trip history. New tracks are now dense
+  and follow the road; previously recorded history stays as-is.
+
 ## [0.7.5] - 2026-11-27
 
 ### Fixed

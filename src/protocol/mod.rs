@@ -210,9 +210,10 @@ pub fn build_data_ack(num_records: u8) -> Vec<u8> {
 
 /// Parse a single AVL packet from the front of `buf`.
 ///
-/// Returns the parsed `Position` and the number of bytes consumed from `buf`.
+/// Returns all parsed `Position`s (one per record in the packet) and the
+/// number of bytes consumed from `buf`.
 /// If the buffer is incomplete, returns `Err(ProtocolError::Incomplete)`.
-pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Position, usize), ProtocolError> {
+pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Vec<Position>, usize), ProtocolError> {
     // Need at least preamble + data length
     if buf.len() < 5 {
         return Err(ProtocolError::Incomplete);
@@ -256,9 +257,10 @@ pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Position, usize), Pro
     }
 
     // Parse records (Codec 8 / Codec 8 Extended share everything
-    // except the IO section widths).
+    // except the IO section widths). Every record is returned so callers
+    // can persist the full track, not just the last point of a batch.
     let mut offset = 2; // skip codec + num_records
-    let mut position: Option<Position> = None;
+    let mut positions: Vec<Position> = Vec::new();
 
     for _ in 0..num_records {
         // Need timestamp(8) + priority(1) at minimum
@@ -353,7 +355,7 @@ pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Position, usize), Pro
             }
         }
 
-        position = Some(Position {
+        positions.push(Position {
             imei: imei.to_string(),
             timestamp_ms,
             latitude,
@@ -366,8 +368,10 @@ pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Position, usize), Pro
         });
     }
 
-    let position = position.ok_or(ProtocolError::MalformedRecord)?;
-    Ok((position, total))
+    if positions.is_empty() {
+        return Err(ProtocolError::MalformedRecord);
+    }
+    Ok((positions, total))
 }
 
 /// Upper bound for an IO group element count; larger values indicate a
@@ -584,9 +588,9 @@ fn parse_records_ext(
 ///
 /// Tries the standard layout (GPS length byte) and the no-length-prefix
 /// dialect, with and without the N1/N2 pad quirk and with and without the
-/// 2-byte zero record suffix. Returns the last record
+/// 2-byte zero record suffix. Returns all records
 /// as `Position` plus bytes consumed.
-pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usize), ProtocolError> {
+pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Vec<Position>, usize), ProtocolError> {
     if buf.len() < 5 {
         return Err(ProtocolError::Incomplete);
     }
@@ -660,22 +664,24 @@ pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usi
                 if !ok {
                     continue;
                 }
-                if let Some(r) = records.last() {
-                    return Ok((
-                        Position {
-                            imei: imei.to_string(),
-                            timestamp_ms: r.timestamp_ms,
-                            latitude: r.latitude,
-                            longitude: r.longitude,
-                            altitude: r.altitude,
-                            speed: r.speed,
-                            angle: r.angle,
-                            satellites: r.satellites,
-                            io: r.io.clone(),
-                        },
-                        total,
-                    ));
+                if records.is_empty() {
+                    continue;
                 }
+                let positions = records
+                    .iter()
+                    .map(|r| Position {
+                        imei: imei.to_string(),
+                        timestamp_ms: r.timestamp_ms,
+                        latitude: r.latitude,
+                        longitude: r.longitude,
+                        altitude: r.altitude,
+                        speed: r.speed,
+                        angle: r.angle,
+                        satellites: r.satellites,
+                        io: r.io.clone(),
+                    })
+                    .collect();
+                return Ok((positions, total));
             }
             Err(e) => last_err = e,
         }
@@ -697,7 +703,7 @@ pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usi
 /// (2-byte) are accepted. The length field does not cover the pad zeros or
 /// the CRC.
 ///
-/// Returns the last record plus bytes consumed. The CRC must validate
+/// Returns all records plus bytes consumed. The CRC must validate
 /// (CCITT-FALSE or ARC); anything else is rejected without consuming so the
 /// caller can keep resynchronising. This strictness is deliberate: a
 /// structural-only fallback could false-accept on resync garbage and eat
@@ -705,7 +711,7 @@ pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usi
 pub fn parse_avl_packet_genuine(
     buf: &[u8],
     imei: &str,
-) -> Result<(Position, usize), ProtocolError> {
+) -> Result<(Vec<Position>, usize), ProtocolError> {
     if buf.len() < 9 {
         return Err(ProtocolError::Incomplete);
     }
@@ -786,25 +792,25 @@ pub fn parse_avl_packet_genuine(
                 buf[tail_start + 1 + p + 1],
             ]);
             if crc16_ccitt(region) == stored || crc16_arc(region) == stored {
-                let r = match records.last() {
-                    Some(r) => r.clone(),
-                    None => {
-                        last_err = ProtocolError::MalformedRecord;
-                        continue;
-                    }
-                };
-                let pos = Position {
-                    imei: imei.to_string(),
-                    timestamp_ms: r.timestamp_ms,
-                    latitude: r.latitude,
-                    longitude: r.longitude,
-                    altitude: r.altitude,
-                    speed: r.speed,
-                    angle: r.angle,
-                    satellites: r.satellites,
-                    io: r.io.clone(),
-                };
-                return Ok((pos, tail_start + 1 + p + 2));
+                if records.is_empty() {
+                    last_err = ProtocolError::MalformedRecord;
+                    continue;
+                }
+                let positions = records
+                    .iter()
+                    .map(|r| Position {
+                        imei: imei.to_string(),
+                        timestamp_ms: r.timestamp_ms,
+                        latitude: r.latitude,
+                        longitude: r.longitude,
+                        altitude: r.altitude,
+                        speed: r.speed,
+                        angle: r.angle,
+                        satellites: r.satellites,
+                        io: r.io.clone(),
+                    })
+                    .collect();
+                return Ok((positions, tail_start + 1 + p + 2));
             }
         }
         if need_more {
@@ -843,7 +849,8 @@ mod tests {
         pos.io.insert(201, 30); // fuel level
 
         let packet = encode_codec8_packet(&pos);
-        let (decoded, _) = parse_avl_packet(&packet, &pos.imei).unwrap();
+        let (positions, _) = parse_avl_packet(&packet, &pos.imei).unwrap();
+        let decoded = &positions[0];
 
         assert_eq!(decoded.io.len(), 5);
         assert_eq!(decoded.io.get(&16), Some(&115_488_039));
@@ -867,71 +874,92 @@ mod tests {
     /// record count, zero pad, ARC-or-CCITT CRC) mirroring wild captures:
     /// Codec 8 with no suffix (IMEI 350317170767788), or Codec 8 Extended
     /// with a per-record zero suffix (IMEI 867857031213783).
+    /// `n` records are emitted 1 second apart with drifting latitude.
     fn build_genuine_packet(
         wide: bool,
         use_arc: bool,
         pad: usize,
         rec_suffix: usize,
     ) -> (Vec<u8>, Position) {
-        let mut pos = sample_position();
-        pos.timestamp_ms = 1_795_774_198_000;
-        pos.latitude = 31.9426083;
-        pos.longitude = -6.6073883;
+        let ((packet, pos), _) = build_genuine_packet_n(wide, use_arc, pad, rec_suffix, 1);
+        (packet, pos)
+    }
 
-        let mut rec = bytes::BytesMut::new();
-        rec.put_u64(pos.timestamp_ms);
-        rec.put_u8(0); // priority
-        // No GPS length prefix (genuine layout).
-        rec.put_i32((pos.longitude * 1e7) as i32);
-        rec.put_i32((pos.latitude * 1e7) as i32);
-        rec.put_i16(pos.altitude);
-        rec.put_u16(pos.angle);
-        rec.put_u8(pos.satellites);
-        rec.put_u16(pos.speed);
-        // IO: event id + total, then N1/N2/N4/N8 groups.
-        let mut put_count = |rec: &mut bytes::BytesMut, n: usize| {
+    /// Same as [`build_genuine_packet`], but with `n` records, returning the
+    /// packet, the first position, and every expected position in order.
+    fn build_genuine_packet_n(
+        wide: bool,
+        use_arc: bool,
+        pad: usize,
+        rec_suffix: usize,
+        n: usize,
+    ) -> ((Vec<u8>, Position), Vec<Position>) {
+        assert!(n >= 1 && n <= 255);
+        let mut expected = Vec::new();
+        let mut recs = bytes::BytesMut::new();
+        for i in 0..n {
+            let mut pos = sample_position();
+            pos.timestamp_ms = 1_795_774_198_000 + (i as u64) * 1000;
+            pos.latitude = 31.9426083 + (i as f64) * 0.0001;
+            pos.longitude = -6.6073883;
+            expected.push(pos.clone());
+
+            let mut rec = bytes::BytesMut::new();
+            rec.put_u64(pos.timestamp_ms);
+            rec.put_u8(0); // priority
+            // No GPS length prefix (genuine layout).
+            rec.put_i32((pos.longitude * 1e7) as i32);
+            rec.put_i32((pos.latitude * 1e7) as i32);
+            rec.put_i16(pos.altitude);
+            rec.put_u16(pos.angle);
+            rec.put_u8(pos.satellites);
+            rec.put_u16(pos.speed);
+            // IO: event id + total, then N1/N2/N4/N8 groups.
+            let mut put_count = |rec: &mut bytes::BytesMut, n: usize| {
+                if wide {
+                    rec.put_u16(n as u16);
+                } else {
+                    rec.put_u8(n as u8);
+                }
+            };
+            let mut put_id = |rec: &mut bytes::BytesMut, id: u16| {
+                if wide {
+                    rec.put_u16(id);
+                } else {
+                    rec.put_u8(id as u8);
+                }
+            };
             if wide {
-                rec.put_u16(n as u16);
+                rec.put_u16(0);
             } else {
-                rec.put_u8(n as u8);
+                rec.put_u8(0);
             }
-        };
-        let mut put_id = |rec: &mut bytes::BytesMut, id: u16| {
-            if wide {
-                rec.put_u16(id);
-            } else {
-                rec.put_u8(id as u8);
-            }
-        };
-        if wide {
-            rec.put_u16(0);
-        } else {
-            rec.put_u8(0);
+            put_count(&mut rec, 3);
+            // N1: GSM signal.
+            put_count(&mut rec, 1);
+            put_id(&mut rec, 21);
+            rec.put_u8(4);
+            // N2: external voltage.
+            put_count(&mut rec, 1);
+            put_id(&mut rec, 66);
+            rec.put_u16(14_250);
+            // N4: odometer.
+            put_count(&mut rec, 1);
+            put_id(&mut rec, 16);
+            rec.put_u32(115_488_039);
+            // N8: none.
+            put_count(&mut rec, 0);
+            // Per-record zero suffix (firmware quirk on some units).
+            rec.extend(std::iter::repeat(0u8).take(rec_suffix));
+            recs.extend_from_slice(&rec);
         }
-        put_count(&mut rec, 3);
-        // N1: GSM signal.
-        put_count(&mut rec, 1);
-        put_id(&mut rec, 21);
-        rec.put_u8(4);
-        // N2: external voltage.
-        put_count(&mut rec, 1);
-        put_id(&mut rec, 66);
-        rec.put_u16(14_250);
-        // N4: odometer.
-        put_count(&mut rec, 1);
-        put_id(&mut rec, 16);
-        rec.put_u32(115_488_039);
-        // N8: none.
-        put_count(&mut rec, 0);
-        // Per-record zero suffix (firmware quirk on some units).
-        rec.extend(std::iter::repeat(0u8).take(rec_suffix));
 
         let codec = if wide { CODEC_8_EXT } else { CODEC_8 };
         let mut payload = bytes::BytesMut::new();
         payload.put_u8(codec);
-        payload.put_u8(1); // one record
-        payload.extend_from_slice(&rec);
-        payload.put_u8(1); // trailing record-count echo
+        payload.put_u8(n as u8);
+        payload.extend_from_slice(&recs);
+        payload.put_u8(n as u8); // trailing record-count echo
         let region = payload.to_vec();
         payload.extend(std::iter::repeat(0u8).take(pad));
         let crc = if use_arc {
@@ -941,17 +969,35 @@ mod tests {
         };
         payload.put_u16(crc);
 
+        let first = expected[0].clone();
         let mut packet = bytes::BytesMut::new();
         packet.put_bytes(0, 4); // genuine 4-byte preamble
         packet.put_u32(region.len() as u32); // length covers codec..trailer
         packet.extend_from_slice(&payload);
-        (packet.to_vec(), pos)
+        ((packet.to_vec(), first), expected)
+    }
+
+    #[test]
+    fn genuine_multi_record_batch_returns_every_point() {
+        // The replay fix: a 19-record batch (like the EXPRESS unit sends)
+        // must yield all 19 positions in order, not just the last one.
+        let ((packet, first), expected) = build_genuine_packet_n(false, true, 2, 0, 19);
+        let (positions, consumed) =
+            parse_avl_packet_genuine(&packet, &first.imei).unwrap();
+        assert_eq!(consumed, packet.len());
+        assert_eq!(positions.len(), 19);
+        for (got, want) in positions.iter().zip(expected.iter()) {
+            assert_eq!(got.timestamp_ms, want.timestamp_ms);
+            assert!((got.latitude - want.latitude).abs() < 1e-9);
+            assert_eq!(got.io.get(&16), Some(&115_488_039));
+        }
     }
 
     #[test]
     fn genuine_codec8_arc_roundtrip() {
         let (packet, pos) = build_genuine_packet(false, true, 2, 0);
-        let (decoded, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        let (positions, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        let decoded = &positions[0];
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.imei, pos.imei);
         assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
@@ -967,8 +1013,9 @@ mod tests {
     #[test]
     fn genuine_codec8e_ccitt_roundtrip_no_pad() {
         let (packet, pos) = build_genuine_packet(true, false, 0, 0);
-        let (decoded, consumed) =
+        let (positions, consumed) =
             parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        let decoded = &positions[0];
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.io.get(&21), Some(&4));
         assert_eq!(decoded.io.get(&66), Some(&14_250));
@@ -981,8 +1028,9 @@ mod tests {
         // framing, Codec 8 Extended, no-len GPS, 4 zero bytes after every
         // record, trailing count, 2-byte pad, ARC CRC.
         let (packet, pos) = build_genuine_packet(true, true, 2, 4);
-        let (decoded, consumed) =
+        let (positions, consumed) =
             parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        let decoded = &positions[0];
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
         assert!((decoded.latitude - pos.latitude).abs() < 1e-6);
@@ -1001,8 +1049,10 @@ mod tests {
             "00 00 00 00 00 00 00 3d 8e 01 00 00 01 a2 1d 41 99 00 01 fc 16 43 b6 13 0d e9 52 05 65 00 b2 0b 00 00 00 00 00 06 00 04 00 ef 01 00 01 00 00 02 00 00 71 64 00 02 00 42 2d bf 03 84 00 d6 00 00 00 00 00 00 01 00 00 8b 06",
         ));
         assert_eq!(buf.len(), 73);
-        let (pos, consumed) =
+        let (positions, consumed) =
             parse_avl_packet_genuine(&buf, "867857031213783").unwrap();
+        assert_eq!(positions.len(), 1);
+        let pos = &positions[0];
         assert_eq!(consumed, 73);
         assert_eq!(pos.imei, "867857031213783");
         assert!((pos.latitude - 31.9678802).abs() < 1e-6);
@@ -1029,7 +1079,8 @@ mod tests {
             Err(ProtocolError::Incomplete)
         ));
         // ...but once the rest arrives the same bytes parse exactly.
-        let (decoded, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        let (positions, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        let decoded = &positions[0];
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
     }
@@ -1044,7 +1095,8 @@ mod tests {
             parse_avl_packet_genuine(&packet[..split], &pos.imei),
             Err(ProtocolError::Incomplete)
         ));
-        let (decoded, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        let (positions, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        let decoded = &positions[0];
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
     }
@@ -1074,7 +1126,8 @@ mod tests {
 
         let packet = encode_codec8e_packet(&pos);
         assert_eq!(packet[5], CODEC_8_EXT);
-        let (decoded, consumed) = parse_avl_packet(&packet, &pos.imei).unwrap();
+        let (positions, consumed) = parse_avl_packet(&packet, &pos.imei).unwrap();
+        let decoded = &positions[0];
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.io.len(), 3);
         assert_eq!(decoded.io.get(&16), Some(&115_488_039));
@@ -1121,7 +1174,8 @@ mod tests {
             ProtocolError::CrcMismatch { .. }
         ));
 
-        let (pos, consumed) = parse_avl_packet_lenient(&buf, "867857031213783").unwrap();
+        let (positions, consumed) = parse_avl_packet_lenient(&buf, "867857031213783").unwrap();
+        let pos = &positions[0];
         assert_eq!(consumed, 66); // 1 + 4 + 61, trailing bytes left for resync
         assert_eq!(pos.imei, "867857031213783");
         assert!((pos.latitude - 31.9713802).abs() < 1e-4);
@@ -1146,7 +1200,8 @@ mod tests {
         ));
         assert_eq!(buf.len(), 186);
         // Not asserted on strict (CRC mismatch expected); lenient must parse.
-        let (pos, consumed) = parse_avl_packet_lenient(&buf, "867857031213783").unwrap();
+        let (positions, consumed) = parse_avl_packet_lenient(&buf, "867857031213783").unwrap();
+        let pos = &positions[0];
         assert_eq!(consumed, 182); // 1 + 4 + 177
         // Last of the three records wins, like the strict parser.
         assert!(pos.timestamp_ms > 1_700_000_000_000);
@@ -1181,7 +1236,8 @@ mod tests {
         let pos = sample_position();
         let packet = encode_codec8_packet(&pos);
 
-        let (decoded, consumed) = parse_avl_packet(&packet, &pos.imei).unwrap();
+        let (positions, consumed) = parse_avl_packet(&packet, &pos.imei).unwrap();
+        let decoded = &positions[0];
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.imei, pos.imei);
         assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
