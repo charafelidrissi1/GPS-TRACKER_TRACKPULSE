@@ -164,6 +164,16 @@
               <span class="hint">A device is shown as <b>online</b> for this long after its last position.</span>
             </div>
           </div>
+          <div class="row" style="margin-top:16px">
+            <div class="field">
+              <label for="idle">Idle threshold</label>
+              <div class="control">
+                <input id="idle" type="number" min="5" max="180" step="1" />
+                <span class="unit">min</span>
+              </div>
+              <span class="hint">A new <b>idle</b> alert is recorded when a device is stationary (≤3 km/h) this long. Used for live alerts and Idle reports.</span>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -234,6 +244,7 @@
 const platformName = document.getElementById('platform-name');
 const overspeed = document.getElementById('overspeed');
 const timeout = document.getElementById('timeout');
+const idleInput = document.getElementById('idle');
 const previewName = document.getElementById('preview-name');
 const saveButton = document.getElementById('save');
 const resetButton = document.getElementById('reset');
@@ -265,6 +276,7 @@ function current() {
     platform_name: platformName.value.trim(),
     overspeed_kmh: Number(overspeed.value),
     online_timeout_seconds: Number(timeout.value) * 60,
+    idle_threshold_minutes: Number(idleInput.value),
   };
 }
 
@@ -273,7 +285,8 @@ function setDirty() {
   const value = current();
   const dirty = value.platform_name !== saved.platform_name
     || value.overspeed_kmh !== saved.overspeed_kmh
-    || value.online_timeout_seconds !== saved.online_timeout_seconds;
+    || value.online_timeout_seconds !== saved.online_timeout_seconds
+    || value.idle_threshold_minutes !== saved.idle_threshold_minutes;
   saveNote.textContent = dirty ? 'Unsaved changes' : 'All changes saved';
   saveNote.classList.toggle('dirty', dirty);
   saveButton.disabled = !dirty;
@@ -283,9 +296,11 @@ function setDirty() {
 
 function apply(settings) {
   saved = { ...settings };
+  if (saved.idle_threshold_minutes == null) saved.idle_threshold_minutes = 15;
   platformName.value = settings.platform_name;
   overspeed.value = settings.overspeed_kmh;
   timeout.value = Math.round(settings.online_timeout_seconds / 60);
+  idleInput.value = saved.idle_threshold_minutes;
   previewName.textContent = settings.platform_name;
   saveNote.textContent = 'All changes saved';
   saveNote.classList.remove('dirty');
@@ -309,7 +324,7 @@ async function load() {
   }
 }
 
-[platformName, overspeed, timeout].forEach((input) => {
+[platformName, overspeed, timeout, idleInput].forEach((input) => {
   input.addEventListener('input', setDirty);
 });
 
@@ -332,6 +347,10 @@ saveButton.addEventListener('click', async () => {
   }
   if (!(body.online_timeout_seconds >= 60 && body.online_timeout_seconds <= 86400)) {
     showError('Online timeout must be between 1 and 1440 minutes.');
+    return;
+  }
+  if (!(body.idle_threshold_minutes >= 5 && body.idle_threshold_minutes <= 180)) {
+    showError('Idle threshold must be between 5 and 180 minutes.');
     return;
   }
 

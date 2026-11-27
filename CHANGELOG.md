@@ -2,6 +2,21 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.4.0] - 2026-11-27
+
+### Added
+
+- Speeding heatmap: grid-clustered hotspots (`GET /api/reports/heatmap`,
+  `kind=speeding|all`, `grid` in degrees), `/reports` Heatmap tab with
+  Leaflet map + table, map dashboard toggle (last 7 days), CSV export.
+- Idle alerts: live `idle` / `idle_end` events from the TCP server when a
+  device is stationary (<= 3 km/h) for `idle_threshold_minutes`
+  (Settings, default 15, range 5–180). Historical
+  `GET /api/reports/idle`, Idle tab in `/reports`, summary/daily/fleet
+  `idle_count`, event badges in `/events` and live toasts on `/map`.
+- Speeding runs: `GET /api/reports/speeding` continuous overspeed segments,
+  Speeding tab in `/reports`, `speeding_segments` in summary.
+
 ## [0.3.0] - 2026-11-27
 
 ### Added

@@ -10,26 +10,27 @@ key required.
 - **Teltonika TCP server** — IMEI login, Codec 8 AVL parsing, data ACKs, IO
   telemetry (odometer, fuel level, battery/vehicle voltage, GSM signal).
 - **Live dashboard** — Leaflet + OpenStreetMap, smooth marker updates,
-  online/offline indicators, follow mode, device detail panel, activity feed,
-  and toast notifications.
+  online/offline indicators, follow mode, device detail panel, activity feed
+  (incl. idle alerts), speeding-heatmap toggle, and toast notifications.
 - **GPS Data report** — Traccar-style telemetry table with timestamp, event
   badge, coordinates, speed category, heading, altitude, odometer, fuel,
   batteries, and signal quality.
 - **Fleet reports** — automatic trip detection, stop detection (≥5 min),
-  daily rollups, per-device summary (distance, driving/stopped time,
-  avg/max speed, overspeed count, fuel used), fleet comparison, and
-  one-click CSV export for every tab.
+  speeding runs, idle periods, speeding heatmap, daily rollups, per-device
+  summary (distance, driving/stopped time, avg/max speed, overspeed count,
+  idle count, fuel used), fleet comparison, and one-click CSV export.
 - **Route replay** — animated playback with play/pause, point stepping,
   timeline scrubbing, 0.5×–64× speed, follow mode, and keyboard shortcuts.
 - **Trip history** — draw a device's route for any time range.
 - **Geofences** — draw polygons on the map and receive enter/exit events.
-- **Events** — overspeed, geofence breaches, online/offline, persisted to
-  SQLite and broadcast over WebSocket.
+- **Events** — overspeed, idle / idle-end, geofence breaches,
+  online/offline, persisted to SQLite and broadcast over WebSocket.
 - **Accounts and roles** — real login with Argon2-hashed passwords, HTTP-only
   sessions, first-run admin setup, and `admin` / `viewer` roles. Viewers get
   read-only access to dashboards and reports.
-- **Settings** — admin-configurable platform name, overspeed threshold, and
-  online timeout, applied to live tracker packets without a restart.
+- **Settings** — admin-configurable platform name, overspeed threshold,
+  idle threshold (5–180 min), and online timeout, applied to live tracker
+  packets without a restart.
 - **Device registry** — admins pre-register a tracker's 15-digit IMEI with a
   vehicle name, rename it later, or delete the device with its positions and
   events. Names are shown across the dashboard, reports, replay, trip history,
@@ -92,7 +93,7 @@ instances):
 | GET | `/api/auth/status` | Setup/authentication status |
 | POST | `/api/auth/password` | Change own password (`{current_password, new_password}`) |
 | GET | `/map` | Live fleet dashboard |
-| GET | `/reports` | Fleet reports: trips, stops, daily, fleet, GPS Data + CSV |
+| GET | `/reports` | Fleet reports: trips, stops, speeding, idle, heatmap, daily, fleet, GPS Data + CSV |
 | GET | `/replay` | Route replay |
 | GET | `/tracks` | Trip history |
 | GET | `/geofences` | Geofence editor |
@@ -107,9 +108,12 @@ instances):
 | GET | `/api/stats` | Aggregate platform statistics |
 | GET | `/api/positions?imei=X&limit=N` | Latest positions |
 | GET | `/api/tracks?imei=X&from=&to=&limit=N` | Track trace (epoch ms, `&format=csv` for export) |
-| GET | `/api/reports/summary?imei=X&from=&to=` | Trip summary: distance, driving/stopped, trips/stops, speeding, fuel |
+| GET | `/api/reports/summary?imei=X&from=&to=` | Trip summary: distance, driving/stopped, trips/stops, speeding, idle, fuel |
 | GET | `/api/reports/trips?imei=X&from=&to=` | Detected trips (movement between stops/gaps) |
 | GET | `/api/reports/stops?imei=X&from=&to=` | Detected stops ≥5 min with avg position |
+| GET | `/api/reports/speeding?imei=X&from=&to=` | Continuous overspeed runs over the limit |
+| GET | `/api/reports/idle?imei=X&from=&to=` | Idle periods ≥ idle threshold (`&idle_minutes=`) |
+| GET | `/api/reports/heatmap?imei=&from=&to=&kind=&grid=` | Speeding/all hotspots (`kind=speeding|all`) |
 | GET | `/api/reports/daily?imei=X&from=&to=` | Per-day rollup |
 | GET | `/api/reports/fleet?from=&to=` | All-devices comparison (most-driven first) |
 | GET | `/api/geofences` | List geofences |
@@ -171,11 +175,11 @@ CHANGELOG.md       release history
 ## Notes
 
 - The database and build output are intentionally ignored by git.
-- Overspeed threshold, online timeout, and platform name are managed in the
-  Settings page and stored in SQLite; the defaults are 80 km/h, 5 minutes, and
-  `TrackPulse`.
+- Overspeed threshold, idle threshold, online timeout, and platform name are
+  managed in the Settings page and stored in SQLite; the defaults are 80 km/h,
+  15 min idle, 5 minutes online, and `TrackPulse`.
 - Bind addresses and the database path can be overridden with the environment
   variables listed above.
 - Reporting rules and CSV examples: see `docs/REPORTS.md`.
-- Release history: see `CHANGELOG.md`. Current version: `0.3.0`
+- Release history: see `CHANGELOG.md`. Current version: `0.4.0`
   (`Cargo.toml`).

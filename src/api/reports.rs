@@ -20,6 +20,15 @@ pub struct ReportQuery {
     pub limit: usize,
     #[serde(default)]
     pub format: Option<String>,
+    /// Override idle threshold in minutes (else Settings value).
+    #[serde(default)]
+    pub idle_minutes: Option<i64>,
+    /// Heatmap grid in degrees (default 0.01). Only for /heatmap.
+    #[serde(default)]
+    pub grid: Option<f64>,
+    /// Heatmap kind: `speeding` (default) or `all`.
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 fn default_limit() -> usize {
@@ -75,6 +84,19 @@ fn threshold(state: &AppState) -> u16 {
         .unwrap_or(80)
 }
 
+fn idle_secs(state: &AppState, override_min: Option<i64>) -> i64 {
+    if let Some(m) = override_min {
+        if (5..=180).contains(&m) {
+            return m * 60;
+        }
+    }
+    let storage = state.storage.lock().unwrap();
+    storage
+        .get_settings()
+        .map(|s| s.idle_threshold_minutes * 60)
+        .unwrap_or(reports::DEFAULT_IDLE_SECS)
+}
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
@@ -88,11 +110,18 @@ pub async fn summary(
     };
     let limit = clamp_limit(q.limit);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
-    let s = reports::summarize(&imei, &pts, q.from, q.to, threshold(&state));
+    let s = reports::summarize(
+        &imei,
+        &pts,
+        q.from,
+        q.to,
+        threshold(&state),
+        idle_secs(&state, q.idle_minutes),
+    );
     if is_csv(&q) {
-        let mut out = String::from("imei,points,distance_km,odometer_km,driving_time,stopped_time,trips,stops,max_speed_kmh,avg_moving_kmh,overspeed_count,fuel_used_l\n");
+        let mut out = String::from("imei,points,distance_km,odometer_km,driving_time,stopped_time,trips,stops,max_speed_kmh,avg_moving_kmh,overspeed_count,fuel_used_l,idle_count,idle_time,speeding_segments\n");
         out.push_str(&format!(
-            "{},{},{:.3},{},{},{},{},{},{},{:.1},{},{}\n",
+            "{},{},{:.3},{},{},{},{},{},{},{:.1},{},{},{},{},{}\n",
             s.imei,
             s.points,
             s.distance_km,
@@ -105,6 +134,9 @@ pub async fn summary(
             s.avg_moving_speed_kmh,
             s.overspeed_count,
             s.fuel_used_l.map(|v| format!("{:.2}", v)).unwrap_or_default(),
+            s.idle_count,
+            fmt_secs(s.idle_secs),
+            s.speeding_segments,
         ));
         return csv_response(&format!("summary-{}.csv", imei), out);
     }
@@ -194,12 +226,16 @@ pub async fn daily(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
     };
     let limit = clamp_limit(q.limit);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
-    let rows = reports::daily(&pts, threshold(&state));
+    let rows = reports::daily(
+        &pts,
+        threshold(&state),
+        idle_secs(&state, q.idle_minutes),
+    );
     if is_csv(&q) {
-        let mut out = String::from("date,points,distance_km,driving_time,stopped_time,trips,stops,max_kmh,avg_moving_kmh,overspeed\n");
+        let mut out = String::from("date,points,distance_km,driving_time,stopped_time,trips,stops,max_kmh,avg_moving_kmh,overspeed,idle_count\n");
         for r in &rows {
             out.push_str(&format!(
-                "{},{},{:.3},{},{},{},{},{},{:.1},{}\n",
+                "{},{},{:.3},{},{},{},{},{},{:.1},{},{}\n",
                 r.date,
                 r.points,
                 r.distance_km,
@@ -210,6 +246,7 @@ pub async fn daily(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
                 r.max_speed_kmh,
                 r.avg_moving_speed_kmh,
                 r.overspeed_count,
+                r.idle_count,
             ));
         }
         return csv_response(&format!("daily-{}.csv", imei), out);
@@ -224,6 +261,7 @@ pub async fn daily(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
 pub async fn fleet(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
     let limit = clamp_limit(q.limit);
     let th = threshold(&state);
+    let idle_th = idle_secs(&state, q.idle_minutes);
     // Snapshot device list first to avoid holding the lock while querying tracks.
     let devices: Vec<(String, Option<String>)> = {
         let storage = state.storage.lock().unwrap();
@@ -248,10 +286,11 @@ pub async fn fleet(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
                 stops: 0,
                 max_speed_kmh: 0,
                 overspeed_count: 0,
+                idle_count: 0,
             });
             continue;
         }
-        let s = reports::summarize(&imei, &pts, q.from, q.to, th);
+        let s = reports::summarize(&imei, &pts, q.from, q.to, th, idle_th);
         rows.push(reports::FleetRow {
             imei: s.imei,
             name,
@@ -262,16 +301,17 @@ pub async fn fleet(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
             stops: s.stops_count,
             max_speed_kmh: s.max_speed_kmh,
             overspeed_count: s.overspeed_count,
+            idle_count: s.idle_count,
         });
     }
     // Most-driven first.
     rows.sort_by(|a, b| b.distance_km.partial_cmp(&a.distance_km).unwrap_or(std::cmp::Ordering::Equal));
 
     if is_csv(&q) {
-        let mut out = String::from("imei,name,points,distance_km,driving_time,trips,stops,max_kmh,overspeed\n");
+        let mut out = String::from("imei,name,points,distance_km,driving_time,trips,stops,max_kmh,overspeed,idle_count\n");
         for r in &rows {
             out.push_str(&format!(
-                "{},{},{},{:.3},{},{},{},{},{}\n",
+                "{},{},{},{:.3},{},{},{},{},{},{}\n",
                 r.imei,
                 r.name.clone().unwrap_or_default().replace(',', " "),
                 r.points,
@@ -281,9 +321,134 @@ pub async fn fleet(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
                 r.stops,
                 r.max_speed_kmh,
                 r.overspeed_count,
+                r.idle_count,
             ));
         }
         return csv_response("fleet.csv", out);
     }
     axum::Json(serde_json::json!({ "fleet": rows })).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Idle periods (engine-on-but-stationary)
+// ---------------------------------------------------------------------------
+
+pub async fn idle(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+    let Some(imei) = q.imei.clone() else {
+        return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
+    };
+    let limit = clamp_limit(q.limit);
+    let th_secs = idle_secs(&state, q.idle_minutes);
+    let pts = load_positions(&state, &imei, q.from, q.to, limit);
+    let list = reports::detect_idle(&pts, th_secs);
+    if is_csv(&q) {
+        let mut out = String::from("imei,start,end,duration,latitude,longitude,points\n");
+        for s in &list {
+            out.push_str(&format!(
+                "{},{},{},{},{:.6},{:.6},{}\n",
+                s.imei,
+                chrono::DateTime::from_timestamp_millis(s.start_ms as i64)
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default(),
+                chrono::DateTime::from_timestamp_millis(s.end_ms as i64)
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default(),
+                fmt_secs(s.duration_secs),
+                s.latitude,
+                s.longitude,
+                s.points,
+            ));
+        }
+        return csv_response(&format!("idle-{}.csv", imei), out);
+    }
+    axum::Json(serde_json::json!({ "idle": list, "threshold_secs": th_secs })).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Speeding segments (continuous runs over the limit)
+// ---------------------------------------------------------------------------
+
+pub async fn speeding(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+    let Some(imei) = q.imei.clone() else {
+        return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
+    };
+    let limit = clamp_limit(q.limit);
+    let th = threshold(&state);
+    let pts = load_positions(&state, &imei, q.from, q.to, limit);
+    let list = reports::detect_speeding_segments(&pts, th);
+    if is_csv(&q) {
+        let mut out = String::from("imei,start,end,duration,distance_km,avg_kmh,max_kmh,start_lat,start_lon,end_lat,end_lon,points\n");
+        for t in &list {
+            out.push_str(&format!(
+                "{},{},{},{},{:.3},{:.1},{},{:.6},{:.6},{:.6},{:.6},{}\n",
+                t.imei,
+                chrono::DateTime::from_timestamp_millis(t.start_ms as i64)
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default(),
+                chrono::DateTime::from_timestamp_millis(t.end_ms as i64)
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default(),
+                fmt_secs(t.duration_secs),
+                t.distance_km,
+                t.avg_speed_kmh,
+                t.max_speed_kmh,
+                t.start_lat,
+                t.start_lon,
+                t.end_lat,
+                t.end_lon,
+                t.points,
+            ));
+        }
+        return csv_response(&format!("speeding-{}.csv", imei), out);
+    }
+    axum::Json(serde_json::json!({ "segments": list, "limit_kmh": th })).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Speeding heatmap (grid-clustered hotspots)
+// ---------------------------------------------------------------------------
+
+pub async fn heatmap(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+    let limit = clamp_limit(q.limit);
+    let th = threshold(&state);
+    let grid = q.grid.unwrap_or(reports::DEFAULT_HEAT_GRID_DEG);
+    let only_speeding = !matches!(q.kind.as_deref(), Some("all") | Some("ALL"));
+    let mut pts: Vec<crate::storage::Position> = Vec::new();
+    if let Some(imei) = q.imei.clone() {
+        pts = load_positions(&state, &imei, q.from, q.to, limit);
+    } else {
+        let imeis: Vec<String> = {
+            let storage = state.storage.lock().unwrap();
+            storage
+                .get_devices()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| d.imei)
+                .collect()
+        };
+        for imei in imeis {
+            let mut p = load_positions(&state, &imei, q.from, q.to, limit.min(5000));
+            pts.append(&mut p);
+            if pts.len() >= 20_000 {
+                break;
+            }
+        }
+    }
+    let cells = reports::heatmap_cells(&pts, grid, only_speeding, th);
+    if is_csv(&q) {
+        let mut out = String::from("lat,lon,count,max_kmh,avg_kmh\n");
+        for c in &cells {
+            out.push_str(&format!(
+                "{:.6},{:.6},{},{},{:.1}\n",
+                c.lat, c.lon, c.count, c.max_speed_kmh, c.avg_speed_kmh
+            ));
+        }
+        return csv_response("heatmap.csv", out);
+    }
+    axum::Json(
+        serde_json::json!({ "cells": cells, "grid_deg": grid,
+            "kind": if only_speeding { "speeding" } else { "all" },
+            "limit_kmh": th, "points_scanned": pts.len() }),
+    )
+    .into_response()
 }

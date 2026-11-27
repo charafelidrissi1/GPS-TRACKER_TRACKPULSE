@@ -110,6 +110,13 @@ pub struct AppSettings {
     pub platform_name: String,
     pub overspeed_kmh: u16,
     pub online_timeout_seconds: i64,
+    /// Minutes of continuous stationary (<=3 km/h) before an `idle` alert.
+    #[serde(default = "default_idle_minutes")]
+    pub idle_threshold_minutes: i64,
+}
+
+fn default_idle_minutes() -> i64 {
+    15
 }
 
 impl Default for AppSettings {
@@ -118,6 +125,7 @@ impl Default for AppSettings {
             platform_name: "TrackPulse".to_string(),
             overspeed_kmh: 80,
             online_timeout_seconds: 300,
+            idle_threshold_minutes: default_idle_minutes(),
         }
     }
 }
@@ -641,6 +649,14 @@ impl SqliteStorage {
         {
             settings.online_timeout_seconds = value;
         }
+        if let Some(value) = values
+            .get("idle_threshold_minutes")
+            .and_then(|value| value.parse::<i64>().ok())
+        {
+            if (5..=180).contains(&value) {
+                settings.idle_threshold_minutes = value;
+            }
+        }
 
         Ok(settings)
     }
@@ -652,6 +668,10 @@ impl SqliteStorage {
             (
                 "online_timeout_seconds",
                 settings.online_timeout_seconds.to_string(),
+            ),
+            (
+                "idle_threshold_minutes",
+                settings.idle_threshold_minutes.to_string(),
             ),
         ];
 
@@ -1089,17 +1109,20 @@ mod tests {
         assert_eq!(settings.platform_name, "TrackPulse");
         assert_eq!(settings.overspeed_kmh, 80);
         assert_eq!(settings.online_timeout_seconds, 300);
+        assert_eq!(settings.idle_threshold_minutes, 15);
 
         let custom = AppSettings {
             platform_name: "Acme Fleet".to_string(),
             overspeed_kmh: 110,
             online_timeout_seconds: 900,
+            idle_threshold_minutes: 20,
         };
         storage.update_settings(&custom).unwrap();
         let loaded = storage.get_settings().unwrap();
         assert_eq!(loaded.platform_name, "Acme Fleet");
         assert_eq!(loaded.overspeed_kmh, 110);
         assert_eq!(loaded.online_timeout_seconds, 900);
+        assert_eq!(loaded.idle_threshold_minutes, 20);
     }
 
     #[test]

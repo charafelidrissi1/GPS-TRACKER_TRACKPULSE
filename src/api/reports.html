@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TrackPulse — Fleet Reports</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -57,8 +58,11 @@
   .pill.moderate { background: #dcfce7; color: #15803d; } .pill.fast { background: #fef3c7; color: #b45309; } .pill.overspeed { background: #fee2e2; color: #b91c1c; }
   .num { font-variant-numeric: tabular-nums; } .muted { color: #94a3b8; }
   .empty { padding: 48px 16px; text-align: center; color: var(--muted); font-size: 0.9rem; }
-  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
   .toolbar .spacer { flex: 1; }
+  #heatmap-map { height: 420px; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; margin-bottom: 10px; display: none; }
+  .legend { display: flex; gap: 10px; align-items: center; font-size: 0.72rem; color: var(--muted); margin-bottom: 10px; flex-wrap: wrap; }
+  .legend .sw { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
   @media (max-width: 900px) { .nav { display: none; } .summary { grid-template-columns: repeat(2, 1fr); } }
 </style>
 </head>
@@ -79,7 +83,7 @@
 <main>
   <div class="page-head">
     <h1>Fleet Reports</h1>
-    <div class="sub">Trips, stops, daily rollups, speeding &amp; GPS data — with CSV export</div>
+    <div class="sub">Trips, stops, speeding, idle, heatmap, daily &amp; GPS data — with CSV export</div>
     <div class="count-note" id="count-note">—</div>
   </div>
 
@@ -106,7 +110,8 @@
     <div class="stat"><div class="label">Driving / Stopped</div><div class="value" id="s-time">—</div><div class="hint" id="s-time-hint"></div></div>
     <div class="stat"><div class="label">Trips / Stops</div><div class="value" id="s-trips">—</div><div class="hint" id="s-points"></div></div>
     <div class="stat"><div class="label">Max / Avg moving</div><div class="value red" id="s-speed">—</div><div class="hint" id="s-over"></div></div>
-    <div class="stat"><div class="label">Overspeed points</div><div class="value red" id="s-os">—</div><div class="hint">speed &gt; threshold</div></div>
+    <div class="stat"><div class="label">Overspeed points</div><div class="value red" id="s-os">—</div><div class="hint" id="s-os-hint">speed &gt; threshold</div></div>
+    <div class="stat"><div class="label">Idle alerts</div><div class="value" id="s-idle" style="color:#b45309">—</div><div class="hint" id="s-idle-hint">stationary ≥ threshold</div></div>
     <div class="stat"><div class="label">Fuel used</div><div class="value green" id="s-fuel">—</div><div class="hint">first − last level</div></div>
     <div class="stat"><div class="label">Avg trip</div><div class="value" id="s-avgtrip">—</div><div class="hint" id="s-avgtrip-hint"></div></div>
     <div class="stat"><div class="label">Longest stop</div><div class="value" id="s-stop">—</div><div class="hint" id="s-stop-hint"></div></div>
@@ -115,6 +120,9 @@
   <div class="tabs" id="tabs">
     <button class="tab active" data-tab="trips">Trips</button>
     <button class="tab" data-tab="stops">Stops</button>
+    <button class="tab" data-tab="speeding">Speeding</button>
+    <button class="tab" data-tab="idle">Idle</button>
+    <button class="tab" data-tab="heatmap">Heatmap</button>
     <button class="tab" data-tab="daily">Daily</button>
     <button class="tab" data-tab="fleet">Fleet</button>
     <button class="tab" data-tab="gps">GPS Data</button>
@@ -122,9 +130,17 @@
 
   <div class="toolbar">
     <div style="font-size:0.82rem;font-weight:700" id="tab-title">Trips</div>
+    <div class="legend" id="heat-legend" style="display:none">
+      <span><span class="sw" style="background:#fecaca"></span> 1–2 pts</span>
+      <span><span class="sw" style="background:#f87171"></span> 3–9 pts</span>
+      <span><span class="sw" style="background:#dc2626"></span> 10+ pts</span>
+      <span id="heat-note"></span>
+    </div>
     <div class="spacer"></div>
     <button class="btn secondary" id="export">Export this tab (CSV)</button>
   </div>
+
+  <div id="heatmap-map"></div>
 
   <div class="table-wrap">
     <table id="table"><thead id="thead"></thead><tbody id="tbody"></tbody></table>
@@ -132,6 +148,7 @@
   </div>
 </main>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const API_BASE = "";
 const imeiSel = document.getElementById('imei');
@@ -145,8 +162,11 @@ const emptyEl = document.getElementById('empty');
 const countNote = document.getElementById('count-note');
 const tabTitle = document.getElementById('tab-title');
 let activeTab = 'trips';
-let cache = { summary: null, trips: [], stops: [], daily: [], fleet: [], gps: [] };
+let cache = { summary: null, trips: [], stops: [], speeding: [], idle: [], heatmap: [], daily: [], fleet: [], gps: [] };
+let heatMeta = { kind: 'speeding', points_scanned: 0 };
 let deviceNames = {};
+let heatMap = null;
+let heatLayer = null;
 
 function isoDate(d){ return d.toISOString().split('T')[0]; }
 function setRange(days){ const to=new Date(); const from=new Date(Date.now()-days*86400000); fromInput.value=isoDate(from); toInput.value=isoDate(to); }
@@ -170,6 +190,14 @@ function devLabel(imei){ return deviceNames[imei] ? deviceNames[imei]+' — '+im
 document.querySelectorAll('#tabs .tab').forEach(b=>{
   b.onclick = ()=>{ document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.remove('active')); b.classList.add('active'); activeTab=b.dataset.tab; renderTab(); };
 });
+
+function ensureHeatMap(){
+  if(heatMap) return heatMap;
+  heatMap = L.map('heatmap-map').setView([52.52, 13.405], 10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{ maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(heatMap);
+  heatLayer = L.layerGroup().addTo(heatMap);
+  return heatMap;
+}
 
 async function loadDevices(){
   const res = await fetch(`${API_BASE}/api/devices`);
@@ -199,23 +227,31 @@ async function loadAll(){
   const imei = imeiSel.value;
   const {f,t} = rangeMs();
   const limit = limitSel.value||5000;
-  if(!imei) { // fleet only
-    activeTab='fleet';
-    document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='fleet'));
-  }
   loadBtn.textContent='Loading…'; loadBtn.disabled=true;
   try{
     const base = `from=${f}&to=${t}&limit=${limit}`;
     const get = async (url)=>{ const r=await fetch(url); return r.json(); };
     if(imei){
-      const [sum, tr, st, da, gps] = await Promise.all([
+      const [sum, tr, st, sp, id, hm, da, gps] = await Promise.all([
         get(`${API_BASE}/api/reports/summary?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/reports/trips?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/reports/stops?imei=${encodeURIComponent(imei)}&${base}`),
+        get(`${API_BASE}/api/reports/speeding?imei=${encodeURIComponent(imei)}&${base}`),
+        get(`${API_BASE}/api/reports/idle?imei=${encodeURIComponent(imei)}&${base}`),
+        get(`${API_BASE}/api/reports/heatmap?imei=${encodeURIComponent(imei)}&${base}&kind=speeding`),
         get(`${API_BASE}/api/reports/daily?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/tracks?imei=${encodeURIComponent(imei)}&${base}`),
       ]);
-      cache.summary=sum; cache.trips=tr.trips||[]; cache.stops=st.stops||[]; cache.daily=da.daily||[]; cache.gps=(gps.positions||[]).slice().reverse();
+      cache.summary=sum; cache.trips=tr.trips||[]; cache.stops=st.stops||[];
+      cache.speeding=sp.segments||[]; cache.idle=id.idle||[];
+      cache.heatmap=hm.cells||[]; heatMeta={kind:hm.kind||'speeding',points_scanned:hm.points_scanned||0};
+      cache.daily=da.daily||[]; cache.gps=(gps.positions||[]).slice().reverse();
+    } else {
+      const hm = await get(`${API_BASE}/api/reports/heatmap?${base}&kind=speeding`);
+      cache.heatmap=hm.cells||[]; heatMeta={kind:hm.kind||'speeding',points_scanned:hm.points_scanned||0};
+      cache.summary=null; cache.trips=[]; cache.stops=[]; cache.speeding=[]; cache.idle=[]; cache.daily=[]; cache.gps=[];
+      activeTab='fleet';
+      document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='fleet'));
     }
     const fl = await get(`${API_BASE}/api/reports/fleet?${base}`);
     cache.fleet = fl.fleet||[];
@@ -235,8 +271,11 @@ function renderSummary(){
   document.getElementById('s-trips').textContent = s.trips_count+' / '+s.stops_count;
   document.getElementById('s-points').textContent = s.points+' GPS points';
   document.getElementById('s-speed').textContent = s.max_speed_kmh+' / '+Number(s.avg_moving_speed_kmh||0).toFixed(1)+' km/h';
-  document.getElementById('s-over').textContent = `threshold ${s.overspeed_threshold_kmh} km/h`;
+  document.getElementById('s-over').textContent = `threshold ${s.overspeed_threshold_kmh} km/h · ${s.speeding_segments||0} segments`;
   document.getElementById('s-os').textContent = String(s.overspeed_count);
+  document.getElementById('s-os-hint').textContent = `${s.speeding_segments||0} speeding runs over limit`;
+  document.getElementById('s-idle').textContent = String(s.idle_count ?? 0);
+  document.getElementById('s-idle-hint').textContent = s.idle_secs ? `total idle ${fmtDur(s.idle_secs)}` : 'no idle detected';
   document.getElementById('s-fuel').textContent = s.fuel_used_l!=null ? Number(s.fuel_used_l).toFixed(2)+' L' : '—';
   const avgTrip = s.trips_count? s.distance_km/s.trips_count : 0;
   document.getElementById('s-avgtrip').textContent = fmtKm(avgTrip);
@@ -248,7 +287,12 @@ function renderSummary(){
 
 function renderTab(){
   tbody.innerHTML='';
-  const titles={trips:'Trips',stops:'Stops (≥5 min)',daily:'Daily rollup',fleet:'Fleet comparison',gps:'GPS Data'};
+  const heatMapEl = document.getElementById('heatmap-map');
+  const heatLegend = document.getElementById('heat-legend');
+  const showHeat = activeTab==='heatmap';
+  heatMapEl.style.display = showHeat ? 'block' : 'none';
+  heatLegend.style.display = showHeat ? 'flex' : 'none';
+  const titles={trips:'Trips',stops:'Stops (≥5 min)',speeding:'Speeding runs',idle:'Idle periods',heatmap:'Speeding heatmap',daily:'Daily rollup',fleet:'Fleet comparison',gps:'GPS Data'};
   tabTitle.textContent=titles[activeTab]||activeTab;
   if(activeTab==='trips'){
     thead.innerHTML='<tr><th>#</th><th>Start</th><th>End</th><th>Duration</th><th>Distance</th><th>Avg</th><th>Max</th><th>From → To</th><th>Points</th></tr>';
@@ -269,22 +313,53 @@ function renderTab(){
       tr.innerHTML=`<td class="num">${i+1}</td><td class="num">${Number(s.latitude).toFixed(6)}, ${Number(s.longitude).toFixed(6)}</td><td>${fmtTime(s.start_ms)}</td><td>${fmtTime(s.end_ms)}</td><td><b>${fmtDur(s.duration_secs)}</b></td><td class="num">${s.points}</td><td><a href="${gmap}" target="_blank" rel="noopener">Open map</a></td>`;
       tbody.appendChild(tr);
     });
+  } else if(activeTab==='speeding'){
+    thead.innerHTML='<tr><th>#</th><th>Start</th><th>End</th><th>Duration</th><th>Distance</th><th>Avg</th><th>Max</th><th>From → To</th><th>Points</th></tr>';
+    if(!cache.speeding.length){ showEmpty('No speeding runs over the limit in this range.'); return; }
+    hideEmpty();
+    cache.speeding.forEach((t,i)=>{
+      const tr=document.createElement('tr');
+      tr.innerHTML=`<td class="num">${i+1}</td><td>${fmtTime(t.start_ms)}</td><td>${fmtTime(t.end_ms)}</td><td class="num">${fmtDur(t.duration_secs)}</td><td class="num"><b>${fmtKm(t.distance_km)}</b></td><td class="num">${Number(t.avg_speed_kmh).toFixed(1)} km/h</td><td class="num">${t.max_speed_kmh} km/h <span class="pill overspeed">Overspeed</span></td><td class="muted">${Number(t.start_lat).toFixed(4)},${Number(t.start_lon).toFixed(4)} → ${Number(t.end_lat).toFixed(4)},${Number(t.end_lon).toFixed(4)}</td><td class="num">${t.points}</td>`;
+      tbody.appendChild(tr);
+    });
+  } else if(activeTab==='idle'){
+    thead.innerHTML='<tr><th>#</th><th>Location</th><th>Idle since</th><th>Moving again</th><th>Duration</th><th>Points</th><th>Map</th></tr>';
+    if(!cache.idle.length){ showEmpty('No idle periods (stationary ≥ threshold) in this range. Check Settings → Idle threshold.'); return; }
+    hideEmpty();
+    cache.idle.forEach((s,i)=>{
+      const tr=document.createElement('tr');
+      const gmap=`https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`;
+      tr.innerHTML=`<td class="num">${i+1}</td><td class="num">${Number(s.latitude).toFixed(6)}, ${Number(s.longitude).toFixed(6)}</td><td>${fmtTime(s.start_ms)}</td><td>${fmtTime(s.end_ms)}</td><td><b>${fmtDur(s.duration_secs)}</b></td><td class="num">${s.points}</td><td><a href="${gmap}" target="_blank" rel="noopener">Open map</a></td>`;
+      tbody.appendChild(tr);
+    });
+  } else if(activeTab==='heatmap'){
+    thead.innerHTML='<tr><th>#</th><th>Hotspot</th><th>Speeding points</th><th>Max</th><th>Avg</th><th>Map</th></tr>';
+    if(!cache.heatmap.length){ showEmpty('No speeding hotspots in this range.'); renderHeatMap(); return; }
+    hideEmpty();
+    renderHeatMap();
+    document.getElementById('heat-note').textContent = `· ${heatMeta.points_scanned} points scanned (${heatMeta.kind})`;
+    cache.heatmap.slice(0,500).forEach((c,i)=>{
+      const tr=document.createElement('tr');
+      const gmap=`https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lon}#map=15/${c.lat}/${c.lon}`;
+      tr.innerHTML=`<td class="num">${i+1}</td><td class="num">${Number(c.lat).toFixed(5)}, ${Number(c.lon).toFixed(5)}</td><td class="num"><b>${c.count}</b></td><td class="num">${c.max_speed_kmh} km/h</td><td class="num">${Number(c.avg_speed_kmh).toFixed(1)} km/h</td><td><a href="${gmap}" target="_blank" rel="noopener">Open map</a></td>`;
+      tbody.appendChild(tr);
+    });
   } else if(activeTab==='daily'){
-    thead.innerHTML='<tr><th>Date</th><th>Points</th><th>Distance</th><th>Driving</th><th>Stopped</th><th>Trips</th><th>Stops</th><th>Max</th><th>Avg moving</th><th>Overspeed</th></tr>';
+    thead.innerHTML='<tr><th>Date</th><th>Points</th><th>Distance</th><th>Driving</th><th>Stopped</th><th>Trips</th><th>Stops</th><th>Max</th><th>Avg moving</th><th>Overspeed</th><th>Idle</th></tr>';
     if(!cache.daily.length){ showEmpty('No data for daily rollup.'); return; }
     hideEmpty();
     cache.daily.forEach(r=>{
       const tr=document.createElement('tr');
-      tr.innerHTML=`<td><b>${esc(r.date)}</b></td><td class="num">${r.points}</td><td class="num"><b>${fmtKm(r.distance_km)}</b></td><td class="num">${fmtDur(r.driving_secs)}</td><td class="num">${fmtDur(r.stopped_secs)}</td><td class="num">${r.trips}</td><td class="num">${r.stops}</td><td class="num">${r.max_speed_kmh} km/h</td><td class="num">${Number(r.avg_moving_speed_kmh).toFixed(1)} km/h</td><td>${r.overspeed_count?'<span class="badge overspeed">'+r.overspeed_count+'</span>':'<span class="muted">0</span>'}</td>`;
+      tr.innerHTML=`<td><b>${esc(r.date)}</b></td><td class="num">${r.points}</td><td class="num"><b>${fmtKm(r.distance_km)}</b></td><td class="num">${fmtDur(r.driving_secs)}</td><td class="num">${fmtDur(r.stopped_secs)}</td><td class="num">${r.trips}</td><td class="num">${r.stops}</td><td class="num">${r.max_speed_kmh} km/h</td><td class="num">${Number(r.avg_moving_speed_kmh).toFixed(1)} km/h</td><td>${r.overspeed_count?'<span class="badge overspeed">'+r.overspeed_count+'</span>':'<span class="muted">0</span>'}</td><td class="num">${r.idle_count ?? 0}</td>`;
       tbody.appendChild(tr);
     });
   } else if(activeTab==='fleet'){
-    thead.innerHTML='<tr><th>Device</th><th>Points</th><th>Distance</th><th>Driving</th><th>Trips</th><th>Stops</th><th>Max</th><th>Overspeed</th></tr>';
+    thead.innerHTML='<tr><th>Device</th><th>Points</th><th>Distance</th><th>Driving</th><th>Trips</th><th>Stops</th><th>Max</th><th>Overspeed</th><th>Idle</th></tr>';
     if(!cache.fleet.length){ showEmpty('No fleet data.'); return; }
     hideEmpty();
     cache.fleet.forEach(r=>{
       const tr=document.createElement('tr');
-      tr.innerHTML=`<td><b>${esc(r.name||'—')}</b><br/><span class="muted" style="font-size:0.7rem">${esc(r.imei)}</span></td><td class="num">${r.points}</td><td class="num"><b>${fmtKm(r.distance_km)}</b></td><td class="num">${fmtDur(r.driving_secs)}</td><td class="num">${r.trips}</td><td class="num">${r.stops}</td><td class="num">${r.max_speed_kmh} km/h</td><td>${r.overspeed_count?'<span class="badge overspeed">'+r.overspeed_count+'</span>':'<span class="muted">0</span>'}</td>`;
+      tr.innerHTML=`<td><b>${esc(r.name||'—')}</b><br/><span class="muted" style="font-size:0.7rem">${esc(r.imei)}</span></td><td class="num">${r.points}</td><td class="num"><b>${fmtKm(r.distance_km)}</b></td><td class="num">${fmtDur(r.driving_secs)}</td><td class="num">${r.trips}</td><td class="num">${r.stops}</td><td class="num">${r.max_speed_kmh} km/h</td><td>${r.overspeed_count?'<span class="badge overspeed">'+r.overspeed_count+'</span>':'<span class="muted">0</span>'}</td><td class="num">${r.idle_count ?? 0}</td>`;
       tbody.appendChild(tr);
     });
   } else {
@@ -303,17 +378,41 @@ function renderTab(){
 function showEmpty(t){ emptyEl.style.display='block'; emptyEl.textContent=t; }
 function hideEmpty(){ emptyEl.style.display='none'; }
 
+function renderHeatMap(){
+  const map = ensureHeatMap();
+  heatLayer.clearLayers();
+  const cells = cache.heatmap.slice(0,200);
+  if(!cells.length){ return; }
+  let maxCount = Math.max(...cells.map(c=>c.count), 1);
+  const bounds = [];
+  for(const c of cells){
+    const intensity = c.count / maxCount;
+    const color = c.count >= 10 ? '#dc2626' : (c.count >= 3 ? '#f87171' : '#fca5a5');
+    const circle = L.circle([c.lat, c.lon], {
+      radius: 90 + intensity * 420,
+      color, weight: 1, fillColor: color, fillOpacity: 0.28 + intensity * 0.32,
+    }).bindPopup(`<b>${c.count} speeding points</b><br/>max ${c.max_speed_kmh} km/h · avg ${Number(c.avg_speed_kmh).toFixed(1)} km/h`);
+    circle.addTo(heatLayer);
+    bounds.push([c.lat, c.lon]);
+  }
+  if(bounds.length) map.fitBounds(bounds, { padding: [40, 40] });
+  setTimeout(()=>map.invalidateSize(), 60);
+}
+
 document.getElementById('export').onclick = ()=>{
   const imei=imeiSel.value; const {f,t}=rangeMs(); const limit=limitSel.value||5000;
   const base=`from=${f}&to=${t}&limit=${limit}&format=csv`;
   let url='';
   if(activeTab==='trips') url=`${API_BASE}/api/reports/trips?imei=${encodeURIComponent(imei)}&${base}`;
   else if(activeTab==='stops') url=`${API_BASE}/api/reports/stops?imei=${encodeURIComponent(imei)}&${base}`;
+  else if(activeTab==='speeding') url=`${API_BASE}/api/reports/speeding?imei=${encodeURIComponent(imei)}&${base}`;
+  else if(activeTab==='idle') url=`${API_BASE}/api/reports/idle?imei=${encodeURIComponent(imei)}&${base}`;
+  else if(activeTab==='heatmap') url = imei ? `${API_BASE}/api/reports/heatmap?imei=${encodeURIComponent(imei)}&${base}&kind=speeding` : `${API_BASE}/api/reports/heatmap?${base}&kind=speeding`;
   else if(activeTab==='daily') url=`${API_BASE}/api/reports/daily?imei=${encodeURIComponent(imei)}&${base}`;
   else if(activeTab==='fleet') url=`${API_BASE}/api/reports/fleet?${base}`;
   else if(activeTab==='gps') url=`${API_BASE}/api/tracks?imei=${encodeURIComponent(imei)}&${base}`;
   else url=`${API_BASE}/api/reports/summary?imei=${encodeURIComponent(imei)}&${base}`;
-  if((activeTab!=='fleet') && !imei){ alert('Select a device first'); return; }
+  if((activeTab!=='fleet' && activeTab!=='heatmap') && !imei){ alert('Select a device first'); return; }
   window.location.href=url;
 };
 

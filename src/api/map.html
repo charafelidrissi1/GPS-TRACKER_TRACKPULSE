@@ -103,6 +103,7 @@
   .act-icon.alert { background: #fef2f2; color: var(--alert); }
   .act-icon.enter { background: #eff6ff; color: var(--accent); }
   .act-icon.exit { background: #fffbeb; color: #b45309; }
+  .act-icon.idle { background: #fef3c7; color: #92400e; }
   .act-icon.on { background: #ecfdf5; color: #047857; }
   .act-icon.off { background: #f1f5f9; color: var(--muted); }
   .act-body { flex: 1; min-width: 0; }
@@ -150,6 +151,9 @@
       <div class="stat-card"><div class="stat-label">Online</div><div class="stat-value green" id="stat-online">0</div></div>
       <div class="stat-card"><div class="stat-label">Positions Today</div><div class="stat-value" id="stat-positions">0</div></div>
       <div class="stat-card"><div class="stat-label">Alerts Today</div><div class="stat-value red" id="stat-alerts">0</div></div>
+    </div>
+    <div class="map-overlay" id="heatctl" style="top:14px;right:14px;display:flex;gap:6px">
+      <button id="heat-btn" style="border:1px solid var(--border);background:rgba(255,255,255,.94);border-radius:9px;padding:.45rem .7rem;font-size:.75rem;font-weight:700;cursor:pointer">Speed heatmap: off</button>
     </div>
 
     <div class="map-overlay" id="detail">
@@ -593,6 +597,8 @@ function handlePosition(pos) {
 function eventClass(type) {
   switch (type) {
     case 'overspeed': return 'alert';
+    case 'idle': return 'idle';
+    case 'idle_end': return 'on';
     case 'geofence_enter': return 'enter';
     case 'geofence_exit': return 'exit';
     case 'online': return 'on';
@@ -604,6 +610,8 @@ function eventClass(type) {
 function eventSymbol(type) {
   switch (type) {
     case 'overspeed': return '!';
+    case 'idle': return '◷';
+    case 'idle_end': return '▶';
     case 'geofence_enter': return '↓';
     case 'geofence_exit': return '↑';
     case 'online': return '●';
@@ -700,6 +708,52 @@ function connectWS() {
 
   ws.onerror = () => ws.close();
 }
+
+// ---------------------------------------------------------------------------
+// Speeding heatmap (last 7 days, all devices)
+// ---------------------------------------------------------------------------
+let heatLayer = null;
+let heatOn = false;
+const heatBtn = document.getElementById('heat-btn');
+async function toggleHeat() {
+  if (heatOn && heatLayer) {
+    heatLayer.forEach(l => map.removeLayer(l));
+    heatLayer = null; heatOn = false;
+    heatBtn.textContent = 'Speed heatmap: off';
+    return;
+  }
+  heatBtn.textContent = 'Loading…';
+  try {
+    const to = Date.now();
+    const from = to - 7 * 86400000;
+    const res = await fetch(`${API_BASE}/api/reports/heatmap?from=${from}&to=${to}&kind=speeding&grid=0.01&limit=5000`);
+    const data = await res.json();
+    const cells = data.cells || [];
+    heatLayer = [];
+    const maxCount = Math.max(1, ...cells.slice(0, 20).map(c => c.count));
+    for (const c of cells.slice(0, 200)) {
+      const intensity = c.count / maxCount;
+      const radius = 80 + intensity * 320;
+      const circle = L.circle([c.lat, c.lon], {
+        radius,
+        color: c.max_speed_kmh > 100 ? '#dc2626' : '#ef4444',
+        weight: 1,
+        fillColor: c.max_speed_kmh > 100 ? '#dc2626' : '#f87171',
+        fillOpacity: 0.18 + intensity * 0.38,
+      }).bindPopup(`<b>${c.count} speeding points</b><br/>max ${c.max_speed_kmh} km/h · avg ${Number(c.avg_speed_kmh).toFixed(0)} km/h`);
+      circle.addTo(map);
+      heatLayer.push(circle);
+    }
+    heatOn = true;
+    heatBtn.textContent = `Speed heatmap: on (${cells.length} hotspots)`;
+    if (!cells.length) showToast('No speeding hotspots in the last 7 days');
+  } catch (e) {
+    console.error(e);
+    heatBtn.textContent = 'Speed heatmap: off';
+    showToast('Could not load heatmap');
+  }
+}
+heatBtn.addEventListener('click', toggleHeat);
 
 // ---------------------------------------------------------------------------
 // Boot

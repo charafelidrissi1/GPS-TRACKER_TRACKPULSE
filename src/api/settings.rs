@@ -58,6 +58,12 @@ pub struct UpdateSettingsRequest {
     pub platform_name: String,
     pub overspeed_kmh: u16,
     pub online_timeout_seconds: i64,
+    #[serde(default = "default_idle_minutes")]
+    pub idle_threshold_minutes: i64,
+}
+
+fn default_idle_minutes() -> i64 {
+    15
 }
 
 pub async fn update_settings(
@@ -88,11 +94,18 @@ pub async fn update_settings(
             "Online timeout must be between 1 and 1440 minutes",
         );
     }
+    if !(5..=180).contains(&body.idle_threshold_minutes) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Idle threshold must be between 5 and 180 minutes",
+        );
+    }
 
     let settings = AppSettings {
         platform_name,
         overspeed_kmh: body.overspeed_kmh,
         online_timeout_seconds: body.online_timeout_seconds,
+        idle_threshold_minutes: body.idle_threshold_minutes,
     };
 
     let storage = state.storage.lock().unwrap();

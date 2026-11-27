@@ -25,8 +25,11 @@ pub fn listen_addr() -> String {
     std::env::var("GPS_TRACKER_TCP_ADDR").unwrap_or_else(|_| LISTEN_ADDR.to_string())
 }
 
-/// Speed threshold (km/h) above which an overspeed event is generated.
-const OVERSPEED_KMH: u16 = 80;
+/// Default idle threshold in minutes when settings are unavailable.
+const DEFAULT_IDLE_MINUTES: i64 = 15;
+
+/// Speed at/below which a device counts as stationary for idle detection.
+const IDLE_SPEED_KMH: u16 = 3;
 
 /// Maximum bytes to buffer while hunting for the IMEI.
 const IMEI_MAX_BYTES: usize = 64;
@@ -34,6 +37,10 @@ const IMEI_MAX_BYTES: usize = 64;
 /// Tracks whether a device is currently inside each geofence.
 /// Key: (imei, geofence_id), Value: inside?
 type GeofenceState = Arc<Mutex<HashMap<(String, i64), bool>>>;
+
+/// Tracks stationary periods for live idle alerts.
+/// Key: imei. Value: (start_ms, lat_sum, lon_sum, count, notified).
+type IdleState = Arc<Mutex<HashMap<String, (u64, f64, f64, usize, bool)>>>;
 
 /// Run the TCP listener forever.
 pub async fn run(
@@ -45,14 +52,16 @@ pub async fn run(
     println!("Teltonika TCP server listening on {}", listen_addr);
 
     let geofence_state: GeofenceState = Arc::new(Mutex::new(HashMap::new()));
+    let idle_state: IdleState = Arc::new(Mutex::new(HashMap::new()));
 
     loop {
         let (socket, peer) = listener.accept().await?;
         let storage = Arc::clone(&storage);
         let tx = tx.clone();
         let gf_state = Arc::clone(&geofence_state);
+        let id_state = Arc::clone(&idle_state);
         tokio::spawn(async move {
-            if let Err(e) = handle_connection(socket, storage, tx, gf_state).await {
+            if let Err(e) = handle_connection(socket, storage, tx, gf_state, id_state).await {
                 eprintln!("connection from {} error: {}", peer, e);
             }
         });
@@ -142,12 +151,80 @@ fn check_geofences(
     }
 }
 
+/// Check stationary time and emit idle / idle_end events.
+fn check_idle(
+    storage: &Arc<Mutex<SqliteStorage>>,
+    tx: &broadcast::Sender<ServerMessage>,
+    idle_state: &IdleState,
+    imei: &str,
+    lat: f64,
+    lon: f64,
+    speed: u16,
+    timestamp_ms: u64,
+    threshold_minutes: i64,
+) {
+    let threshold_ms = (threshold_minutes.max(5).min(180) as u64) * 60_000;
+    if speed > IDLE_SPEED_KMH {
+        let had_alert = {
+            let mut states = idle_state.lock().unwrap();
+            states.remove(imei).map(|(_, _, _, _, notified)| notified)
+        };
+        if had_alert == Some(true) {
+            emit_event(
+                storage,
+                tx,
+                imei,
+                "idle_end",
+                &format!("Device {} moving again after idle", imei),
+                timestamp_ms,
+            );
+        }
+        return;
+    }
+    let (start_ms, notified) = {
+        let mut states = idle_state.lock().unwrap();
+        let entry = states
+            .entry(imei.to_string())
+            .or_insert((timestamp_ms, 0.0, 0.0, 0, false));
+        entry.1 += lat;
+        entry.2 += lon;
+        entry.3 += 1;
+        // Guard against out-of-order tracker timestamps.
+        if timestamp_ms < entry.0 {
+            entry.0 = timestamp_ms;
+        }
+        (entry.0, entry.4)
+    };
+    let elapsed = timestamp_ms.saturating_sub(start_ms);
+    if !notified && elapsed >= threshold_ms {
+        {
+            let mut states = idle_state.lock().unwrap();
+            if let Some(e) = states.get_mut(imei) {
+                e.4 = true;
+            }
+        }
+        let mins = elapsed / 60_000;
+        emit_event(
+            storage,
+            tx,
+            imei,
+            "idle",
+            &format!(
+                "Idle alert: {} stationary for {} min near {:.5},{:.5}",
+                imei, mins, lat, lon
+            ),
+            timestamp_ms,
+        );
+    }
+}
+
 /// Handle a single tracker connection.
 async fn handle_connection(
     mut socket: TcpStream,
     storage: Arc<Mutex<SqliteStorage>>,
     tx: broadcast::Sender<ServerMessage>,
     gf_state: GeofenceState,
+    idle_state: IdleState,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut buf = BytesMut::new();
 
@@ -198,14 +275,12 @@ async fn handle_connection(
                 };
 
                 // Persist position (updates device heartbeat) and read the
-                // current overspeed threshold from platform settings.
-                let overspeed_kmh = {
+                // current thresholds from platform settings.
+                let (overspeed_kmh, idle_minutes) = {
                     let guard = storage.lock().unwrap();
                     let _ = guard.insert_position(&pos);
-                    guard
-                        .get_settings()
-                        .map(|settings| settings.overspeed_kmh)
-                        .unwrap_or(OVERSPEED_KMH)
+                    let s = guard.get_settings().unwrap_or_default();
+                    (s.overspeed_kmh, s.idle_threshold_minutes)
                 };
 
                 println!(
@@ -230,6 +305,23 @@ async fn handle_connection(
                         pos.timestamp_ms,
                     );
                 }
+
+                // Live idle detection (stationary >= threshold).
+                check_idle(
+                    &storage,
+                    &tx,
+                    &idle_state,
+                    &imei,
+                    pos.latitude,
+                    pos.longitude,
+                    pos.speed,
+                    pos.timestamp_ms,
+                    if idle_minutes <= 0 {
+                        DEFAULT_IDLE_MINUTES
+                    } else {
+                        idle_minutes
+                    },
+                );
 
                 // Geofence enter/exit detection
                 check_geofences(
@@ -266,7 +358,10 @@ async fn handle_connection(
         }
     }
 
-    // Device went offline
+    // Device went offline: clear idle tracking, then record offline.
+    {
+        idle_state.lock().unwrap().remove(&imei);
+    }
     emit_event(
         &storage,
         &tx,

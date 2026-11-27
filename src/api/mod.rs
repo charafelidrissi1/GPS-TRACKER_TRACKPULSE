@@ -16,6 +16,10 @@
 //!   GET  /api/positions?imei=X&limit=N — latest positions (JSON)
 //!   GET  /api/positions/{imei}      — position history (JSON)
 //!   GET  /api/tracks?imei=X&from=&to=&limit=N — track trace for map (JSON)
+//!   GET  /api/reports/summary — per-device summary + idle + speeding counts
+//!   GET  /api/reports/speeding — continuous overspeed segments
+//!   GET  /api/reports/idle — engine-on stationary periods
+//!   GET  /api/reports/heatmap — grid-clustered speeding/all hotspots
 //!   GET  /api/geofences             — list geofences (JSON)
 //!   POST /api/geofences             — create geofence {name, geojson} (JSON)
 //!   DELETE /api/geofences/{id}      — delete geofence
@@ -162,6 +166,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/reports/stops", get(reports::stops))
         .route("/api/reports/daily", get(reports::daily))
         .route("/api/reports/fleet", get(reports::fleet))
+        .route("/api/reports/idle", get(reports::idle))
+        .route("/api/reports/speeding", get(reports::speeding))
+        .route("/api/reports/heatmap", get(reports::heatmap))
         .route("/api/geofences", get(list_geofences).post(create_geofence))
         .route("/api/geofences/{id}", delete(delete_geofence))
         .route("/api/events", get(list_events))
