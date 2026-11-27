@@ -173,6 +173,8 @@ fun geofenceRing(g: Geofence): List<LatLng> {
 @Composable
 fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFactory)) {
     val session = LocalSession.current
+    val branding by session.branding.collectAsState()
+    val useGoogleMap = (branding.map_provider.ifBlank { "osm" }) == "google"
     val serverUrl by session.serverUrl.collectAsState()
     val zones by vm.zones.collectAsState()
     val loading by vm.loading.collectAsState()
@@ -186,12 +188,18 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
     var pendingDelete by remember { mutableStateOf<Geofence?>(null) }
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
+    var osmGfMap by remember { mutableStateOf<org.osmdroid.views.MapView?>(null) }
     LaunchedEffect(zones) {
         val ring = zones.firstOrNull()?.let { geofenceRing(it) }
         val first = ring?.firstOrNull()
         if (first != null) {
-            runCatching {
-                camera.move(CameraUpdateFactory.newLatLngZoom(first, 13f))
+            if (useGoogleMap) {
+                runCatching {
+                    camera.move(CameraUpdateFactory.newLatLngZoom(first, 13f))
+                }
+            } else {
+                osmGfMap?.controller?.setCenter(org.osmdroid.util.GeoPoint(first.latitude, first.longitude))
+                osmGfMap?.controller?.setZoom(13.0)
             }
         }
     }
@@ -224,6 +232,7 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
                 Column {
+                    if (useGoogleMap) {
                     GoogleMap(
                         modifier = Modifier.fillMaxWidth().height(300.dp),
                         cameraPositionState = camera,
@@ -256,6 +265,17 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
                         draft.forEachIndexed { i, pt ->
                             Marker(state = MarkerState(pt), title = "P${i + 1}")
                         }
+                    }
+                    } else {
+                        OsmGeofencesMap(
+                            zones = zones,
+                            draft = draft.toList(),
+                            creating = creating,
+                            onMapTap = { latLng ->
+                                if (creating) draft.add(latLng)
+                            },
+                            onMapReady = { osmGfMap = it }
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(8.dp),
@@ -355,5 +375,98 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
             },
             onDismiss = { pendingDelete = null }
         )
+    }
+}
+
+@Composable
+private fun OsmGeofencesMap(
+    zones: List<com.trackpulse.app.data.Geofence>,
+    draft: List<com.google.android.gms.maps.model.LatLng>,
+    creating: Boolean,
+    onMapTap: (com.google.android.gms.maps.model.LatLng) -> Unit,
+    onMapReady: (org.osmdroid.views.MapView) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
+    val tapRef = remember { mutableListOf<(com.google.android.gms.maps.model.LatLng) -> Unit>() }
+    tapRef.clear()
+    tapRef.add(onMapTap)
+    val holders = remember { mutableMapOf<String, Any>() }
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
+                com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
+                mv.overlays.add(object : org.osmdroid.views.overlay.MapEventsOverlay(
+                    object : org.osmdroid.events.MapEventsReceiver {
+                        override fun singleTapConfirmedHelper(p: org.osmdroid.util.GeoPoint): Boolean {
+                            val cb = tapRef.firstOrNull() ?: return false
+                            cb(com.google.android.gms.maps.model.LatLng(p.latitude, p.longitude))
+                            return true
+                        }
+                        override fun longPressHelper(p: org.osmdroid.util.GeoPoint): Boolean = false
+                    }
+                ) {})
+                holders["map"] = mv
+                holders["dyn"] = mutableListOf<org.osmdroid.views.overlay.Overlay>()
+                onMapReady(mv)
+            }
+        },
+        update = { mv ->
+            com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
+            @Suppress("UNCHECKED_CAST")            val dyn = holders["dyn"] as? MutableList<org.osmdroid.views.overlay.Overlay> ?: return@AndroidView
+            for (o in dyn) mv.overlays.remove(o)
+            dyn.clear()
+            for (z in zones) {
+                val ring = geofenceRing(z)
+                if (ring.size < 3) continue
+                val poly = org.osmdroid.views.overlay.Polygon().apply {
+                    points = ring.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+                    fillPaint.color = android.graphics.Color.argb(38, 0xDC, 0x26, 0x2C)
+                    outlinePaint.color = android.graphics.Color.rgb(0xDC, 0x26, 0x2C)
+                    outlinePaint.strokeWidth = 3f
+                    title = z.name
+                }
+                mv.overlays.add(poly)
+                dyn.add(poly)
+            }
+            if (draft.size >= 1) {
+                val pts = draft.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+                val line = org.osmdroid.views.overlay.Polyline().apply {
+                    setPoints(pts)
+                    outlinePaint.color = android.graphics.Color.rgb(0x25, 0x63, 0xEB)
+                    outlinePaint.strokeWidth = 5f
+                }
+                mv.overlays.add(line)
+                dyn.add(line)
+                if (draft.size >= 3) {
+                    val closed = pts + pts.first()
+                    val poly = org.osmdroid.views.overlay.Polygon().apply {
+                        points = closed
+                        fillPaint.color = android.graphics.Color.argb(65, 0x1A, 0x73, 0xE8)
+                        outlinePaint.color = android.graphics.Color.rgb(0x25, 0x63, 0xEB)
+                        outlinePaint.strokeWidth = 3f
+                    }
+                    mv.overlays.add(poly)
+                    dyn.add(poly)
+                }
+                for ((i, p) in pts.withIndex()) {
+                    val dot = org.osmdroid.views.overlay.Marker(mv).apply {
+                        position = p
+                        title = "P${i + 1}"
+                        setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_CENTER)
+                    }
+                    mv.overlays.add(dot)
+                    dyn.add(dot)
+                }
+            }
+            mv.invalidate()
+        },
+        modifier = Modifier.fillMaxWidth().height(300.dp)
+    )
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            try { (holders["map"] as? org.osmdroid.views.MapView)?.onDetach() } catch (_: Exception) {}
+            holders.clear()
+        }
     }
 }

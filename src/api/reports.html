@@ -72,6 +72,9 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<link rel="stylesheet" href="/leaflet.css">
+<script src="/leaflet.js"></script>
+<script src="/tp-maps.js"></script>
 </head>
 <body>
 <div class="topbar">
@@ -174,6 +177,9 @@ let deviceNames = {};
 let heatMap = null;
 let heatCircles = [];
 let heatInfoWin = null;
+let heatOsm = false;
+let heatOsmMap = null;
+let heatOsmInfo = null;
 
 function isoDate(d){ return d.toISOString().split('T')[0]; }
 function setRange(days){ const to=new Date(); const from=new Date(Date.now()-days*86400000); fromInput.value=isoDate(from); toInput.value=isoDate(to); }
@@ -214,9 +220,11 @@ document.querySelectorAll('#tabs .tab').forEach(b=>{
 });
 
 async function ensureHeatMap(){
-  if(heatMap) return heatMap;
+  if(heatMap || heatOsmMap) return heatMap || heatOsmMap;
   const res = await fetch(`${API_BASE}/api/settings/public`);
   const data = await res.json().catch(() => ({}));
+  const provider = ((data.map_provider || 'osm') + '').toLowerCase();
+  if(provider !== 'google') return initOsmHeatMap();
   const key = (data.google_maps_api_key || '').trim();
   if(!key){
     document.getElementById('heat-note').textContent = '· Google Maps API key not set — an admin must add it in Settings → Maps.';
@@ -242,6 +250,19 @@ async function ensureHeatMap(){
     });
   }
   return heatMap;
+}
+
+function initOsmHeatMap(){
+  if (!window.L || !window.TPMaps) {
+    document.getElementById('heat-note').textContent = '· Free maps failed to load (/leaflet.js).';
+    return null;
+  }
+  heatOsmMap = TPMaps.create(document.getElementById('heatmap-map'), {
+    center: [52.52, 13.405], zoom: 10,
+  });
+  heatOsmInfo = L.popup({ closeButton: true });
+  heatOsm = true;
+  return heatOsmMap;
 }
 
 async function loadDevices(){
@@ -426,10 +447,29 @@ function hideEmpty(){ emptyEl.style.display='none'; }
 async function renderHeatMap(){
   const map = await ensureHeatMap();
   if(!map) return;
-  for(const c of heatCircles.splice(0)) c.setMap(null);
+  for(const c of heatCircles.splice(0)) {
+    if (c.setMap) c.setMap(null);
+    else if (heatOsmMap) heatOsmMap.removeLayer(c);
+  }
   const cells = cache.heatmap.slice(0,200);
   if(!cells.length){ return; }
   let maxCount = Math.max(...cells.map(c=>c.count), 1);
+  if (heatOsm) {
+    const bounds = L.latLngBounds([]);
+    for(const c of cells){
+      const intensity = c.count / maxCount;
+      const color = c.count >= 10 ? '#dc2626' : (c.count >= 3 ? '#f87171' : '#fca5a5');
+      const circle = L.circle([c.lat, c.lon], {
+        radius: 90 + intensity * 420,
+        color, weight: 1, fillColor: color, fillOpacity: 0.28 + intensity * 0.32,
+      }).addTo(heatOsmMap);
+      circle.bindPopup(`<b>${c.count} speeding points</b><br/>max ${c.max_speed_kmh} km/h · avg ${Number(c.avg_speed_kmh).toFixed(1)} km/h`);
+      heatCircles.push(circle);
+      bounds.extend([c.lat, c.lon]);
+    }
+    heatOsmMap.fitBounds(bounds.pad(0.1));
+    return;
+  }
   const bounds = new google.maps.LatLngBounds();
   for(const c of cells){
     const intensity = c.count / maxCount;

@@ -3,6 +3,9 @@ package com.trackpulse.app.ui
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.trackpulse.app.LocalSession
 import com.trackpulse.app.data.Position
 import java.io.File
 import java.time.Instant
@@ -83,6 +86,17 @@ fun csvFileName(prefix: String, imei: String?): String {
     val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(java.util.Date())
     val who = imei?.takeIf { it.isNotBlank() }?.let { "-$it" } ?: ""
     return "$prefix$who-$stamp.csv"
+}
+
+/** Effective dark mode honoring the in-app theme setting (system/light/dark). */
+@androidx.compose.runtime.Composable
+fun rememberAppDarkTheme(): Boolean {
+    val mode by LocalSession.current.store.themeMode.collectAsState(initial = "system")
+    return when (mode) {
+        "light" -> false
+        "dark" -> true
+        else -> androidx.compose.foundation.isSystemInDarkTheme()
+    }
 }
 
 // --- Navigation cursor markers ------------------------------------------------------

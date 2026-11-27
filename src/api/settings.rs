@@ -40,6 +40,7 @@ pub async fn public_settings(State(state): State<AppState>) -> Json<serde_json::
         "platform_name": settings.platform_name,
         "google_maps_api_key": settings.google_maps_api_key,
         "theme": settings.theme,
+        "map_provider": settings.map_provider,
     }))
 }
 
@@ -69,6 +70,8 @@ pub struct UpdateSettingsRequest {
     pub google_maps_api_key: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_map_provider")]
+    pub map_provider: String,
 }
 
 fn default_idle_minutes() -> i64 {
@@ -77,6 +80,10 @@ fn default_idle_minutes() -> i64 {
 
 fn default_theme() -> String {
     "auto".to_string()
+}
+
+fn default_map_provider() -> String {
+    "osm".to_string()
 }
 
 pub async fn update_settings(
@@ -128,6 +135,7 @@ pub async fn update_settings(
         idle_threshold_minutes: body.idle_threshold_minutes,
         google_maps_api_key,
         theme: crate::storage::normalize_theme(&body.theme),
+        map_provider: crate::storage::normalize_map_provider(&body.map_provider),
     };
 
     let storage = state.storage.lock().unwrap();

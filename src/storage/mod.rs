@@ -122,10 +122,19 @@ pub struct AppSettings {
     /// back to `auto` when read.
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Map stack: `osm` (default, free OpenStreetMap tiles — no key, no
+    /// billing) or `google` (Google Maps JavaScript API, needs an API key).
+    /// Unknown values fall back to `osm` when read.
+    #[serde(default = "default_map_provider")]
+    pub map_provider: String,
 }
 
 fn default_idle_minutes() -> i64 {
     15
+}
+
+fn default_map_provider() -> String {
+    "osm".to_string()
 }
 
 fn default_theme() -> String {
@@ -145,6 +154,19 @@ pub fn normalize_theme(value: &str) -> String {
     }
 }
 
+/// Map providers accepted by the settings API and the web UI.
+pub const SETTING_MAP_PROVIDERS: &[&str] = &["osm", "google"];
+
+/// Normalize a stored or submitted provider name; unknown becomes `osm`.
+pub fn normalize_map_provider(value: &str) -> String {
+    let v = value.trim().to_lowercase();
+    if SETTING_MAP_PROVIDERS.contains(&v.as_str()) {
+        v
+    } else {
+        default_map_provider()
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -154,6 +176,7 @@ impl Default for AppSettings {
             idle_threshold_minutes: default_idle_minutes(),
             google_maps_api_key: String::new(),
             theme: default_theme(),
+            map_provider: default_map_provider(),
         }
     }
 }
@@ -796,6 +819,9 @@ impl SqliteStorage {
         if let Some(value) = values.get("theme") {
             settings.theme = normalize_theme(value);
         }
+        if let Some(value) = values.get("map_provider") {
+            settings.map_provider = normalize_map_provider(value);
+        }
 
         Ok(settings)
     }
@@ -817,6 +843,7 @@ impl SqliteStorage {
                 settings.google_maps_api_key.trim().to_string(),
             ),
             ("theme", normalize_theme(&settings.theme)),
+            ("map_provider", normalize_map_provider(&settings.map_provider)),
         ];
 
         for (key, value) in entries {
@@ -1369,6 +1396,7 @@ mod tests {
             idle_threshold_minutes: 20,
             google_maps_api_key: "AIza-test-key".to_string(),
             theme: "ocean".to_string(),
+            map_provider: "google".to_string(),
         };
         storage.update_settings(&custom).unwrap();
         let loaded = storage.get_settings().unwrap();
@@ -1378,12 +1406,15 @@ mod tests {
         assert_eq!(loaded.idle_threshold_minutes, 20);
         assert_eq!(loaded.google_maps_api_key, "AIza-test-key");
         assert_eq!(loaded.theme, "ocean");
+        assert_eq!(loaded.map_provider, "google");
 
-        // Unknown theme names fall back to auto.
+        // Unknown theme/provider names fall back to auto/osm.
         let mut weird = custom.clone();
         weird.theme = "neon".to_string();
+        weird.map_provider = "yandex".to_string();
         storage.update_settings(&weird).unwrap();
         assert_eq!(storage.get_settings().unwrap().theme, "auto");
+        assert_eq!(storage.get_settings().unwrap().map_provider, "osm");
     }
 
     #[test]

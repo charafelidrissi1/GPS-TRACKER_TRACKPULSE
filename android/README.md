@@ -58,10 +58,10 @@ With a Google Maps key baked in (optional — also configurable server-side):
   clears it both sides.
 - Live updates use `ws://…/ws` with the session cookie; the app reconnects
   with backoff and refreshes viewer assignments without restarting.
-- Maps use the Google Maps SDK. The key can come from the server
-  (`Settings → Maps` on web → `/api/settings/public`) or be baked in at
-  build time (see above). Without a key the app still works — lists,
-  reports, replay, events — the map shows a setup hint.
+- Maps: OpenStreetMap (osmdroid) by default — free, no key, follows the
+  server's Settings → Maps provider choice and the app theme (dark map at
+  night). Switch the server to Google to use the Google Maps SDK instead;
+  its key can come from the server or be baked in at build time (see above).
 - CSV exports (`format=csv` endpoints) are shared via Android's share sheet.
 - `local.properties` (your SDK path) is machine-local and ignored by git.
 - `minSdk 26`, `target/compileSdk 35`, Kotlin 2.0, Compose BOM 2024.09.00.

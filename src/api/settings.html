@@ -72,6 +72,8 @@
   .theme-swatch .sw.light { background: linear-gradient(180deg, #ffffff 55%, #f1f5f9 55%); }
   .theme-swatch .sw.dark { background: linear-gradient(180deg, #111c31 55%, #0b1220 55%); }
   .theme-swatch .sw.ocean { background: linear-gradient(180deg, #0a2e47 55%, #062033 55%); }
+  .theme-swatch .sw.osm { background: linear-gradient(180deg, #dff0e2 55%, #a7d7b5 55%); }
+  .theme-swatch .sw.google { background: linear-gradient(180deg, #e8f0fe 55%, #c7d2fe 55%); }
   .theme-swatch b { font-size: 0.78rem; color: var(--text); text-align: center; }
   .theme-swatch i { font-style: normal; font-size: 0.64rem; color: var(--muted); text-align: center; }
   @media (max-width: 640px) { .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -225,13 +227,24 @@
       <section class="card">
         <div class="card-head">
           <h2>Maps</h2>
-          <p>Google Maps JavaScript API key used by every map page.</p>
+          <p>Map provider used by every map page. OpenStreetMap is free forever — no key, no billing.</p>
         </div>
         <div class="card-body">
           <div class="field">
+            <label>Map provider</label>
+            <div class="theme-grid" id="provider-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+              <button type="button" class="theme-swatch" data-provider-value="osm">
+                <span class="sw osm"></span><b>OpenStreetMap</b><i>Free, no key</i>
+              </button>
+              <button type="button" class="theme-swatch" data-provider-value="google">
+                <span class="sw google"></span><b>Google Maps</b><i>Needs API key</i>
+              </button>
+            </div>
+          </div>
+          <div class="field" id="gmaps-key-wrap">
             <label for="gmaps-key">Google Maps API key</label>
             <input class="solo" id="gmaps-key" type="text" maxlength="300" placeholder="AIza…" autocomplete="off" />
-            <span class="hint">Create a <b>browser key</b> in Google Cloud Console with <b>Maps JavaScript API</b> enabled and an HTTP-referrer restriction for your domain (e.g. <b>trackpulse.giggty.com/*</b>). Maps show a setup hint until a key is saved. The key is stored in SQLite and sent to browsers by design — restrict it, never commit a real key to git.</span>
+            <span class="hint">Only used when the provider is Google Maps. Create a <b>browser key</b> in Google Cloud Console with <b>Maps JavaScript API</b> enabled and an HTTP-referrer restriction for your domain. The key is stored in SQLite and sent to browsers by design — restrict it, never commit a real key to git.</span>
           </div>
         </div>
       </section>
@@ -305,6 +318,16 @@ const overspeed = document.getElementById('overspeed');
 const timeout = document.getElementById('timeout');
 const idleInput = document.getElementById('idle');
 const gmapsKey = document.getElementById('gmaps-key');
+const gmapsKeyWrap = document.getElementById('gmaps-key-wrap');
+const providerGrid = document.getElementById('provider-grid');
+const providerSwatches = Array.from(providerGrid.querySelectorAll('.theme-swatch'));
+let mapProvider = 'osm';
+function paintProviderSwatches() {
+  providerSwatches.forEach((el) => {
+    el.classList.toggle('selected', el.dataset.providerValue === mapProvider);
+  });
+  gmapsKeyWrap.style.display = mapProvider === 'google' ? '' : 'none';
+}
 const themeGrid = document.getElementById('theme-grid');
 const themeSwatches = Array.from(themeGrid.querySelectorAll('.theme-swatch'));
 let themeValue = 'auto';
@@ -342,6 +365,7 @@ function current() {
     idle_threshold_minutes: Number(idleInput.value),
     google_maps_api_key: gmapsKey.value.trim(),
     theme: themeValue,
+    map_provider: mapProvider,
   };
 }
 
@@ -365,7 +389,8 @@ function setDirty() {
     || value.online_timeout_seconds !== saved.online_timeout_seconds
     || value.idle_threshold_minutes !== saved.idle_threshold_minutes
     || value.google_maps_api_key !== (saved.google_maps_api_key || '')
-    || value.theme !== (saved.theme || 'auto');
+    || value.theme !== (saved.theme || 'auto')
+    || value.map_provider !== (saved.map_provider || 'osm');
   saveNote.textContent = dirty ? 'Unsaved changes' : 'All changes saved';
   saveNote.classList.toggle('dirty', dirty);
   saveButton.disabled = !dirty;
@@ -385,6 +410,10 @@ function apply(settings) {
   gmapsKey.value = saved.google_maps_api_key || '';
   themeValue = saved.theme;
   paintThemeSwatches();
+  if (typeof saved.map_provider !== 'string') saved.map_provider = 'osm';
+  mapProvider = (saved.map_provider === 'google' || saved.map_provider === 'osm')
+    ? saved.map_provider : 'osm';
+  paintProviderSwatches();
   previewName.textContent = settings.platform_name;
   saveNote.textContent = 'All changes saved';
   saveNote.classList.remove('dirty');
@@ -418,6 +447,13 @@ themeSwatches.forEach((el) => {
     themeValue = el.dataset.themeValue || 'auto';
     paintThemeSwatches();
     previewTheme();
+    setDirty();
+  });
+});
+providerSwatches.forEach((el) => {
+  el.addEventListener('click', () => {
+    mapProvider = el.dataset.providerValue || 'osm';
+    paintProviderSwatches();
     setDirty();
   });
 });

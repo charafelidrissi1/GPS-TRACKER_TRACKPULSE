@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        // Theme picker (System / Light / Dark) in Settings.
-        versionName = "0.0.4"
+        versionCode = 5
+        // Free OpenStreetMap maps (osmdroid) alongside Google Maps.
+        versionName = "0.0.5"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).
@@ -90,6 +90,9 @@ dependencies {
     implementation("com.google.android.gms:play-services-maps:18.2.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.maps.android:maps-compose:4.3.3")
+
+    // Free maps fallback: OpenStreetMap (osmdroid, no key / no billing)
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

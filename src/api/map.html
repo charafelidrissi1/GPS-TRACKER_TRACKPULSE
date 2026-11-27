@@ -133,6 +133,9 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<link rel="stylesheet" href="/leaflet.css">
+<script src="/leaflet.js"></script>
+<script src="/tp-maps.js"></script>
 </head>
 <body>
 <div class="topbar">
@@ -208,6 +211,38 @@ let infoWin = null;
 let mapReadyResolve = null;
 const mapReady = new Promise((resolve) => { mapReadyResolve = resolve; });
 
+async function initMap() {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/public`);
+    const data = await res.json().catch(() => ({}));
+    const provider = ((data.map_provider || 'osm') + '').toLowerCase();
+    if (provider === 'google') return initGMap();
+    initOsmMap();
+  } catch (e) {
+    console.error('map init', e);
+    mapReadyResolve(false);
+  }
+}
+
+function initOsmMap() {
+  if (!window.L || !window.TPMaps) {
+    showToast('Free maps failed to load (/leaflet.js). Check your connection and reload.');
+    mapReadyResolve(false);
+    return;
+  }
+  osmMap = TPMaps.create(document.getElementById('map'), {
+    center: [52.52, 13.405],
+    zoom: 10,
+  });
+  osmInfo = L.popup({ closeButton: true });
+  osmMode = true;
+  osmMap.on('dragstart', () => setFollow(false));
+  loadDevices();
+  didInitialFit = false;
+  if (Object.keys(markers).length) { fitAllMarkers(); didInitialFit = true; }
+  mapReadyResolve(true);
+}
+
 async function initGMap() {
   try {
     const res = await fetch(`${API_BASE}/api/settings/public`);
@@ -259,6 +294,9 @@ async function initGMap() {
 // State
 // ---------------------------------------------------------------------------
 const markers = {};      // imei -> { marker, path, polyline, animToken }
+let osmMap = null;        // Leaflet map when provider=osm (free tiles)
+let osmInfo = null;      // shared Leaflet popup
+let osmMode = false;      // true once the OSM map is active
 let devicesData = {};    // imei -> device object
 let activityItems = [];  // newest first
 let selectedImei = null;
@@ -456,7 +494,93 @@ let didInitialFit = false;
 
 /// Create a map marker for a device position if it doesn't exist yet.
 /// `move` is false while a live animation is in progress.
+function ensureOsmMarker(imei, pos, online, move = true) {
+  if (!osmMap || !window.L || !window.TPMaps) return null;
+  let entry = markers[imei];
+  const latlng = [pos.latitude, pos.longitude];
+  const color = online ? '#14b8a6' : '#94a3b8';
+
+  if (!entry) {
+    const marker = L.marker(latlng, {
+      icon: TPMaps.arrowIcon(color, pos.angle),
+      title: deviceLabel(imei),
+    }).addTo(osmMap);
+    marker.on('click', () => {
+      osmInfo.setLatLng(marker.getLatLng()).setContent(popupHtml(pos)).openOn(osmMap);
+      selectDevice(imei);
+    });
+    entry = markers[imei] = { marker, path: [], polyline: null, animToken: 0, osm: true };
+  } else {
+    entry.marker.setIcon(TPMaps.arrowIcon(color, pos.angle));
+    if (move) {
+      const cur = entry.marker.getLatLng();
+      if (!cur || cur.lat !== latlng[0] || cur.lng !== latlng[1]) entry.marker.setLatLng(latlng);
+    }
+  }
+  return entry;
+}
+
+// --- Backend-agnostic marker/position helpers -------------------------------
+function mPos(entry) {
+  if (!entry) return null;
+  if (entry.osm) {
+    const ll = entry.marker.getLatLng();
+    return { lat: ll.lat, lng: ll.lng };
+  }
+  const cur = entry.marker.getPosition();
+  return cur ? { lat: cur.lat(), lng: cur.lng() } : null;
+}
+
+function mSetPos(entry, latlng) {
+  if (entry.osm) entry.marker.setLatLng([latlng.lat, latlng.lng]);
+  else entry.marker.setPosition(latlng);
+}
+
+function mSetHeading(entry, online, selected, angle) {
+  if (entry.osm) TPMaps.setHeading(entry.marker, angle);
+  else entry.marker.setIcon(markerIcon(online, selected, angle));
+}
+
+function mFitBounds(bounds, pad) {
+  if (osmMode) {
+    if (osmMap) osmMap.fitBounds(bounds, { padding: [pad, pad] });
+    return;
+  }
+  if (map) map.fitBounds(bounds, pad);
+}
+
+function mPanTo(latlng) {
+  if (osmMode) {
+    if (osmMap) osmMap.panTo([latlng.lat, latlng.lng]);
+    return;
+  }
+  if (map) map.panTo(latlng);
+}
+
+function mSetCenterZoom(latlng, zoom) {
+  if (osmMode) {
+    if (osmMap) osmMap.setView([latlng.lat, latlng.lng], zoom);
+    return;
+  }
+  if (!map) return;
+  map.setCenter(latlng);
+  map.setZoom(zoom);
+}
+
+function mOpenPopup(entry, pos) {
+  if (entry.osm) {
+    const ll = entry.marker.getLatLng();
+    osmInfo.setLatLng(ll).setContent(popupHtml(pos)).openOn(osmMap);
+  } else {
+    infoWin.setContent(popupHtml(pos));
+    infoWin.open(map, entry.marker);
+  }
+}
+
+/// Create a map marker for a device position if it doesn't exist yet.
+/// `move` is false while a live animation is in progress.
 function ensureMarker(imei, pos, online, move = true) {
+  if (osmMode) return ensureOsmMarker(imei, pos, online, move);
   if (!map || !window.google) return null;
   let entry = markers[imei];
   const latlng = { lat: pos.latitude, lng: pos.longitude };
@@ -488,6 +612,17 @@ function ensureMarker(imei, pos, online, move = true) {
 
 /// Zoom the map so every known device is visible.
 function fitAllMarkers() {
+  if (osmMode) {
+    if (!osmMap) return;
+    const pts = Object.values(markers).map(mPos).filter(Boolean);
+    if (!pts.length) return;
+    if (pts.length === 1) {
+      osmMap.setView([pts[0].lat, pts[0].lng], 15);
+      return;
+    }
+    osmMap.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lng])), { padding: [70, 70] });
+    return;
+  }
   if (!map) return;
   const positions = Object.values(markers).map(m => m.marker.getPosition()).filter(Boolean);
   if (!positions.length) return;
@@ -564,15 +699,13 @@ function selectDevice(imei) {
 
   if (d && d.latest) {
     updateDetail(d.latest);
-    if (map) {
+    if (osmMode ? osmMap : map) {
       const entry = ensureMarker(imei, d.latest, d.online);
       setFollow(true);
-      const pos = entry.marker.getPosition();
+      const pos = mPos(entry);
       if (pos) {
-        map.setCenter(pos);
-        map.setZoom(15);
-        infoWin.setContent(popupHtml(d.latest));
-        infoWin.open(map, entry.marker);
+        mSetCenterZoom(pos, 15);
+        mOpenPopup(entry, d.latest);
       }
     }
   } else {
@@ -603,15 +736,15 @@ els.followBtn.addEventListener('click', () => setFollow(!followMode));
 function animateMarker(entry, target, duration = 900) {
   entry.animToken = (entry.animToken || 0) + 1;
   const token = entry.animToken;
-  const start = entry.marker.getPosition();
-  const from = start ? { lat: start.lat(), lng: start.lng() } : { ...target };
+  const start = mPos(entry);
+  const from = start || { ...target };
   const t0 = performance.now();
 
   function step(now) {
     if (entry.animToken !== token) return;
     const t = Math.min(1, (now - t0) / duration);
     const e = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
-    entry.marker.setPosition({
+    mSetPos(entry, {
       lat: from.lat + (target.lat - from.lat) * e,
       lng: from.lng + (target.lng - from.lng) * e,
     });
@@ -626,7 +759,7 @@ function handlePosition(pos) {
   const existing = markers[imei];
 
   if (existing) {
-    existing.marker.setIcon(markerIcon(true, imei === selectedImei, pos.angle));
+    mSetHeading(existing, true, imei === selectedImei, pos.angle);
     animateMarker(existing, latlng);
   }
 
@@ -636,14 +769,21 @@ function handlePosition(pos) {
   if (entry) {
     entry.path.push(latlng);
     if (entry.path.length > 50) entry.path.shift();
-    if (entry.polyline) entry.polyline.setPath(entry.path);
-    else entry.polyline = new google.maps.Polyline({
-      path: [...entry.path],
-      strokeColor: '#2563eb',
-      strokeWeight: 2,
-      strokeOpacity: 0.55,
-      map,
-    });
+    if (entry.osm) {
+      const line = entry.path.map(p => [p.lat, p.lng]);
+      if (entry.polyline) entry.polyline.setLatLngs(line);
+      else entry.polyline = L.polyline(line, { color: '#2563eb', weight: 2, opacity: 0.55 }).addTo(osmMap);
+    } else if (entry.polyline) {
+      entry.polyline.setPath(entry.path);
+    } else {
+      entry.polyline = new google.maps.Polyline({
+        path: [...entry.path],
+        strokeColor: '#2563eb',
+        strokeWeight: 2,
+        strokeOpacity: 0.55,
+        map,
+      });
+    }
   }
 
   // Update local device data
@@ -663,7 +803,7 @@ function handlePosition(pos) {
 
   if (imei === selectedImei) {
     updateDetail(pos);
-    if (followMode && map) map.panTo(latlng);
+    if (followMode) mPanTo(latlng);
   }
 
   // Optimistic stats increment (corrected by the next loadStats).
@@ -796,9 +936,10 @@ let heatCircles = [];
 let heatOn = false;
 const heatBtn = document.getElementById('heat-btn');
 async function toggleHeat() {
-  if (!map) { showToast('Map is still loading…'); return; }
+  const activeMap = osmMode ? osmMap : map;
+  if (!activeMap) { showToast('Map is still loading…'); return; }
   if (heatOn && heatCircles.length) {
-    heatCircles.forEach(c => c.setMap(null));
+    heatCircles.forEach(c => { if (c.setMap) c.setMap(null); else activeMap.removeLayer(c); });
     heatCircles = []; heatOn = false;
     heatBtn.textContent = 'Speed heatmap: off';
     return;
@@ -811,31 +952,46 @@ async function toggleHeat() {
     const data = await res.json();
     const cells = data.cells || [];
     const maxCount = Math.max(1, ...cells.slice(0, 20).map(c => c.count));
-    const bounds = new google.maps.LatLngBounds();
+    let bounds = osmMode ? L.latLngBounds([]) : new google.maps.LatLngBounds();
     for (const c of cells.slice(0, 200)) {
       const intensity = c.count / maxCount;
       const radius = 80 + intensity * 320;
-      const color = c.max_speed_kmh > 100 ? '#dc2626' : '#ef4444';
-      const circle = new google.maps.Circle({
-        center: { lat: c.lat, lng: c.lon },
-        radius,
-        strokeColor: color,
-        strokeWeight: 1,
-        fillColor: c.max_speed_kmh > 100 ? '#dc2626' : '#f87171',
-        fillOpacity: 0.18 + intensity * 0.38,
-        map,
-      });
-      const win = new google.maps.InfoWindow({
-        content: `<b>${c.count} speeding points</b><br/>max ${c.max_speed_kmh} km/h · avg ${Number(c.avg_speed_kmh).toFixed(0)} km/h`,
-      });
-      circle.addListener('click', (e) => win.setPosition(e.latLng) || win.open(map));
-      heatCircles.push(circle);
-      bounds.extend(circle.getCenter());
+      const html = `<b>${c.count} speeding points</b><br/>max ${c.max_speed_kmh} km/h · avg ${Number(c.avg_speed_kmh).toFixed(0)} km/h`;
+      if (osmMode) {
+        const circle = L.circle([c.lat, c.lon], {
+          radius,
+          color: c.max_speed_kmh > 100 ? '#dc2626' : '#ef4444',
+          weight: 1,
+          fillColor: c.max_speed_kmh > 100 ? '#dc2626' : '#f87171',
+          fillOpacity: 0.18 + intensity * 0.38,
+        }).addTo(activeMap);
+        circle.bindPopup(html);
+        heatCircles.push(circle);
+        bounds.extend([c.lat, c.lon]);
+      } else {
+        const color = c.max_speed_kmh > 100 ? '#dc2626' : '#ef4444';
+        const circle = new google.maps.Circle({
+          center: { lat: c.lat, lng: c.lon },
+          radius,
+          strokeColor: color,
+          strokeWeight: 1,
+          fillColor: c.max_speed_kmh > 100 ? '#dc2626' : '#f87171',
+          fillOpacity: 0.18 + intensity * 0.38,
+          map: activeMap,
+        });
+        const win = new google.maps.InfoWindow({ content: html });
+        circle.addListener('click', (e) => win.setPosition(e.latLng) || win.open(activeMap));
+        heatCircles.push(circle);
+        bounds.extend(circle.getCenter());
+      }
     }
     heatOn = true;
     heatBtn.textContent = `Speed heatmap: on (${cells.length} hotspots)`;
     if (!cells.length) showToast('No speeding hotspots in the last 7 days');
-    else if (heatCircles.length) map.fitBounds(bounds, 60);
+    else if (heatCircles.length) {
+      if (osmMode) activeMap.fitBounds(bounds, { padding: [60, 60] });
+      else activeMap.fitBounds(bounds, 60);
+    }
   } catch (e) {
     console.error(e);
     heatBtn.textContent = 'Speed heatmap: off';
@@ -847,7 +1003,7 @@ heatBtn.addEventListener('click', toggleHeat);
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
-initGMap();
+initMap();
 connectWS();
 loadStats();
 loadDevices();

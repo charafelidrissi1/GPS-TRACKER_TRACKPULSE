@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.8.0] - 2026-11-27
+
+### Added
+
+- Free OpenStreetMap maps as an alternative to Google Maps, selectable in
+  Settings → Maps (new default: no key, no billing, no quota). All web map
+  pages (dashboard, replay, trip history, geofences, reports heatmap) run on
+  Leaflet with OSM standard tiles, dark-mode filtered tiles, and an Esri
+  satellite toggle — same nav-cursor markers, trails, heat circles,
+  polygons, and tap-to-draw geofences. Google Maps stays available by
+  switching the provider back (needs the API key as before).
+
 ## [0.7.10] - 2026-11-27
 
 ### Fixed

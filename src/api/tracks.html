@@ -56,6 +56,9 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<link rel="stylesheet" href="/leaflet.css">
+<script src="/leaflet.js"></script>
+<script src="/tp-maps.js"></script>
 </head>
 <body>
 <div class="topbar">
@@ -96,8 +99,38 @@ let map = null;
 let infoWin = null;
 let trackPolyline = null;
 let trackMarkers = [];
+let osmMap = null;
+let osmMode = false;
+let osmInfo = null;
 
 async function initMap() {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/public`);
+    const data = await res.json().catch(() => ({}));
+    const provider = ((data.map_provider || 'osm') + '').toLowerCase();
+    if (provider === 'google') return initGMap();
+    initOsmMap();
+  } catch (e) {
+    console.error('map init', e);
+  }
+}
+
+function initOsmMap() {
+  if (!window.L || !window.TPMaps) {
+    const hint = document.getElementById('map-hint');
+    hint.style.display = 'block';
+    hint.innerHTML = 'Free maps failed to load (/leaflet.js). Check your connection and reload.';
+    return;
+  }
+  osmMap = TPMaps.create(document.getElementById('map'), {
+    center: [52.52, 13.405], zoom: 8,
+  });
+  osmInfo = L.popup({ closeButton: true });
+  osmMode = true;
+  loadDevices();
+}
+
+async function initGMap() {
   try {
     const res = await fetch(`${API_BASE}/api/settings/public`);
     const data = await res.json().catch(() => ({}));
@@ -167,8 +200,14 @@ async function loadDevices() {
 }
 
 function clearTrack() {
-  if (trackPolyline) { trackPolyline.setMap(null); trackPolyline = null; }
-  for (const m of trackMarkers) m.setMap(null);
+  if (osmMode) {
+    if (trackPolyline) osmMap.removeLayer(trackPolyline);
+    trackPolyline = null;
+    for (const m of trackMarkers) osmMap.removeLayer(m);
+  } else {
+    if (trackPolyline) { trackPolyline.setMap(null); trackPolyline = null; }
+    for (const m of trackMarkers) m.setMap(null);
+  }
   trackMarkers = [];
   tracksList.innerHTML = '';
   emptyEl.style.display = 'block';
@@ -179,7 +218,7 @@ function formatTime(ms) {
 }
 
 async function loadTrack() {
-  if (!map) return;
+  if (!(osmMode ? osmMap : map)) return;
   const imei = imeiSel.value;
   const from = fromInput.value;
   const to = toInput.value;
@@ -205,44 +244,67 @@ async function loadTrack() {
 
     emptyEl.style.display = 'none';
     const path = [];
-    const bounds = new google.maps.LatLngBounds();
+    const bounds = osmMode ? L.latLngBounds([]) : new google.maps.LatLngBounds();
 
     for (let i = 0; i < points.length; i++) {
       const p = points[i];
       const isLast = i === points.length - 1;
       const pos = { lat: p.latitude, lng: p.longitude };
       path.push(pos);
-      bounds.extend(pos);
+      if (osmMode) bounds.extend([pos.lat, pos.lng]);
+      else bounds.extend(pos);
 
-      const m = new google.maps.Marker({
-        position: pos,
-        map,
-        title: `${formatTime(p.timestamp_ms)} — ${p.speed} km/h`,
-        icon: isLast ? {
-          // Navigation cursor on the latest fix, spun by GPS heading.
-          path: 'M 0,-20 L 12,12 L 0,6 L -12,12 Z',
-          scale: 0.9,
-          rotation: Number(p.angle) || 0,
-          anchor: new google.maps.Point(0, 0),
-          fillColor: '#14b8a6',
-          fillOpacity: 1,
-          strokeColor: '#fff',
-          strokeWeight: 2,
-        } : {
-          path: google.maps.SymbolPath.CIRCLE,
-          scale: 5,
-          fillColor: p.speed > 80 ? '#ef4444' : '#2563eb',
-          fillOpacity: 0.85,
-          strokeColor: '#fff',
-          strokeWeight: 1,
-        },
-      });
-      m.addListener('click', () => {
-        infoWin.setContent(
-          `<div style="font-size:0.8rem"><b>${formatTime(p.timestamp_ms)}</b><br/>Speed: ${p.speed} km/h • Alt: ${p.altitude}m • Sats: ${p.satellites}</div>`
-        );
-        infoWin.open(map, m);
-      });
+      const tip = `${formatTime(p.timestamp_ms)} — ${p.speed} km/h`;
+      const popupHtml = `<div style="font-size:0.8rem"><b>${formatTime(p.timestamp_ms)}</b><br/>Speed: ${p.speed} km/h • Alt: ${p.altitude}m • Sats: ${p.satellites}</div>`;
+      let m;
+      if (osmMode) {
+        if (isLast) {
+          m = L.marker([pos.lat, pos.lng], {
+            icon: TPMaps.arrowIcon('#14b8a6', p.angle),
+            title: tip,
+          }).addTo(osmMap);
+        } else {
+          m = L.circleMarker([pos.lat, pos.lng], {
+            radius: 5,
+            color: '#fff',
+            weight: 1,
+            fillColor: p.speed > 80 ? '#ef4444' : '#2563eb',
+            fillOpacity: 0.85,
+          }).addTo(osmMap);
+        }
+        m.bindTooltip(tip);
+        m.on('click', () => {
+          osmInfo.setLatLng([pos.lat, pos.lng]).setContent(popupHtml).openOn(osmMap);
+        });
+      } else {
+        m = new google.maps.Marker({
+          position: pos,
+          map,
+          title: tip,
+          icon: isLast ? {
+            // Navigation cursor on the latest fix, spun by GPS heading.
+            path: 'M 0,-20 L 12,12 L 0,6 L -12,12 Z',
+            scale: 0.9,
+            rotation: Number(p.angle) || 0,
+            anchor: new google.maps.Point(0, 0),
+            fillColor: '#14b8a6',
+            fillOpacity: 1,
+            strokeColor: '#fff',
+            strokeWeight: 2,
+          } : {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 5,
+            fillColor: p.speed > 80 ? '#ef4444' : '#2563eb',
+            fillOpacity: 0.85,
+            strokeColor: '#fff',
+            strokeWeight: 1,
+          },
+        });
+        m.addListener('click', () => {
+          infoWin.setContent(popupHtml);
+          infoWin.open(map, m);
+        });
+      }
       trackMarkers.push(m);
 
       const div = document.createElement('div');
@@ -256,14 +318,21 @@ async function loadTrack() {
       tracksList.appendChild(div);
     }
 
-    trackPolyline = new google.maps.Polyline({
-      path,
-      strokeColor: '#2563eb',
-      strokeWeight: 3,
-      strokeOpacity: 0.7,
-      map,
-    });
-    map.fitBounds(bounds, 60);
+    if (osmMode) {
+      trackPolyline = L.polyline(path.map(p => [p.lat, p.lng]), {
+        color: '#2563eb', weight: 3, opacity: 0.7,
+      }).addTo(osmMap);
+      osmMap.fitBounds(bounds.pad(0.1));
+    } else {
+      trackPolyline = new google.maps.Polyline({
+        path,
+        strokeColor: '#2563eb',
+        strokeWeight: 3,
+        strokeOpacity: 0.7,
+        map,
+      });
+      map.fitBounds(bounds, 60);
+    }
   } catch (e) {
     console.error(e);
     emptyEl.style.display = 'block';

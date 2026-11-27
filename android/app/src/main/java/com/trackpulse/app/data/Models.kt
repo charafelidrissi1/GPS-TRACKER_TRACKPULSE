@@ -81,7 +81,8 @@ data class AppSettings(
 
 data class PublicSettings(
     val platform_name: String = "TrackPulse",
-    val google_maps_api_key: String = ""
+    val google_maps_api_key: String = "",
+    val map_provider: String = "osm"
 )
 
 data class CurrentUser(

@@ -107,6 +107,9 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<link rel="stylesheet" href="/leaflet.css">
+<script src="/leaflet.js"></script>
+<script src="/tp-maps.js"></script>
 </head>
 <body>
 <div class="topbar">
@@ -222,6 +225,41 @@ function carArrowIcon(heading) {
     strokeColor: '#fff',
     strokeWeight: 2,
   };
+}
+
+let osmMap = null;
+let osmMode = false;
+
+async function initMap() {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/public`);
+    const data = await res.json().catch(() => ({}));
+    const provider = ((data.map_provider || 'osm') + '').toLowerCase();
+    if (provider === 'google') return initGMap();
+    initOsmMap();
+  } catch (e) {
+    console.error('map init', e);
+    mapReadyResolve(false);
+  }
+}
+
+function initOsmMap() {
+  if (!window.L || !window.TPMaps) {
+    const note = document.getElementById('empty-note');
+    if (note) {
+      note.textContent = 'Free maps failed to load (/leaflet.js). Check your connection and reload.';
+      note.classList.add('visible');
+    }
+    mapReadyResolve(false);
+    return;
+  }
+  osmMap = TPMaps.create(document.getElementById('map'), {
+    center: [52.52, 13.405],
+    zoom: 10,
+  });
+  osmMap.on('dragstart', () => setFollow(false));
+  osmMode = true;
+  mapReadyResolve(true);
 }
 
 async function initGMap() {
@@ -419,11 +457,18 @@ function clearRoute() {
   pause();
   state.points = [];
   state.lastTrailIdx = -1;
-  if (fullLine) fullLine.setPath([]);
-  if (traveledLine) traveledLine.setPath([]);
-  if (startMarker) { startMarker.setMap(null); startMarker = null; }
-  if (endMarker) { endMarker.setMap(null); endMarker = null; }
-  if (carMarker) { carMarker.setMap(null); carMarker = null; }
+  if (osmMode) {
+    for (const l of [fullLine, traveledLine]) if (l) osmMap.removeLayer(l);
+    for (const m of [startMarker, endMarker, carMarker]) if (m) osmMap.removeLayer(m);
+  } else {
+    if (fullLine) fullLine.setPath([]);
+    if (traveledLine) traveledLine.setPath([]);
+    if (startMarker) { startMarker.setMap(null); startMarker = null; }
+    if (endMarker) { endMarker.setMap(null); endMarker = null; }
+    if (carMarker) { carMarker.setMap(null); carMarker = null; }
+    return;
+  }
+  fullLine = traveledLine = startMarker = endMarker = carMarker = null;
   playback.classList.remove('visible');
   routeStats.classList.remove('visible');
   emptyNote.classList.remove('visible');
@@ -464,22 +509,40 @@ async function loadRoute() {
     state.lastTrailIdx = -1;
 
     const latlngs = points.map(p => ({ lat: p.latitude, lng: p.longitude }));
-    fullLine.setPath(latlngs);
-    traveledLine.setPath([]);
+    const latlngArr = latlngs.map(p => [p.lat, p.lng]);
+    if (osmMode) {
+      fullLine = L.polyline(latlngArr, { color: '#93c5fd', weight: 4, opacity: 0.85 }).addTo(osmMap);
+      traveledLine = L.polyline([], { color: '#2563eb', weight: 4, opacity: 0.95 }).addTo(osmMap);
+    } else {
+      fullLine.setPath(latlngs);
+      traveledLine.setPath([]);
+    }
 
-    startMarker = new google.maps.Marker({
-      position: latlngs[0], map, label: 'S', title: 'Start',
-    });
-    endMarker = new google.maps.Marker({
-      position: latlngs[latlngs.length - 1], map, label: 'E', title: 'End',
-    });
-    carMarker = new google.maps.Marker({
-      position: latlngs[0], map, icon: carArrowIcon(points[0].angle), title: 'Vehicle',
-    });
+    if (osmMode) {
+      startMarker = L.circleMarker(latlngArr[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(osmMap).bindTooltip('Start');
+      const last = latlngArr[latlngArr.length - 1];
+      endMarker = L.circleMarker(last, { radius: 7, color: '#fff', weight: 2, fillColor: '#ef4444', fillOpacity: 1 }).addTo(osmMap).bindTooltip('End');
+      carMarker = L.marker(latlngArr[0], { icon: TPMaps.arrowIcon('#14b8a6', points[0].angle), title: 'Vehicle' }).addTo(osmMap);
+    } else {
+      startMarker = new google.maps.Marker({
+        position: latlngs[0], map, label: 'S', title: 'Start',
+      });
+      endMarker = new google.maps.Marker({
+        position: latlngs[latlngs.length - 1], map, label: 'E', title: 'End',
+      });
+      carMarker = new google.maps.Marker({
+        position: latlngs[0], map, icon: carArrowIcon(points[0].angle), title: 'Vehicle',
+      });
+    }
 
     if (latlngs.length === 1) {
-      map.setCenter(latlngs[0]);
-      map.setZoom(15);
+      if (osmMode) osmMap.setView(latlngArr[0], 15);
+      else {
+        map.setCenter(latlngs[0]);
+        map.setZoom(15);
+      }
+    } else if (osmMode) {
+      osmMap.fitBounds(L.latLngBounds(latlngArr), { padding: [90, 90] });
     } else {
       const bounds = new google.maps.LatLngBounds();
       latlngs.forEach(p => bounds.extend(p));
@@ -550,15 +613,21 @@ function renderAt(ms) {
   if (!loc) return;
 
   const latlng = { lat: loc.lat, lng: loc.lon };
-  carMarker.setPosition(latlng);
-  carMarker.setIcon(carArrowIcon(loc.point.angle));
+  if (osmMode) {
+    carMarker.setLatLng([latlng.lat, latlng.lng]);
+    TPMaps.setHeading(carMarker, loc.point.angle);
+  } else {
+    carMarker.setPosition(latlng);
+    carMarker.setIcon(carArrowIcon(loc.point.angle));
+  }
 
   // Update the traveled portion only when the segment changes.
   if (loc.idx !== state.lastTrailIdx) {
     state.lastTrailIdx = loc.idx;
     const trail = state.points.slice(0, loc.idx + 1).map(p => ({ lat: p.latitude, lng: p.longitude }));
     trail.push(latlng);
-    traveledLine.setPath(trail);
+    if (osmMode) traveledLine.setLatLngs(trail.map(p => [p.lat, p.lng]));
+    else traveledLine.setPath(trail);
   }
 
   tSpeed.textContent = `${loc.point.speed} km/h`;
@@ -571,7 +640,10 @@ function renderAt(ms) {
   totalEl.textContent = fmtClock(state.endMs - state.startMs);
   if (!state.seeking) seek.value = String(Math.round(((ms - state.startMs) / span) * 1000));
 
-  if (state.follow && map) map.panTo(latlng);
+  if (state.follow) {
+    if (osmMode && osmMap) osmMap.panTo([latlng.lat, latlng.lng]);
+    else if (map) map.panTo(latlng);
+  }
 }
 
 function updatePlayButton() {
@@ -675,9 +747,9 @@ imeiSel.addEventListener('change', loadRoute);
 loadBtn.addEventListener('click', loadRoute);
 
 (async function init() {
-  await initGMap();
+  await initMap();
   await loadDevices();
-  if (imeiSel.value && map) loadRoute();
+  if (imeiSel.value && (map || osmMap)) loadRoute();
 })();
 </script>
 <script src="/auth.js"></script>

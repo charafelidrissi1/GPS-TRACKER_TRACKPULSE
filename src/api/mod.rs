@@ -178,6 +178,9 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", get(auth::setup_page))
         .route("/auth.js", get(auth::auth_js))
         .route("/theme.js", get(theme_js))
+        .route("/tp-maps.js", get(tp_maps_js))
+        .route("/leaflet.js", get(leaflet_js))
+        .route("/leaflet.css", get(leaflet_css))
         .route("/logo.svg", get(logo_svg))
         .route("/favicon.ico", get(favicon))
         .route("/api/auth/status", get(auth::status))
@@ -431,6 +434,33 @@ async fn theme_js() -> impl IntoResponse {
             "application/javascript; charset=utf-8",
         )],
         include_str!("theme.js"),
+    )
+}
+
+async fn tp_maps_js() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        include_str!("tp-maps.js"),
+    )
+}
+
+async fn leaflet_js() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        include_str!("leaflet.js"),
+    )
+}
+
+async fn leaflet_css() -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("leaflet.css"),
     )
 }
 

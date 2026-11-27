@@ -36,6 +36,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +78,7 @@ import com.trackpulse.app.ui.StatChip
 import com.trackpulse.app.ui.formatDateTime
 import com.trackpulse.app.ui.formatKm
 import com.trackpulse.app.ui.navArrowIcon
+import com.trackpulse.app.ui.rememberAppDarkTheme
 import com.trackpulse.app.ui.trackDistanceKm
 import kotlinx.coroutines.launch
 
@@ -87,6 +89,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val branding by session.branding.collectAsState()
+    val useGoogleMap = (branding.map_provider.ifBlank { "osm" }) == "google"
     val stats by session.stats.collectAsState()
     val serverUrl by session.serverUrl.collectAsState()
     val user by session.user.collectAsState()
@@ -109,6 +112,8 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
 
     val camera: CameraPositionState = rememberCameraPositionState()
     var mapReady by remember { mutableStateOf(false) }
+    var osmViewRef by remember { mutableStateOf<org.osmdroid.views.MapView?>(null) }
+    var osmCentered by remember { mutableStateOf(false) }
 
     // Location permission for the My-Location layer.
     var locationGranted by remember {
@@ -155,7 +160,11 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     LaunchedEffect(selected?.latest?.latitude, selected?.latest?.longitude, follow) {
         val pos = selected?.latest
         if (follow && pos != null && mapReady) {
-            camera.animate(CameraUpdateFactory.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 15f))
+            if (useGoogleMap) {
+                camera.animate(CameraUpdateFactory.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 15f))
+            } else {
+                osmViewRef?.controller?.animateTo(org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude))
+            }
         }
     }
 
@@ -164,8 +173,14 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
         if (!mapReady || devices.isEmpty()) return@LaunchedEffect
         val anchor = devices.firstOrNull { it.online }?.latest
             ?: devices.firstNotNullOfOrNull { it.latest }
-        if (anchor != null && camera.position.target.latitude == 0.0) {
-            camera.move(CameraUpdateFactory.newLatLngZoom(LatLng(anchor.latitude, anchor.longitude), 12f))
+        if (useGoogleMap) {
+            if (anchor != null && camera.position.target.latitude == 0.0) {
+                camera.move(CameraUpdateFactory.newLatLngZoom(LatLng(anchor.latitude, anchor.longitude), 12f))
+            }
+        } else if (anchor != null && !osmCentered) {
+            osmViewRef?.controller?.setCenter(org.osmdroid.util.GeoPoint(anchor.latitude, anchor.longitude))
+            osmViewRef?.controller?.setZoom(12.0)
+            osmCentered = true
         }
     }
 
@@ -202,12 +217,19 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     ?: devices.firstOrNull { it.online }?.latest
                     ?: devices.firstNotNullOfOrNull { it.latest }
                 if (pos != null) {
-                    scope.launch {
-                        camera.animate(
-                            CameraUpdateFactory.newLatLngZoom(
-                                LatLng(pos.latitude, pos.longitude), 15f
+                    if (useGoogleMap) {
+                        scope.launch {
+                            camera.animate(
+                                CameraUpdateFactory.newLatLngZoom(
+                                    LatLng(pos.latitude, pos.longitude), 15f
+                                )
                             )
+                        }
+                    } else {
+                        osmViewRef?.controller?.animateTo(
+                            org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude)
                         )
+                        osmViewRef?.controller?.setZoom(15.0)
                     }
                 } else {
                     // No positions yet: jump to device location if permitted.
@@ -216,12 +238,19 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                             LocationServices.getFusedLocationProviderClient(context)
                                 .lastLocation.addOnSuccessListener { loc ->
                                     if (loc != null) {
-                                        scope.launch {
-                                            camera.animate(
-                                                CameraUpdateFactory.newLatLngZoom(
-                                                    LatLng(loc.latitude, loc.longitude), 13f
+                                        if (useGoogleMap) {
+                                            scope.launch {
+                                                camera.animate(
+                                                    CameraUpdateFactory.newLatLngZoom(
+                                                        LatLng(loc.latitude, loc.longitude), 13f
+                                                    )
                                                 )
+                                            }
+                                        } else {
+                                            osmViewRef?.controller?.setCenter(
+                                                org.osmdroid.util.GeoPoint(loc.latitude, loc.longitude)
                                             )
+                                            osmViewRef?.controller?.setZoom(13.0)
                                         }
                                     }
                                 }
@@ -234,9 +263,9 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (!session.mapsKeyConfigured()) {
+            if (useGoogleMap && !session.mapsKeyConfigured()) {
                 ErrorBar(
-                    "No Google Maps API key: paste one in Settings → Maps (server) or rebuild with -PMAPS_API_KEY=…. " +
+                    "No Google Maps API key: switch to free OpenStreetMap in Settings → Maps (server), or add a key. " +
                         "The list below still updates live."
                 )
             }
@@ -289,11 +318,92 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 }
             }
 
-            // Map
+            // Map (Google or free OpenStreetMap, per server setting)
+            val useGoogle = useGoogleMap
+            val osmMarkers = remember { mutableMapOf<String, com.trackpulse.app.ui.maps.OsmDeviceOverlay>() }
+            val osmHeat = remember { mutableListOf<org.osmdroid.views.overlay.Overlay>() }
+
+            // OSM overlay sync: mirrors devices/trails/heatmap into osmdroid.
+            LaunchedEffect(devices, query, onlineOnly, showHeat, heat, selected) {
+                val mv = osmViewRef ?: return@LaunchedEffect
+                if (useGoogle) return@LaunchedEffect
+                val visible = devices.filter {
+                    (!onlineOnly || it.online) &&
+                        (query.isBlank() ||
+                            it.imei.contains(query, true) ||
+                            (it.name ?: "").contains(query, true))
+                }
+                val seen = mutableSetOf<String>()
+                for (d in visible) {
+                    val pos = d.latest ?: continue
+                    seen.add(d.imei)
+                    val gp = org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude)
+                    val entry = osmMarkers[d.imei]
+                    if (entry == null) {
+                        val m = com.trackpulse.app.ui.maps.navMarker(mv, context, d.online, pos.angle.toFloat(), d.displayName)
+                        m.position = gp
+                        m.snippet = "${pos.speed} km/h • ${if (d.online) "online" else "offline"}"
+                        m.setOnMarkerClickListener { _, _ -> vm.select(d); true }
+                        mv.overlays.add(m)
+                        val trail = org.osmdroid.views.overlay.Polyline().apply {
+                            outlinePaint.color = android.graphics.Color.rgb(0x25, 0x63, 0xEB)
+                            outlinePaint.alpha = 140
+                            outlinePaint.strokeWidth = 6f
+                        }
+                        mv.overlays.add(trail)
+                        osmMarkers[d.imei] = com.trackpulse.app.ui.maps.OsmDeviceOverlay(m, trail)
+                    } else {
+                        // Re-icon only when online state or heading bucket changes.
+                        val key = "${if (d.online) 1 else 0}:${(pos.angle / 10).toInt()}"
+                        if (entry.iconKey != key) {
+                            entry.marker.setIcon(
+                                com.trackpulse.app.ui.maps.navMarker(mv, context, d.online, pos.angle.toFloat(), null).icon
+                            )
+                            entry.iconKey = key
+                        }
+                    }
+                    val e = osmMarkers[d.imei] ?: continue
+                    e.marker.position = gp
+                    e.marker.rotation = pos.angle.toFloat()
+                    e.marker.snippet = "${pos.speed} km/h • ${if (d.online) "online" else "offline"}"
+                    @Suppress("UNCHECKED_CAST")
+                    val trailPts = (e.marker.relatedObject as? MutableList<org.osmdroid.util.GeoPoint>)
+                        ?: mutableListOf<org.osmdroid.util.GeoPoint>().also { e.marker.relatedObject = it }
+                    trailPts.add(gp)
+                    while (trailPts.size > 50) trailPts.removeAt(0)
+                    e.trail?.setPoints(trailPts)
+                }
+                val gone = osmMarkers.keys - seen
+                for (id in gone) {
+                    val e = osmMarkers.remove(id)
+                    if (e != null) {
+                        mv.overlays.remove(e.marker)
+                        if (e.trail != null) mv.overlays.remove(e.trail)
+                    }
+                }
+                for (o in osmHeat) mv.overlays.remove(o)
+                osmHeat.clear()
+                if (showHeat) {
+                    for (cell in heat) {
+                        val poly = org.osmdroid.views.overlay.Polygon().apply {
+                            points = com.trackpulse.app.ui.maps.circlePoints(
+                                org.osmdroid.util.GeoPoint(cell.lat, cell.lon), 600.0
+                            )
+                            fillPaint.color = android.graphics.Color.argb(90, 0xFF, 0x3B, 0x30)
+                            outlinePaint.color = android.graphics.Color.rgb(0xFF, 0x3B, 0x30)
+                            outlinePaint.strokeWidth = 2f
+                        }
+                        mv.overlays.add(poly)
+                        osmHeat.add(poly)
+                    }
+                }
+                mv.invalidate()
+            }
             Card(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
+                if (useGoogle) {
                 GoogleMap(
                     modifier = Modifier.fillMaxWidth().height(300.dp),
                     cameraPositionState = camera,
@@ -337,6 +447,29 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                                 strokeColor = Color(0xFFFF3B30),
                                 strokeWidth = 1f
                             )
+                        }
+                    }
+                }
+                } else {
+                    val darkMap = !useGoogleMap && rememberAppDarkTheme()
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
+                                mv.controller.setZoom(12.0)
+                                osmViewRef = mv
+                                com.trackpulse.app.ui.maps.setOsmDark(mv, darkMap)
+                                mapReady = true
+                            }
+                        },
+                        update = { mv ->
+                            com.trackpulse.app.ui.maps.setOsmDark(mv, darkMap)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(300.dp)
+                    )
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            try { osmViewRef?.onDetach() } catch (_: Exception) {}
+                            osmViewRef = null
                         }
                     }
                 }

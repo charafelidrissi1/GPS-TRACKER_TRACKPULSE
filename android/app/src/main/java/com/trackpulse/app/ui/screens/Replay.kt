@@ -225,6 +225,8 @@ object ReplayVmFactory : ViewModelProvider.Factory {
 fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     val session = LocalSession.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    val branding by session.branding.collectAsState()
+    val useGoogleMap = (branding.map_provider.ifBlank { "osm" }) == "google"
     val serverUrl by session.serverUrl.collectAsState()
     val devices by vm.devices.collectAsState()
     val imei by vm.imei.collectAsState()
@@ -319,7 +321,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                 if (points.isEmpty()) {
                     if (loading) LoadingRow("Loading track…")
                     else EmptyState("No track", "Pick a device and range.")
-                } else {
+                } else if (useGoogleMap) {
                     GoogleMap(
                         modifier = Modifier.fillMaxWidth().height(320.dp),
                         cameraPositionState = camera,
@@ -338,6 +340,8 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                             )
                         }
                     }
+                } else {
+                    OsmReplayMap(points = points, index = index, follow = follow)
                 }
             }
             if (points.isNotEmpty()) {
@@ -380,6 +384,82 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun OsmReplayMap(
+    points: List<com.trackpulse.app.data.Position>,
+    index: Int,
+    follow: Boolean
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
+    val holders = remember { mutableMapOf<String, Any>() }
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
+                com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
+                val full = org.osmdroid.views.overlay.Polyline().apply {
+                    outlinePaint.color = android.graphics.Color.rgb(0x93, 0xC5, 0xFD)
+                    outlinePaint.strokeWidth = 8f
+                }
+                val traveled = org.osmdroid.views.overlay.Polyline().apply {
+                    outlinePaint.color = android.graphics.Color.rgb(0x25, 0x63, 0xEB)
+                    outlinePaint.strokeWidth = 8f
+                }
+                val car = com.trackpulse.app.ui.maps.navMarker(mv, ctx, true, 0f, "Vehicle")
+                mv.overlays.add(full)
+                mv.overlays.add(traveled)
+                mv.overlays.add(car)
+                holders["full"] = full
+                holders["traveled"] = traveled
+                holders["car"] = car
+                holders["map"] = mv
+                val line = points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+                if (line.size > 1) {
+                    full.setPoints(line)
+                    var n = 90.0; var s = -90.0; var e = -180.0; var w = 180.0
+                    for (p in line) {
+                        if (p.latitude > s) s = p.latitude
+                        if (p.latitude < n) n = p.latitude
+                        if (p.longitude > e) e = p.longitude
+                        if (p.longitude < w) w = p.longitude
+                    }
+                    mv.zoomToBoundingBox(org.osmdroid.util.BoundingBox(n, e, s, w), false, 90)
+                } else if (line.size == 1) {
+                    mv.controller.setCenter(line[0])
+                    mv.controller.setZoom(15.0)
+                }
+            }
+        },
+        update = { mv ->
+            com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
+            @Suppress("UNCHECKED_CAST")
+            val full = holders["full"] as? org.osmdroid.views.overlay.Polyline ?: return@AndroidView
+            @Suppress("UNCHECKED_CAST")
+            val traveled = holders["traveled"] as? org.osmdroid.views.overlay.Polyline ?: return@AndroidView
+            @Suppress("UNCHECKED_CAST")
+            val car = holders["car"] as? org.osmdroid.views.overlay.Marker ?: return@AndroidView
+            val cur = points.getOrNull(index) ?: return@AndroidView
+            val upto = points.take((index + 1).coerceIn(0, maxOf(1, points.size)))
+                .map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+            traveled.setPoints(upto)
+            val gp = org.osmdroid.util.GeoPoint(cur.latitude, cur.longitude)
+            car.position = gp
+            car.rotation = cur.angle.toFloat()
+            car.title = "${cur.speed} km/h"
+            car.snippet = com.trackpulse.app.ui.formatDateTime(cur.timestamp_ms)
+            if (follow) mv.controller.animateTo(gp)
+            mv.invalidate()
+        },
+        modifier = Modifier.fillMaxWidth().height(320.dp)
+    )
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            try { (holders["map"] as? org.osmdroid.views.MapView)?.onDetach() } catch (_: Exception) {}
+            holders.clear()
         }
     }
 }

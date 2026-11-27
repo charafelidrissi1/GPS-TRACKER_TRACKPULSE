@@ -62,6 +62,9 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<link rel="stylesheet" href="/leaflet.css">
+<script src="/leaflet.js"></script>
+<script src="/tp-maps.js"></script>
 </head>
 <body>
 <div class="topbar">
@@ -83,7 +86,8 @@
     <div class="controls">
       <label>Zone name</label>
       <input type="text" id="gf-name" placeholder="e.g. Depot Zone A" />
-      <p style="font-size:0.7rem;color:#6b7280;margin-bottom:0.5rem">Draw a polygon with the map toolbar, then click Save.</p>
+      <p style="font-size:0.7rem;color:#6b7280;margin-bottom:0.5rem" id="draw-help">Draw a polygon with the map toolbar, then click Save.</p>
+      <button id="draw-btn" style="display:none">Draw: off</button>
       <button id="save-btn" disabled>Save Geofence</button>
       <button id="clear-btn" class="secondary">Clear Drawing</button>
     </div>
@@ -99,6 +103,16 @@ let map = null;
 let drawingManager = null;
 let drawnPolygon = null;
 const gfPolygons = [];
+// OSM drawing state (free-maps mode): tap the map to add vertices.
+let osmMap = null;
+let osmMode = false;
+let osmInfo = null;
+let drawing = false;
+let draftRing = [];
+let draftLine = null;
+const draftDots = [];
+const drawBtn = document.getElementById('draw-btn');
+const drawHelp = document.getElementById('draw-help');
 
 const nameInput = document.getElementById('gf-name');
 const saveBtn = document.getElementById('save-btn');
@@ -127,6 +141,66 @@ function geoJSONToPaths(geojson) {
 }
 
 async function initMap() {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/public`);
+    const data = await res.json().catch(() => ({}));
+    const provider = ((data.map_provider || 'osm') + '').toLowerCase();
+    if (provider === 'google') return initGMap();
+    initOsmMap();
+  } catch (e) {
+    console.error('map init', e);
+  }
+}
+
+function initOsmMap() {
+  if (!window.L || !window.TPMaps) {
+    const hint = document.getElementById('map-hint');
+    hint.style.display = 'block';
+    hint.innerHTML = 'Free maps failed to load (/leaflet.js). Check your connection and reload.';
+    return;
+  }
+  osmMap = TPMaps.create(document.getElementById('map'), {
+    center: [52.52, 13.405], zoom: 10,
+  });
+  osmInfo = L.popup({ closeButton: true });
+  osmMode = true;
+  drawBtn.style.display = '';
+  drawHelp.textContent = 'Tap Draw, then tap the map to add corners (3+). Tap Save to store the zone.';
+  osmMap.on('click', (e) => {
+    if (!drawing) return;
+    draftRing.push(e.latlng);
+    redrawDraft();
+    saveBtn.disabled = draftRing.length < 3;
+  });
+  loadGeofences();
+}
+
+function redrawDraft() {
+  if (draftLine) { osmMap.removeLayer(draftLine); draftLine = null; }
+  while (draftDots.length) osmMap.removeLayer(draftDots.pop());
+  if (!draftRing.length) return;
+  const pts = draftRing.map(p => [p.lat, p.lng]);
+  draftLine = L.polyline(pts, { color: '#2563eb', weight: 2 }).addTo(osmMap);
+  for (const p of pts) {
+    draftDots.push(L.circleMarker(p, { radius: 4, color: '#fff', weight: 2, fillColor: '#2563eb', fillOpacity: 1 }).addTo(osmMap));
+  }
+}
+
+function clearDraft() {
+  draftRing = [];
+  if (draftLine && osmMap) { osmMap.removeLayer(draftLine); draftLine = null; }
+  while (draftDots.length && osmMap) osmMap.removeLayer(draftDots.pop());
+}
+
+function ringToGeoJSON(ring) {
+  const path = ring.map(p => [p.lng, p.lat]);
+  if (path.length && (path[0][0] !== path[path.length - 1][0] || path[0][1] !== path[path.length - 1][1])) {
+    path.push(path[0]);
+  }
+  return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [path] } };
+}
+
+async function initGMap() {
   try {
     const res = await fetch(`${API_BASE}/api/settings/public`);
     const data = await res.json().catch(() => ({}));
@@ -195,7 +269,12 @@ async function loadGeofences() {
 
 function renderGeofences(geofences) {
   gfList.innerHTML = '';
-  for (const p of gfPolygons.splice(0)) p.setMap(null);
+  for (const p of gfPolygons.splice(0)) {
+    try {
+      if (p.setMap) p.setMap(null);
+      else if (osmMap) osmMap.removeLayer(p);
+    } catch (_) { /* ignore */ }
+  }
 
   if (!geofences.length) {
     emptyEl.style.display = 'block';
@@ -230,9 +309,21 @@ function renderGeofences(geofences) {
     item.appendChild(actions);
     gfList.appendChild(item);
 
-    if (!map) continue;
+    const activeMap = osmMode ? osmMap : map;
+    if (!activeMap) continue;
     try {
       for (const path of geoJSONToPaths(gf.geojson)) {
+        if (osmMode) {
+          const poly = L.polygon(path.map(p => [p.lat, p.lng]), {
+            color: '#dc2626', weight: 2, fillColor: '#dc2626', fillOpacity: 0.15,
+          }).addTo(activeMap);
+          poly.bindTooltip(gf.name);
+          poly.on('click', (e) => {
+            osmInfo.setLatLng(e.latlng).setContent(`<b>${gf.name.replace(/</g, '&lt;')}</b>`).openOn(activeMap);
+          });
+          gfPolygons.push(poly);
+          continue;
+        }
         const poly = new google.maps.Polygon({
           paths: path,
           strokeColor: '#dc2626', strokeWeight: 2,
@@ -252,9 +343,14 @@ function renderGeofences(geofences) {
 async function saveGeofence() {
   const name = nameInput.value.trim();
   if (!name) { alert('Enter a zone name'); return; }
-  if (!drawnPolygon) { alert('Draw a polygon on the map first'); return; }
-
-  const geojson = polygonPathToGeoJSON(drawnPolygon);
+  let geojson = null;
+  if (osmMode) {
+    if (draftRing.length < 3) { alert('Tap the map to add at least 3 corners first (enable Draw first)'); return; }
+    geojson = ringToGeoJSON(draftRing);
+  } else {
+    if (!drawnPolygon) { alert('Draw a polygon on the map first'); return; }
+    geojson = polygonPathToGeoJSON(drawnPolygon);
+  }
   saveBtn.textContent = 'Saving…';
   saveBtn.disabled = true;
 
@@ -266,8 +362,13 @@ async function saveGeofence() {
     });
     if (!res.ok) throw new Error('Save failed');
     nameInput.value = '';
-    drawnPolygon.setMap(null);
-    drawnPolygon = null;
+    if (osmMode) {
+      clearDraft();
+      setDrawing(false);
+    } else if (drawnPolygon) {
+      drawnPolygon.setMap(null);
+      drawnPolygon = null;
+    }
     saveBtn.textContent = 'Save Geofence';
     loadGeofences();
   } catch (e) {
@@ -289,8 +390,18 @@ async function deleteGeofence(id) {
 }
 
 function zoomToGeofence(geojson) {
-  if (!map) return;
   try {
+    if (osmMode) {
+      if (!osmMap) return;
+      const bounds = L.latLngBounds([]);
+      let any = false;
+      for (const path of geoJSONToPaths(geojson)) {
+        for (const pt of path) { bounds.extend([pt.lat, pt.lng]); any = true; }
+      }
+      if (any) osmMap.fitBounds(bounds.pad(0.1));
+      return;
+    }
+    if (!map) return;
     const bounds = new google.maps.LatLngBounds();
     let any = false;
     for (const path of geoJSONToPaths(geojson)) {
@@ -300,8 +411,26 @@ function zoomToGeofence(geojson) {
   } catch (e) {}
 }
 
+function setDrawing(on) {
+  drawing = on;
+  drawBtn.textContent = on ? 'Draw: on' : 'Draw: off';
+  if (!on) {
+    // Keep the draft so the user can still save after toggling off.
+  } else {
+    saveBtn.disabled = draftRing.length < 3;
+  }
+}
+
+drawBtn.addEventListener('click', () => setDrawing(!drawing));
+
 saveBtn.addEventListener('click', saveGeofence);
 clearBtn.addEventListener('click', () => {
+  if (osmMode) {
+    clearDraft();
+    setDrawing(false);
+    saveBtn.disabled = true;
+    return;
+  }
   if (drawnPolygon) { drawnPolygon.setMap(null); drawnPolygon = null; }
   saveBtn.disabled = true;
 });

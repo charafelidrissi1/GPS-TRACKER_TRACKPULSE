@@ -25,7 +25,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -165,6 +167,8 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
     val session = LocalSession.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val branding by session.branding.collectAsState()
+    val useGoogleMap = (branding.map_provider.ifBlank { "osm" }) == "google"
     val serverUrl by session.serverUrl.collectAsState()
     val devices by vm.devices.collectAsState()
     val imei by vm.imei.collectAsState()
@@ -249,7 +253,7 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
                 if (points.isEmpty()) {
                     if (loading) LoadingRow("Loading track…")
                     else EmptyState("No points", "Choose a wider range.")
-                } else {
+                } else if (useGoogleMap) {
                     GoogleMap(
                         modifier = Modifier.fillMaxWidth().height(340.dp),
                         cameraPositionState = camera,
@@ -278,6 +282,8 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
                             }
                         }
                     }
+                } else {
+                    OsmTracksMap(points = points)
                 }
             }
             if (points.isNotEmpty()) {
@@ -297,5 +303,62 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
+    val context = LocalContext.current
+    val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
+                com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
+                val line = points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+                if (line.size > 1) {
+                    val poly = org.osmdroid.views.overlay.Polyline().apply {
+                        setPoints(line)
+                        outlinePaint.color = android.graphics.Color.rgb(0x25, 0x63, 0xEB)
+                        outlinePaint.strokeWidth = 8f
+                    }
+                    mv.overlays.add(poly)
+                    var n = 90.0; var s = -90.0; var e = -180.0; var w = 180.0
+                    for (p in line) {
+                        if (p.latitude > s) s = p.latitude
+                        if (p.latitude < n) n = p.latitude
+                        if (p.longitude > e) e = p.longitude
+                        if (p.longitude < w) w = p.longitude
+                    }
+                    mv.zoomToBoundingBox(org.osmdroid.util.BoundingBox(n, e, s, w), false, 60)
+                } else if (line.size == 1) {
+                    mv.controller.setCenter(line[0])
+                    mv.controller.setZoom(13.0)
+                }
+                points.firstOrNull()?.let {
+                    val m = org.osmdroid.views.overlay.Marker(mv)
+                    m.position = org.osmdroid.util.GeoPoint(it.latitude, it.longitude)
+                    m.title = "Start"
+                    m.snippet = formatDateTime(it.timestamp_ms)
+                    m.setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_BOTTOM)
+                    mv.overlays.add(m)
+                }
+                if (points.size > 1) {
+                    points.last().let {
+                        val m = com.trackpulse.app.ui.maps.navMarker(mv, ctx, true, it.angle.toFloat(), "End")
+                        m.position = org.osmdroid.util.GeoPoint(it.latitude, it.longitude)
+                        m.snippet = formatDateTime(it.timestamp_ms)
+                        mv.overlays.add(m)
+                    }
+                }
+                mv.invalidate()
+            }
+        },
+        update = { mv ->
+            com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
+        },
+        modifier = Modifier.fillMaxWidth().height(340.dp)
+    )
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { }
     }
 }
