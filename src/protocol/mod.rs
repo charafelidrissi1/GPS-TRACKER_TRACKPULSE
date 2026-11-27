@@ -397,10 +397,10 @@ struct RawRecord {
 /// `skip_pad`: skip 2 bytes after the N1 group (firmware quirk observed in
 /// the wild: a 2-byte pad between N1 entries and the N2 count).
 ///
-/// `suffix_zeros`: consume a 2-byte `00 00` suffix after the N8 group of
-/// every record (firmware quirk observed in real captures from IMEI
-/// 867857031213783: each 56-byte record carries 2 trailing zero bytes,
-/// making 58 bytes on the wire, followed by a 1-byte record-count trailer).
+/// `suffix`: consume that many `00` bytes after the N8 group of every
+/// record (firmware quirk observed in real captures from IMEI
+/// 867857031213783: trailing zero bytes per record on the wire, followed
+/// by a 1-byte record-count trailer).
 ///
 /// Every structural fact is validated (counts, GPS range, exact consumption);
 /// anything off returns `MalformedRecord`.
@@ -411,7 +411,7 @@ fn parse_records_ext(
     num_records: usize,
     no_len_gps: bool,
     skip_pad: bool,
-    suffix_zeros: bool,
+    suffix: usize,
     wide: bool,
 ) -> Result<(Vec<RawRecord>, usize), ProtocolError> {
     if num_records == 0 || num_records > 255 {
@@ -551,15 +551,15 @@ fn parse_records_ext(
         if counted != total {
             return Err(ProtocolError::MalformedRecord);
         }
-        // Firmware quirk: 2 zero bytes after the N8 group of every record.
-        if suffix_zeros {
-            if offset + 2 > end {
+        // Firmware quirk: zero bytes after the N8 group of every record.
+        if suffix > 0 {
+            if offset + suffix > end {
                 return Err(ProtocolError::MalformedRecord);
             }
-            if data[offset] != 0 || data[offset + 1] != 0 {
+            if data[offset..offset + suffix].iter().any(|&b| b != 0) {
                 return Err(ProtocolError::MalformedRecord);
             }
-            offset += 2;
+            offset += suffix;
         }
 
         out.push(RawRecord {
@@ -612,36 +612,36 @@ pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usi
     // 2-byte zero suffix per record, so try that combination first.
     let no_len_first = payload.get(11).map(|b| *b != 15).unwrap_or(true);
     let mut layouts = [
-        (false, false, false),
-        (false, false, true),
-        (false, true, false),
-        (false, true, true),
-        (true, false, false),
-        (true, false, true),
-        (true, true, false),
-        (true, true, true),
+        (false, false, 0),
+        (false, false, 2),
+        (false, true, 0),
+        (false, true, 2),
+        (true, false, 0),
+        (true, false, 2),
+        (true, true, 0),
+        (true, true, 2),
     ];
     if no_len_first {
         layouts = [
-            (true, false, true),
-            (true, false, false),
-            (true, true, false),
-            (true, true, true),
-            (false, false, false),
-            (false, false, true),
-            (false, true, false),
-            (false, true, true),
+            (true, false, 2),
+            (true, false, 0),
+            (true, true, 0),
+            (true, true, 2),
+            (false, false, 0),
+            (false, false, 2),
+            (false, true, 0),
+            (false, true, 2),
         ];
     }
 
     let mut last_err = ProtocolError::MalformedRecord;
-    for (no_len_gps, skip_pad, suffix_zeros) in layouts {
+    for (no_len_gps, skip_pad, suffix) in layouts {
         match parse_records_ext(
             &payload[2..],
             num_records,
             no_len_gps,
             skip_pad,
-            suffix_zeros,
+            suffix,
             true,
         ) {
             Ok((records, used)) => {
@@ -735,9 +735,10 @@ pub fn parse_avl_packet_genuine(
 
     let mut last_err = ProtocolError::MalformedRecord;
     // Genuine records have no GPS length prefix; the prefixed layout is
-    // still tried in case a unit sends it.
-    for no_len_gps in [true, false] {
-        let parsed = parse_records_ext(&payload[2..], num_records, no_len_gps, false, false, wide);
+    // still tried in case a unit sends it. Per-record zero suffixes seen in
+    // the wild: none (350317170767788) or up to 4 (867857031213783).
+    for (no_len_gps, suffix) in [(true, 0), (true, 2), (true, 4), (false, 0)] {
+        let parsed = parse_records_ext(&payload[2..], num_records, no_len_gps, false, suffix, wide);
         let (records, used) = match parsed {
             Ok(v) => v,
             Err(e) => {
@@ -863,9 +864,15 @@ mod tests {
     }
 
     /// Build a genuine-Teltonika-framed packet (4-byte preamble, trailing
-    /// record count, zero pad, ARC-or-CCITT CRC) mirroring the wild capture
-    /// from IMEI 350317170767788 (Codec 8, no GPS length prefix).
-    fn build_genuine_packet(wide: bool, use_arc: bool, pad: usize) -> (Vec<u8>, Position) {
+    /// record count, zero pad, ARC-or-CCITT CRC) mirroring wild captures:
+    /// Codec 8 with no suffix (IMEI 350317170767788), or Codec 8 Extended
+    /// with a per-record zero suffix (IMEI 867857031213783).
+    fn build_genuine_packet(
+        wide: bool,
+        use_arc: bool,
+        pad: usize,
+        rec_suffix: usize,
+    ) -> (Vec<u8>, Position) {
         let mut pos = sample_position();
         pos.timestamp_ms = 1_795_774_198_000;
         pos.latitude = 31.9426083;
@@ -916,6 +923,8 @@ mod tests {
         rec.put_u32(115_488_039);
         // N8: none.
         put_count(&mut rec, 0);
+        // Per-record zero suffix (firmware quirk on some units).
+        rec.extend(std::iter::repeat(0u8).take(rec_suffix));
 
         let codec = if wide { CODEC_8_EXT } else { CODEC_8 };
         let mut payload = bytes::BytesMut::new();
@@ -941,7 +950,7 @@ mod tests {
 
     #[test]
     fn genuine_codec8_arc_roundtrip() {
-        let (packet, pos) = build_genuine_packet(false, true, 2);
+        let (packet, pos) = build_genuine_packet(false, true, 2, 0);
         let (decoded, consumed) = parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
         assert_eq!(consumed, packet.len());
         assert_eq!(decoded.imei, pos.imei);
@@ -957,7 +966,7 @@ mod tests {
 
     #[test]
     fn genuine_codec8e_ccitt_roundtrip_no_pad() {
-        let (packet, pos) = build_genuine_packet(true, false, 0);
+        let (packet, pos) = build_genuine_packet(true, false, 0, 0);
         let (decoded, consumed) =
             parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
         assert_eq!(consumed, packet.len());
@@ -967,15 +976,53 @@ mod tests {
     }
 
     #[test]
+    fn genuine_codec8e_four_byte_record_suffix() {
+        // Mirrors the live RENAULT capture (IMEI 867857031213783): genuine
+        // framing, Codec 8 Extended, no-len GPS, 4 zero bytes after every
+        // record, trailing count, 2-byte pad, ARC CRC.
+        let (packet, pos) = build_genuine_packet(true, true, 2, 4);
+        let (decoded, consumed) =
+            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        assert_eq!(consumed, packet.len());
+        assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
+        assert!((decoded.latitude - pos.latitude).abs() < 1e-6);
+        assert_eq!(decoded.io.get(&21), Some(&4));
+        assert_eq!(decoded.io.get(&66), Some(&14_250));
+        assert_eq!(decoded.io.get(&16), Some(&115_488_039));
+    }
+
+    #[test]
+    fn genuine_parses_real_renault_capture() {
+        // Exact bytes off the wire (IMEI 867857031213783, captured
+        // 2026-11-27): genuine framing, Codec 8 Extended, no-len GPS,
+        // 4 zero bytes after the record, trailing count, 2-byte pad,
+        // CRC-16/ARC. Previously rejected (MalformedRecord); must parse.
+        let buf = unhex(concat!(
+            "00 00 00 00 00 00 00 3d 8e 01 00 00 01 a2 1d 41 99 00 01 fc 16 43 b6 13 0d e9 52 05 65 00 b2 0b 00 00 00 00 00 06 00 04 00 ef 01 00 01 00 00 02 00 00 71 64 00 02 00 42 2d bf 03 84 00 d6 00 00 00 00 00 00 01 00 00 8b 06",
+        ));
+        assert_eq!(buf.len(), 73);
+        let (pos, consumed) =
+            parse_avl_packet_genuine(&buf, "867857031213783").unwrap();
+        assert_eq!(consumed, 73);
+        assert_eq!(pos.imei, "867857031213783");
+        assert!((pos.latitude - 31.9678802).abs() < 1e-6);
+        assert!((pos.longitude - (-6.5649738)).abs() < 1e-6);
+        assert_eq!(pos.speed, 0);
+        assert_eq!(pos.satellites, 11);
+        assert_eq!(pos.io.get(&66), Some(&11711)); // vehicle voltage, mV
+        assert_eq!(pos.io.get(&900), Some(&214));
+    }
+
+    #[test]
     fn genuine_rejects_bad_codec_and_truncation() {
-        let (mut packet, pos) = build_genuine_packet(false, true, 2);
+        let (mut packet, pos) = build_genuine_packet(false, true, 2, 0);
         packet[8] = 0xD6; // garbage codec
         assert!(matches!(
             parse_avl_packet_genuine(&packet, &pos.imei),
             Err(ProtocolError::UnsupportedCodec(0xD6))
         ));
 
-        let (packet, pos) = build_genuine_packet(false, true, 2);
+        let (packet, pos) = build_genuine_packet(false, true, 2, 0);
         let cut = packet.len() - 3; // chop into pad/CRC
         assert!(matches!(
             parse_avl_packet_genuine(&packet[..cut], &pos.imei),
@@ -991,7 +1038,7 @@ mod tests {
     fn genuine_split_arrival_waits_for_counted_region() {
         // Only the counted region present (no tail yet) -> Incomplete, and
         // the packet parses once the tail arrives.
-        let (packet, pos) = build_genuine_packet(false, true, 2);
+        let (packet, pos) = build_genuine_packet(false, true, 2, 0);
         let split = 8 + 43; // preamble + length + counted region
         assert!(matches!(
             parse_avl_packet_genuine(&packet[..split], &pos.imei),
@@ -1008,7 +1055,7 @@ mod tests {
         // bytes, the parser reports Incomplete rather than guessing, so a
         // truncated tail is never mis-consumed. (Unacked data is
         // retransmitted by the tracker, so this always converges.)
-        let (mut packet, pos) = build_genuine_packet(false, true, 2);
+        let (mut packet, pos) = build_genuine_packet(false, true, 2, 0);
         let n = packet.len();
         packet[n - 2] = 0;
         packet[n - 1] = 0;
