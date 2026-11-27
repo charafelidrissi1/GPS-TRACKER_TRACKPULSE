@@ -198,5 +198,5 @@ CHANGELOG.md       release history
   variables listed above.
 - Reporting rules and CSV examples: see `docs/REPORTS.md`.
 - Google Maps key setup: see `docs/MAPS.md`.
-- Release history: see `CHANGELOG.md`. Current version: `0.7.2`
+- Release history: see `CHANGELOG.md`. Current version: `0.7.3`
   (`Cargo.toml`).

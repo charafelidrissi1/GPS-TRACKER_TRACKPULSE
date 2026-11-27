@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.3] - 2026-11-27
+
+### Fixed
+
+- Replay vehicle arrow now rides the route with its pointy head instead of
+  its center: custom arrow symbol anchored at the tip, so rotation swings
+  the tail around the route line and the head stays glued to it.
+
 ## [0.7.2] - 2026-11-27
 
 ### Fixed

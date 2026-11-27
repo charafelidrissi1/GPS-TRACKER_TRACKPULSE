@@ -205,10 +205,14 @@ let mapReadyResolve = null;
 const mapReady = new Promise((resolve) => { mapReadyResolve = resolve; });
 
 function carArrowIcon(heading) {
+  // Custom arrow pointing straight up (0 deg = north, matching headings).
+  // The tip sits at (0, -22) and is used as the anchor, so the pointy head
+  // rides exactly on the route line while rotation swings the tail around it.
   return {
-    path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
-    scale: 6,
+    path: 'M 0,-22 L 13,14 L 5,14 L 5,22 L -5,22 L -5,14 L -13,14 Z',
+    scale: 0.5,
     rotation: Number(heading) || 0,
+    anchor: new google.maps.Point(0, -22),
     fillColor: '#2563eb',
     fillOpacity: 1,
     strokeColor: '#fff',
