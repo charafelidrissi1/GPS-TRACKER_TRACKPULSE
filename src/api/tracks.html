@@ -187,7 +187,9 @@ async function loadTrack() {
     const path = [];
     const bounds = new google.maps.LatLngBounds();
 
-    for (const p of points) {
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      const isLast = i === points.length - 1;
       const pos = { lat: p.latitude, lng: p.longitude };
       path.push(pos);
       bounds.extend(pos);
@@ -196,7 +198,17 @@ async function loadTrack() {
         position: pos,
         map,
         title: `${formatTime(p.timestamp_ms)} — ${p.speed} km/h`,
-        icon: {
+        icon: isLast ? {
+          // Navigation cursor on the latest fix, spun by GPS heading.
+          path: 'M 0,-20 L 12,12 L 0,6 L -12,12 Z',
+          scale: 0.9,
+          rotation: Number(p.angle) || 0,
+          anchor: new google.maps.Point(0, 0),
+          fillColor: '#14b8a6',
+          fillOpacity: 1,
+          strokeColor: '#fff',
+          strokeWeight: 2,
+        } : {
           path: google.maps.SymbolPath.CIRCLE,
           scale: 5,
           fillColor: p.speed > 80 ? '#ef4444' : '#2563eb',

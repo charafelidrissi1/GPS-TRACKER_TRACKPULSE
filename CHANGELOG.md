@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.7] - 2026-11-27
+
+### Changed
+
+- Vehicle markers on all web maps (dashboard, replay, trip history) are now
+  a navigation cursor that rotates with the GPS heading: teal when online,
+  grey when offline, amber when selected.
+
 ## [0.7.6] - 2026-11-27
 
 ### Fixed

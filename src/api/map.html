@@ -326,11 +326,16 @@ function showToast(msg) {
   showToast._t = setTimeout(() => els.toast.classList.remove('show'), 2800);
 }
 
-function markerIcon(online, selected) {
+/// 3D-style navigation cursor shared by all vehicle markers: an arrow
+/// pointing north (rotation 0), spun by the GPS heading. Center-anchored
+/// so it turns in place like a real nav cursor.
+function markerIcon(online, selected, heading) {
   return {
-    path: google.maps.SymbolPath.CIRCLE,
-    scale: selected ? 10 : 8,
-    fillColor: selected ? '#f59e0b' : (online ? '#10b981' : '#94a3b8'),
+    path: 'M 0,-20 L 12,12 L 0,6 L -12,12 Z',
+    scale: selected ? 1.1 : 0.9,
+    rotation: Number(heading) || 0,
+    anchor: new google.maps.Point(0, 0),
+    fillColor: selected ? '#f59e0b' : (online ? '#14b8a6' : '#94a3b8'),
     fillOpacity: 1,
     strokeColor: '#fff',
     strokeWeight: 2,
@@ -452,7 +457,7 @@ function ensureMarker(imei, pos, online, move = true) {
       position: latlng,
       map,
       title: deviceLabel(imei),
-      icon: markerIcon(online, imei === selectedImei),
+      icon: markerIcon(online, imei === selectedImei, pos.angle),
     });
     marker.addListener('click', () => {
       infoWin.setContent(popupHtml(pos));
@@ -461,7 +466,7 @@ function ensureMarker(imei, pos, online, move = true) {
     });
     entry = markers[imei] = { marker, path: [], polyline: null, animToken: 0 };
   } else {
-    entry.marker.setIcon(markerIcon(online, imei === selectedImei));
+    entry.marker.setIcon(markerIcon(online, imei === selectedImei, pos.angle));
     if (move) {
       const cur = entry.marker.getPosition();
       const clat = cur ? cur.lat() : null;
@@ -612,7 +617,7 @@ function handlePosition(pos) {
   const existing = markers[imei];
 
   if (existing) {
-    existing.marker.setIcon(markerIcon(true, imei === selectedImei));
+    existing.marker.setIcon(markerIcon(true, imei === selectedImei, pos.angle));
     animateMarker(existing, latlng);
   }
 

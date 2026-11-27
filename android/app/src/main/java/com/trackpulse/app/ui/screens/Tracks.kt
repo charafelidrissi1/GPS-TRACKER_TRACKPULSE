@@ -61,6 +61,7 @@ import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.csvFileName
 import com.trackpulse.app.ui.formatDateTime
+import com.trackpulse.app.ui.navArrowIcon
 import com.trackpulse.app.ui.shareCsv
 import com.trackpulse.app.ui.trackDistanceKm
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -269,7 +270,10 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
                                 Marker(
                                     state = MarkerState(LatLng(it.latitude, it.longitude)),
                                     title = "End",
-                                    snippet = formatDateTime(it.timestamp_ms)
+                                    snippet = formatDateTime(it.timestamp_ms),
+                                    icon = navArrowIcon(context, true),
+                                    rotation = it.angle.toFloat(),
+                                    anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
                                 )
                             }
                         }

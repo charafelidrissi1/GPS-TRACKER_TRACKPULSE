@@ -84,3 +84,22 @@ fun csvFileName(prefix: String, imei: String?): String {
     val who = imei?.takeIf { it.isNotBlank() }?.let { "-$it" } ?: ""
     return "$prefix$who-$stamp.csv"
 }
+
+// --- Navigation cursor markers ------------------------------------------------------
+// Same cursor as the web maps: an arrow pointing north, spun by GPS heading.
+// Rendered once per drawable and cached (rotation is applied by the map).
+private val navIconCache = mutableMapOf<Int, com.google.android.gms.maps.model.BitmapDescriptor>()
+
+fun navArrowIcon(context: Context, online: Boolean): com.google.android.gms.maps.model.BitmapDescriptor {
+    val res = if (online) com.trackpulse.app.R.drawable.ic_nav_arrow
+    else com.trackpulse.app.R.drawable.ic_nav_arrow_offline
+    return navIconCache.getOrPut(res) {
+        val drawable = androidx.core.content.ContextCompat.getDrawable(context, res)!!
+        val sizePx = (48 * context.resources.displayMetrics.density).toInt()
+        val bitmap = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        drawable.setBounds(0, 0, sizePx, sizePx)
+        drawable.draw(canvas)
+        com.google.android.gms.maps.model.BitmapDescriptorFactory.fromBitmap(bitmap)
+    }
+}

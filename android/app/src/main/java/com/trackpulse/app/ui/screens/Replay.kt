@@ -63,6 +63,7 @@ import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.formatDateTime
+import com.trackpulse.app.ui.navArrowIcon
 import com.trackpulse.app.ui.trackDistanceKm
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -223,6 +224,7 @@ object ReplayVmFactory : ViewModelProvider.Factory {
 @Composable
 fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     val session = LocalSession.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val serverUrl by session.serverUrl.collectAsState()
     val devices by vm.devices.collectAsState()
     val imei by vm.imei.collectAsState()
@@ -329,7 +331,10 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                             Marker(
                                 state = MarkerState(LatLng(it.latitude, it.longitude)),
                                 title = "${it.speed} km/h",
-                                snippet = formatDateTime(it.timestamp_ms)
+                                snippet = formatDateTime(it.timestamp_ms),
+                                icon = navArrowIcon(context, true),
+                                rotation = it.angle.toFloat(),
+                                anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
                             )
                         }
                     }

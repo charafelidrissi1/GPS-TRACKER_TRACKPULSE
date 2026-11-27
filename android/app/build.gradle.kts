@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        // Second Android release: Maps key baked in via -PMAPS_API_KEY.
-        versionName = "0.0.2"
+        versionCode = 3
+        // Navigation cursor markers (native arrow, rotates with heading).
+        versionName = "0.0.3"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

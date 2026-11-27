@@ -55,7 +55,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.compose.CameraPositionState
 import com.google.maps.android.compose.Circle
@@ -77,6 +76,7 @@ import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.StatChip
 import com.trackpulse.app.ui.formatDateTime
 import com.trackpulse.app.ui.formatKm
+import com.trackpulse.app.ui.navArrowIcon
 import com.trackpulse.app.ui.trackDistanceKm
 import kotlinx.coroutines.launch
 
@@ -316,11 +316,9 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                             state = MarkerState(LatLng(pos.latitude, pos.longitude)),
                             title = d.displayName,
                             snippet = "${pos.speed} km/h • ${if (d.online) "online" else "offline"}",
-                            icon = if (d.online) {
-                                BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN)
-                            } else {
-                                BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ROSE)
-                            },
+                            icon = navArrowIcon(context, d.online),
+                            rotation = pos.angle.toFloat(),
+                            anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
                             onClick = { vm.select(d); false }
                         )
                     }
