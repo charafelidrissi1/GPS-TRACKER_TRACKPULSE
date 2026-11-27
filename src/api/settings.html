@@ -61,6 +61,19 @@
   .field .control { display: flex; align-items: stretch; }
   .field input { flex: 1; min-width: 0; padding: 0.6rem 0.7rem; border: 1px solid var(--border); border-radius: 9px 0 0 9px; font: inherit; font-size: 0.88rem; color: var(--text); background: #fff; outline: none; transition: 0.15s; }
   .field input.solo { border-radius: 9px; }
+  /* Appearance theme picker */
+  .theme-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .theme-swatch { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 10px; border: 2px solid var(--border); border-radius: 12px; background: var(--panel); cursor: pointer; font: inherit; transition: 0.15s; }
+  .theme-swatch:hover { border-color: var(--accent); }
+  .theme-swatch.selected { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.18); }
+  .theme-swatch .sw { height: 44px; border-radius: 8px; border: 1px solid rgba(127,140,160,.35); }
+  .theme-swatch .sw.auto { background: linear-gradient(90deg, #f1f5f9 50%, #0b1220 50%); }
+  .theme-swatch .sw.light { background: linear-gradient(180deg, #ffffff 55%, #f1f5f9 55%); }
+  .theme-swatch .sw.dark { background: linear-gradient(180deg, #111c31 55%, #0b1220 55%); }
+  .theme-swatch .sw.ocean { background: linear-gradient(180deg, #0a2e47 55%, #062033 55%); }
+  .theme-swatch b { font-size: 0.78rem; color: var(--text); text-align: center; }
+  .theme-swatch i { font-style: normal; font-size: 0.64rem; color: var(--muted); text-align: center; }
+  @media (max-width: 640px) { .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.1); z-index: 1; }
   .field .unit { display: flex; align-items: center; padding: 0 0.75rem; border: 1px solid var(--border); border-left: none; border-radius: 0 9px 9px 0; background: #f8fafc; color: var(--muted); font-size: 0.76rem; font-weight: 700; white-space: nowrap; }
   .field .hint { font-size: 0.7rem; color: #94a3b8; line-height: 1.45; }
@@ -184,6 +197,30 @@
 
       <section class="card">
         <div class="card-head">
+          <h2>Appearance</h2>
+          <p>Platform-wide theme. Applies instantly on save; visitors still on the old default follow automatically unless they picked their own.</p>
+        </div>
+        <div class="card-body">
+          <div class="theme-grid" id="theme-grid">
+            <button type="button" class="theme-swatch" data-theme-value="auto">
+              <span class="sw auto"></span><b>Auto</b><i>Follows device</i>
+            </button>
+            <button type="button" class="theme-swatch" data-theme-value="light">
+              <span class="sw light"></span><b>Light</b><i>Classic day</i>
+            </button>
+            <button type="button" class="theme-swatch" data-theme-value="dark">
+              <span class="sw dark"></span><b>Dark</b><i>Night ops</i>
+            </button>
+            <button type="button" class="theme-swatch" data-theme-value="ocean">
+              <span class="sw ocean"></span><b>Ocean</b><i>Deep blue</i>
+            </button>
+          </div>
+          <span class="hint">Maps switch to dark styling automatically on Dark and Ocean. Individual browsers can override this in the user menu.</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
           <h2>Maps</h2>
           <p>Google Maps JavaScript API key used by every map page.</p>
         </div>
@@ -258,6 +295,7 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="/theme.js"></script>
 <script src="/auth.js"></script>
 <script>
 const platformName = document.getElementById('platform-name');
@@ -265,6 +303,9 @@ const overspeed = document.getElementById('overspeed');
 const timeout = document.getElementById('timeout');
 const idleInput = document.getElementById('idle');
 const gmapsKey = document.getElementById('gmaps-key');
+const themeGrid = document.getElementById('theme-grid');
+const themeSwatches = Array.from(themeGrid.querySelectorAll('.theme-swatch'));
+let themeValue = 'auto';
 const previewName = document.getElementById('preview-name');
 const saveButton = document.getElementById('save');
 const resetButton = document.getElementById('reset');
@@ -298,7 +339,20 @@ function current() {
     online_timeout_seconds: Number(timeout.value) * 60,
     idle_threshold_minutes: Number(idleInput.value),
     google_maps_api_key: gmapsKey.value.trim(),
+    theme: themeValue,
   };
+}
+
+function paintThemeSwatches() {
+  themeSwatches.forEach((el) => {
+    el.classList.toggle('selected', el.dataset.themeValue === themeValue);
+  });
+}
+
+function previewTheme() {
+  if (window.TPTheme) {
+    try { window.TPTheme.set(themeValue); } catch (_) { /* ignore */ }
+  }
 }
 
 function setDirty() {
@@ -308,7 +362,8 @@ function setDirty() {
     || value.overspeed_kmh !== saved.overspeed_kmh
     || value.online_timeout_seconds !== saved.online_timeout_seconds
     || value.idle_threshold_minutes !== saved.idle_threshold_minutes
-    || value.google_maps_api_key !== (saved.google_maps_api_key || '');
+    || value.google_maps_api_key !== (saved.google_maps_api_key || '')
+    || value.theme !== (saved.theme || 'auto');
   saveNote.textContent = dirty ? 'Unsaved changes' : 'All changes saved';
   saveNote.classList.toggle('dirty', dirty);
   saveButton.disabled = !dirty;
@@ -320,11 +375,14 @@ function apply(settings) {
   saved = { ...settings };
   if (saved.idle_threshold_minutes == null) saved.idle_threshold_minutes = 15;
   if (saved.google_maps_api_key == null) saved.google_maps_api_key = '';
+  if (typeof saved.theme !== 'string' || !saved.theme) saved.theme = 'auto';
   platformName.value = settings.platform_name;
   overspeed.value = settings.overspeed_kmh;
   timeout.value = Math.round(settings.online_timeout_seconds / 60);
   idleInput.value = saved.idle_threshold_minutes;
   gmapsKey.value = saved.google_maps_api_key || '';
+  themeValue = saved.theme;
+  paintThemeSwatches();
   previewName.textContent = settings.platform_name;
   saveNote.textContent = 'All changes saved';
   saveNote.classList.remove('dirty');
@@ -352,8 +410,19 @@ async function load() {
   input.addEventListener('input', setDirty);
 });
 
+paintThemeSwatches();
+themeSwatches.forEach((el) => {
+  el.addEventListener('click', () => {
+    themeValue = el.dataset.themeValue || 'auto';
+    paintThemeSwatches();
+    previewTheme();
+    setDirty();
+  });
+});
+
 resetButton.addEventListener('click', () => {
   if (saved) apply(saved);
+  previewTheme();
   clearError();
 });
 

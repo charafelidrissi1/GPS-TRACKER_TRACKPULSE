@@ -6,6 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.trackpulse.app.data.ServiceLocator
 import com.trackpulse.app.ui.NavGraph
@@ -23,7 +26,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val (store, provider) = ServiceLocator.init(this)
         setContent {
-            TrackPulseTheme {
+            val themeMode by store.themeMode.collectAsState(initial = "system")
+            TrackPulseTheme(
+                darkTheme = when (themeMode) {
+                    "light" -> false
+                    "dark" -> true
+                    else -> isSystemInDarkTheme()
+                }
+            ) {
                 val session: SessionViewModel = viewModel(
                     factory = SessionViewModelFactory(application, store, provider)
                 )

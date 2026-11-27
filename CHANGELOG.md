@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.8] - 2026-11-27
+
+### Added
+
+- Platform themes: Light, Dark, Ocean, plus Auto (follows the visitor's
+  OS setting). The admin default lives in Settings → Appearance and is
+  served to every browser; each browser can override it from the user menu
+  (stored locally). All pages, cards, tables, inputs, modals and Google
+  Maps (dark map styling) follow the theme with smooth transitions, and
+  online dots gently pulse. The Android app follows the same idea with a
+  System / Light / Dark picker in its Settings screen.
+
 ## [0.7.7] - 2026-11-27
 
 ### Changed

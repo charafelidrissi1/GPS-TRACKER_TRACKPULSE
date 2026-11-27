@@ -17,6 +17,7 @@ class SessionStore(private val appContext: Context) {
 
     private val serverUrlKey = stringPreferencesKey("server_url")
     private val tokenKey = stringPreferencesKey("session_token")
+    private val themeModeKey = stringPreferencesKey("theme_mode")
 
     /** In-memory mirror so OkHttp interceptors can read the token synchronously. */
     @Volatile var token: String? = null
@@ -27,6 +28,15 @@ class SessionStore(private val appContext: Context) {
     }
 
     val tokenFlow: Flow<String?> = appContext.dataStore.data.map { prefs -> prefs[tokenKey] }
+
+    /** UI theme: "system" (default), "light" or "dark". Web has its own picker. */
+    val themeMode: Flow<String> =
+        appContext.dataStore.data.map { prefs -> prefs[themeModeKey] ?: "system" }
+
+    suspend fun setThemeMode(value: String) {
+        val v = if (value in setOf("system", "light", "dark")) value else "system"
+        appContext.dataStore.edit { it[themeModeKey] = v }
+    }
 
     suspend fun currentServerUrl(): String = serverUrl.first()
 

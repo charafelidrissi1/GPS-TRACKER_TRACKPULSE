@@ -248,6 +248,12 @@ async function initGMap() {
       streetViewControl: false,
       fullscreenControl: true,
     });
+    if (window.TPTheme) {
+      map.setOptions({ styles: TPTheme.mapStyle() });
+      window.addEventListener('tp:theme', () => {
+        try { map.setOptions({ styles: TPTheme.mapStyle() }); } catch (_) {}
+      });
+    }
     fullLine = new google.maps.Polyline({
       path: [], strokeColor: '#93c5fd', strokeWeight: 4, strokeOpacity: 0.85, map,
     });
@@ -671,6 +677,7 @@ loadBtn.addEventListener('click', loadRoute);
   if (imeiSel.value && map) loadRoute();
 })();
 </script>
+<script src="/theme.js"></script>
 <script src="/auth.js"></script>
 </body>
 </html>

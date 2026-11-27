@@ -117,10 +117,32 @@ pub struct AppSettings {
     /// Empty = maps show a setup hint. Never commit a real key.
     #[serde(default)]
     pub google_maps_api_key: String,
+    /// Platform color theme: one of `light`, `dark`, `ocean`, `auto`.
+    /// `auto` follows the visitor's OS preference. Unknown values fall
+    /// back to `auto` when read.
+    #[serde(default = "default_theme")]
+    pub theme: String,
 }
 
 fn default_idle_minutes() -> i64 {
     15
+}
+
+fn default_theme() -> String {
+    "auto".to_string()
+}
+
+/// Theme names accepted by the settings API and the web UI.
+pub const SETTING_THEMES: &[&str] = &["light", "dark", "ocean", "auto"];
+
+/// Normalize a stored or submitted theme name; anything unknown becomes `auto`.
+pub fn normalize_theme(value: &str) -> String {
+    let v = value.trim().to_lowercase();
+    if SETTING_THEMES.contains(&v.as_str()) {
+        v
+    } else {
+        default_theme()
+    }
 }
 
 impl Default for AppSettings {
@@ -131,6 +153,7 @@ impl Default for AppSettings {
             online_timeout_seconds: 300,
             idle_threshold_minutes: default_idle_minutes(),
             google_maps_api_key: String::new(),
+            theme: default_theme(),
         }
     }
 }
@@ -770,6 +793,9 @@ impl SqliteStorage {
                 settings.google_maps_api_key = v;
             }
         }
+        if let Some(value) = values.get("theme") {
+            settings.theme = normalize_theme(value);
+        }
 
         Ok(settings)
     }
@@ -790,6 +816,7 @@ impl SqliteStorage {
                 "google_maps_api_key",
                 settings.google_maps_api_key.trim().to_string(),
             ),
+            ("theme", normalize_theme(&settings.theme)),
         ];
 
         for (key, value) in entries {
@@ -1333,6 +1360,7 @@ mod tests {
         assert_eq!(settings.online_timeout_seconds, 300);
         assert_eq!(settings.idle_threshold_minutes, 15);
         assert_eq!(settings.google_maps_api_key, "");
+        assert_eq!(settings.theme, "auto");
 
         let custom = AppSettings {
             platform_name: "Acme Fleet".to_string(),
@@ -1340,6 +1368,7 @@ mod tests {
             online_timeout_seconds: 900,
             idle_threshold_minutes: 20,
             google_maps_api_key: "AIza-test-key".to_string(),
+            theme: "ocean".to_string(),
         };
         storage.update_settings(&custom).unwrap();
         let loaded = storage.get_settings().unwrap();
@@ -1348,6 +1377,13 @@ mod tests {
         assert_eq!(loaded.online_timeout_seconds, 900);
         assert_eq!(loaded.idle_threshold_minutes, 20);
         assert_eq!(loaded.google_maps_api_key, "AIza-test-key");
+        assert_eq!(loaded.theme, "ocean");
+
+        // Unknown theme names fall back to auto.
+        let mut weird = custom.clone();
+        weird.theme = "neon".to_string();
+        storage.update_settings(&weird).unwrap();
+        assert_eq!(storage.get_settings().unwrap().theme, "auto");
     }
 
     #[test]

@@ -2,6 +2,7 @@ package com.trackpulse.app.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -129,6 +130,8 @@ fun SettingsScreen(
 ) {
     val session = LocalSession.current
     val serverUrl by session.serverUrl.collectAsState()
+    val themeMode by session.store.themeMode.collectAsState(initial = "system")
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val user by session.user.collectAsState()
     val settings by vm.settings.collectAsState()
     val loading by vm.loading.collectAsState()
@@ -189,6 +192,27 @@ fun SettingsScreen(
                         onClick = { session.setServerUrl(serverEdit) },
                         enabled = serverEdit.trim() != serverUrl
                     ) { Text("Apply server URL") }
+                }
+            }
+
+            Card(elevation = CardDefaults.cardElevation(1.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Appearance", fontWeight = FontWeight.Bold)
+                    Text(
+                        "App theme (web dashboard has its own picker in Settings and the user menu).",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = themeMode == value,
+                                onClick = {
+                                    scope.launch { session.store.setThemeMode(value) }
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
                 }
             }
 

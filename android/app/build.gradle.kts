@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        // Navigation cursor markers (native arrow, rotates with heading).
-        versionName = "0.0.3"
+        versionCode = 4
+        // Theme picker (System / Light / Dark) in Settings.
+        versionName = "0.0.4"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

@@ -177,6 +177,7 @@ pub fn router(state: AppState) -> Router {
         .route("/login", get(auth::login_page))
         .route("/setup", get(auth::setup_page))
         .route("/auth.js", get(auth::auth_js))
+        .route("/theme.js", get(theme_js))
         .route("/logo.svg", get(logo_svg))
         .route("/favicon.ico", get(favicon))
         .route("/api/auth/status", get(auth::status))
@@ -421,6 +422,16 @@ async fn list_events(
 
 async fn map_page() -> Html<&'static str> {
     Html(include_str!("map.html"))
+}
+
+async fn theme_js() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        include_str!("theme.js"),
+    )
 }
 
 async fn logo_svg() -> impl IntoResponse {

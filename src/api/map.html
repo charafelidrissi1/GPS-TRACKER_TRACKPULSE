@@ -233,6 +233,12 @@ async function initGMap() {
       zoomControlOptions: { position: google.maps.ControlPosition.RIGHT_BOTTOM },
     });
     infoWin = new google.maps.InfoWindow();
+    if (window.TPTheme) {
+      map.setOptions({ styles: TPTheme.mapStyle() });
+      window.addEventListener('tp:theme', () => {
+        try { map.setOptions({ styles: TPTheme.mapStyle() }); } catch (_) {}
+      });
+    }
     map.addListener('dragstart', () => setFollow(false));
     // Populate markers now that the map exists.
     loadDevices();
@@ -847,6 +853,7 @@ setInterval(loadStats, 15000);
 setInterval(loadDevices, 15000);
 setInterval(() => { if (selectedImei) renderDeviceList(); }, 10000);
 </script>
+<script src="/theme.js"></script>
 <script src="/auth.js"></script>
 </body>
 </html>

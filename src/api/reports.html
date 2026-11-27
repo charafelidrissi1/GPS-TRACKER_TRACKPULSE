@@ -232,6 +232,12 @@ async function ensureHeatMap(){
     mapTypeControl: true, streetViewControl: false, fullscreenControl: true,
   });
   heatInfoWin = new google.maps.InfoWindow();
+  if (window.TPTheme) {
+    heatMap.setOptions({ styles: TPTheme.mapStyle() });
+    window.addEventListener('tp:theme', () => {
+      try { heatMap.setOptions({ styles: TPTheme.mapStyle() }); } catch (_) {}
+    });
+  }
   return heatMap;
 }
 
@@ -476,6 +482,7 @@ limitSel.onchange = loadAll;
   if(imeiSel.value) loadAll(); else renderTab();
 })();
 </script>
+<script src="/theme.js"></script>
 <script src="/auth.js"></script>
 </body>
 </html>

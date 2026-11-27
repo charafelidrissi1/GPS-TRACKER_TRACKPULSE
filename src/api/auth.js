@@ -15,6 +15,11 @@
   .tp-user-menu a:hover, .tp-user-menu button:hover { background: #f1f5f9; color: #0f172a; }
   .tp-user-menu .danger { color: #b91c1c; }
   .tp-user-menu .danger:hover { background: #fef2f2; color: #991b1b; }
+  .tp-theme-row { display: flex; align-items: center; gap: 4px; padding: 8px 10px; }
+  .tp-theme-label { font-size: .64rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: #64748b; margin-right: auto; }
+  .tp-theme-row button { width: 26px; height: 26px; padding: 0; border-radius: 8px; border: 1px solid #e2e8f0; background: #f8fafc; color: #475569; font-size: .66rem; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+  .tp-theme-row button:hover { border-color: #2563eb; color: #2563eb; }
+  .tp-theme-row button.sel { background: #2563eb; border-color: #2563eb; color: #fff; }
   .tp-modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.55); z-index: 3000; display: none; align-items: center; justify-content: center; padding: 16px; }
   .tp-modal-backdrop.open { display: flex; }
   .tp-modal { width: 100%; max-width: 390px; background: #fff; color: #0f172a; border-radius: 14px; box-shadow: 0 20px 60px rgba(15,23,42,.3); padding: 18px; }
@@ -107,6 +112,13 @@
           </div>
           ${adminItems}
           <button id="tp-change-pass" type="button">Change password</button>
+          <div class="tp-theme-row" role="group" aria-label="Color theme">
+            <span class="tp-theme-label">Theme</span>
+            <button type="button" data-tp-theme="auto" title="Auto (device)">A</button>
+            <button type="button" data-tp-theme="light" title="Light">L</button>
+            <button type="button" data-tp-theme="dark" title="Dark">D</button>
+            <button type="button" data-tp-theme="ocean" title="Ocean">O</button>
+          </div>
           <button id="tp-logout" class="danger" type="button">Sign out</button>
         </div>
       </div>`;
@@ -162,6 +174,29 @@
       window.location.href = '/login';
     });
 
+    // Per-browser theme override (stored locally; server default applies
+    // when set to Auto/cleared).
+    var themeBtns = Array.prototype.slice.call(
+      menu.querySelectorAll('[data-tp-theme]')
+    );
+    var paintThemeBtns = function () {
+      var cur = '';
+      try {
+        cur = window.TPTheme ? window.TPTheme.preference() || 'auto' : 'auto';
+      } catch (_) { /* ignore */ }
+      themeBtns.forEach(function (b) {
+        b.classList.toggle('sel', (b.getAttribute('data-tp-theme') || 'auto') === cur);
+      });
+    };
+    themeBtns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (window.TPTheme) window.TPTheme.set(b.getAttribute('data-tp-theme'));
+        paintThemeBtns();
+      });
+    });
+    paintThemeBtns();
+    if (window.TPTheme) window.TPTheme.onChange(paintThemeBtns);
+
     const backdrop = document.getElementById('tp-pass-backdrop');
     const openModal = () => {
       backdrop.classList.add('open');
@@ -178,8 +213,7 @@
       el.classList.add('show');
     };
 
-    document.getElementById('tp-change-pass').addEventListener('click', openModal);
-    document.getElementById('tp-pass-cancel').addEventListener('click', closeModal);
+    document.getElementById('tp-change-pass').addEventListener('click', openModal);    document.getElementById('tp-pass-cancel').addEventListener('click', closeModal);
     backdrop.addEventListener('click', (event) => {
       if (event.target === backdrop) closeModal();
     });
