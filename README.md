@@ -13,9 +13,9 @@ from Google Cloud Console is pasted once in Settings → Maps (see
 - **Live dashboard** — Google Maps, smooth marker updates,
   online/offline indicators, follow mode, device detail panel, activity feed
   (incl. idle alerts), speeding-heatmap toggle, and toast notifications.
-- **GPS Data report** — Traccar-style telemetry table with timestamp, event
-  badge, coordinates, speed category, heading, altitude, odometer, fuel,
-  batteries, and signal quality.
+- **Fleet Reports** — Trips, Stops, Speeding, Idle, Heatmap, Daily, Fleet,
+  and GPS Data tabs with Traccar-style telemetry, range filters, and
+  one-click CSV export.
 - **Fleet reports** — automatic trip detection, stop detection (≥5 min),
   speeding runs, idle periods, speeding heatmap, daily rollups, per-device
   summary (distance, driving/stopped time, avg/max speed, overspeed count,
@@ -193,5 +193,5 @@ CHANGELOG.md       release history
   variables listed above.
 - Reporting rules and CSV examples: see `docs/REPORTS.md`.
 - Google Maps key setup: see `docs/MAPS.md`.
-- Release history: see `CHANGELOG.md`. Current version: `0.6.0`
+- Release history: see `CHANGELOG.md`. Current version: `0.6.1`
   (`Cargo.toml`).

@@ -188,8 +188,23 @@ function rangeMs(){
 }
 function devLabel(imei){ return deviceNames[imei] ? deviceNames[imei]+' — '+imei : imei; }
 
+const VALID_TABS = ['trips','stops','speeding','idle','heatmap','daily','fleet','gps'];
+function setTab(name, push) {
+  if (!VALID_TABS.includes(name)) return;
+  activeTab = name;
+  document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===name));
+  if (push !== false) {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', name);
+      history.replaceState(null, '', url.toString());
+    } catch (_) {}
+  }
+  renderTab();
+}
+
 document.querySelectorAll('#tabs .tab').forEach(b=>{
-  b.onclick = ()=>{ document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.remove('active')); b.classList.add('active'); activeTab=b.dataset.tab; renderTab(); };
+  b.onclick = ()=> setTab(b.dataset.tab);
 });
 
 async function ensureHeatMap(){
@@ -445,7 +460,18 @@ document.getElementById('load').onclick = loadAll;
 imeiSel.onchange = loadAll;
 limitSel.onchange = loadAll;
 
-(async function init(){ await loadDevices(); if(imeiSel.value) loadAll(); })();
+(async function init(){
+  try {
+    const wanted = new URLSearchParams(window.location.search).get('tab');
+    if (VALID_TABS.includes(wanted)) {
+      activeTab = wanted;
+      document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===wanted));
+      tabTitle.textContent = wanted;
+    }
+  } catch (_) {}
+  await loadDevices();
+  if(imeiSel.value) loadAll(); else renderTab();
+})();
 </script>
 <script src="/auth.js"></script>
 </body>

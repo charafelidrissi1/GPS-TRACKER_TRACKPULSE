@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.6.1] - 2026-11-27
+
+### Fixed
+
+- Unified navigation naming: every header links to **Fleet Reports** (was a
+  mix of "GPS Data" and "Fleet Reports" pointing at the same page, so the
+  GPS table seemed to "flip" to fleet content).
+- Report tabs are deep-linkable: `/reports?tab=gps|trips|stops|speeding|idle|heatmap|daily|fleet`
+  opens that tab directly, and switching tabs updates the URL.
+
 ## [0.6.0] - 2026-11-27
 
 ### Added

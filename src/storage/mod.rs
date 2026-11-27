@@ -1116,16 +1116,16 @@ impl SqliteStorage {
         ))?;
         let devices_online: i64 = stmt.query_row(&count_refs[..], |r| r.get(0))?;
 
-        let mut num_params: Vec<Box<dyn rusqlite::ToSql>> =
+        let num_params: Vec<Box<dyn rusqlite::ToSql>> =
             imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
         let num_refs: Vec<&dyn rusqlite::ToSql> = num_params.iter().map(|p| p.as_ref()).collect();
-        let mut num_params2: Vec<Box<dyn rusqlite::ToSql>> =
+        let num_params2: Vec<Box<dyn rusqlite::ToSql>> =
             imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
         let num_refs2: Vec<&dyn rusqlite::ToSql> = num_params2.iter().map(|p| p.as_ref()).collect();
-        let mut today_params: Vec<Box<dyn rusqlite::ToSql>> =
+        let today_params: Vec<Box<dyn rusqlite::ToSql>> =
             imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
         let today_refs: Vec<&dyn rusqlite::ToSql> = today_params.iter().map(|p| p.as_ref()).collect();
-        let mut today_params2: Vec<Box<dyn rusqlite::ToSql>> =
+        let today_params2: Vec<Box<dyn rusqlite::ToSql>> =
             imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
         let today_refs2: Vec<&dyn rusqlite::ToSql> = today_params2.iter().map(|p| p.as_ref()).collect();
         let positions_total: i64 = self.conn.query_row(

@@ -103,15 +103,6 @@ fn check_access(state: &AppState, user: &CurrentUser, imei: &str) -> Option<Resp
     }
 }
 
-/// IMEIs a non-admin may query (admins pass an empty vec = unrestricted).
-fn visible_imeis(state: &AppState, user: &CurrentUser) -> Vec<String> {
-    if user.is_admin() {
-        return Vec::new();
-    }
-    let storage = state.storage.lock().unwrap();
-    storage.get_user_device_imeis(user.id).unwrap_or_default()
-}
-
 fn idle_secs(state: &AppState, override_min: Option<i64>) -> i64 {
     if let Some(m) = override_min {
         if (5..=180).contains(&m) {
