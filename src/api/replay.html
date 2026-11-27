@@ -37,7 +37,11 @@
   .hint-pill kbd { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; padding: 1px 5px; font-size: 0.65rem; }
 
   /* ---------- Map ---------- */
-  #map { position: fixed; top: 58px; left: 0; right: 0; bottom: 0; z-index: 1; }
+  /* NOTE: #map must stay an in-flow, sized box (flex). A position:fixed
+     container is rewritten to position:relative by the Maps JS API, which
+     collapses it to zero height and leaves the page blank with no error. */
+  #main { display: flex; height: calc(100vh - 58px); }
+  #map { flex: 1; height: 100%; position: relative; z-index: 1; }
 
   /* ---------- Load panel ---------- */
   .load-panel { position: fixed; top: 74px; left: 14px; z-index: 900; width: 306px; background: rgba(255,255,255,0.96); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 28px rgba(15,23,42,.16); padding: 14px; }
@@ -117,7 +121,7 @@
   </div>
 </div>
 
-<div id="map"></div>
+<div id="main"><div id="map"></div></div>
 
 <div class="load-panel">
   <div class="panel-head">

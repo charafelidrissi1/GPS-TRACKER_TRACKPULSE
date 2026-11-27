@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.2] - 2026-11-27
+
+### Fixed
+
+- Replay page showed no map (blank canvas, no tiles, no errors): its `#map`
+  used `position: fixed`, which the current Maps JS API rewrites to
+  `position: relative`, collapsing the container to zero height so the
+  renderer never starts. Replay now uses the same in-flow flex layout as the
+  dashboard (`#main` wrapper, `#map{flex:1;height:100%;position:relative}`).
+  Verified with headless Chromium: tiles flow and the route/markers paint on
+  all route spans (0 m–15 km), matching the dashboard.
+
 ## [0.7.1] - 2026-11-27
 
 ### Fixed
