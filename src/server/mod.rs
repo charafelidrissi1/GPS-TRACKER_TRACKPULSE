@@ -378,40 +378,71 @@ async fn handle_connection(
     Ok(())
 }
 
+/// Parse one login frame from the head of `buf`.
+/// Returns `(imei, bytes_to_consume)` when a complete frame is present,
+/// `None` when more bytes are needed.
+///
+/// Accepted framings (both seen in the wild):
+/// - Standard Teltonika binary: 2-byte big-endian length (10..=16) followed
+///   by that many ASCII IMEI digits.
+/// - Plain ASCII digits, optionally terminated by `\n`, `\r` or `\0`.
+fn parse_login_frame(buf: &[u8]) -> Option<(String, usize)> {
+    // Binary Teltonika login first: unambiguous length prefix.
+    if buf.len() >= 2 {
+        let n = u16::from_be_bytes([buf[0], buf[1]]) as usize;
+        if (10..=16).contains(&n) {
+            if buf.len() < 2 + n {
+                return None; // wait for the rest of the IMEI
+            }
+            if buf[2..2 + n].iter().all(|b| b.is_ascii_digit()) {
+                return Some((
+                    String::from_utf8_lossy(&buf[2..2 + n]).to_string(),
+                    2 + n,
+                ));
+            }
+            // Length-plausible but non-digit payload: not a binary login,
+            // fall through to the ASCII scan below.
+        }
+    }
+
+    let mut imei_len = 0;
+    for &b in buf.iter() {
+        if b.is_ascii_digit() {
+            imei_len += 1;
+        } else {
+            break;
+        }
+    }
+
+    let has_imei = imei_len >= 10 && imei_len <= 16;
+    let has_delimiter = buf
+        .iter()
+        .any(|b| *b == b'\n' || *b == b'\r' || *b == b'\0');
+
+    if has_imei || (has_delimiter && imei_len > 0) {
+        let imei = String::from_utf8_lossy(&buf[..imei_len]).trim().to_string();
+        let end = if imei_len < buf.len() {
+            let delim = buf[imei_len..]
+                .iter()
+                .position(|b| *b == b'\n' || *b == b'\r' || *b == b'\0')
+                .unwrap_or(0);
+            imei_len + delim
+        } else {
+            imei_len
+        };
+        return Some((imei, end));
+    }
+
+    None
+}
+
 /// Read the tracker IMEI from the stream.
 async fn read_imei(
     socket: &mut TcpStream,
     buf: &mut BytesMut,
 ) -> Result<String, Box<dyn std::error::Error>> {
     loop {
-        let n = socket.read_buf(buf).await?;
-        if n == 0 {
-            return Err("tracker disconnected during login".into());
-        }
-
-        let mut imei_len = 0;
-        for &b in buf.iter() {
-            if b.is_ascii_digit() {
-                imei_len += 1;
-            } else {
-                break;
-            }
-        }
-
-        let has_imei = imei_len >= 10 && imei_len <= 16;
-        let has_delimiter = buf.iter().any(|b| *b == b'\n' || *b == b'\r' || *b == b'\0');
-
-        if has_imei || (has_delimiter && imei_len > 0) {
-            let imei = String::from_utf8_lossy(&buf[..imei_len]).trim().to_string();
-            let end = if imei_len < buf.len() {
-                let delim = buf[imei_len..]
-                    .iter()
-                    .position(|b| *b == b'\n' || *b == b'\r' || *b == b'\0')
-                    .unwrap_or(0);
-                imei_len + delim
-            } else {
-                imei_len
-            };
+        if let Some((imei, end)) = parse_login_frame(buf) {
             buf.advance(end);
             return Ok(imei);
         }
@@ -419,5 +450,51 @@ async fn read_imei(
         if buf.len() > IMEI_MAX_BYTES {
             return Err("IMEI too long / malformed login".into());
         }
+
+        let n = socket.read_buf(buf).await?;
+        if n == 0 {
+            return Err("tracker disconnected during login".into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::parse_login_frame;
+
+    #[test]
+    fn binary_teltonika_login() {
+        // Standard hardware framing: u16 BE length + ASCII IMEI.
+        let mut buf = vec![0x00, 0x0F];
+        buf.extend_from_slice(b"867857031213783");
+        let (imei, used) = parse_login_frame(&buf).expect("binary login parses");
+        assert_eq!(imei, "867857031213783");
+        assert_eq!(used, 17);
+    }
+
+    #[test]
+    fn binary_login_waits_for_full_imei() {
+        assert!(parse_login_frame(&[0x00, 0x0F, b'8', b'6']).is_none());
+    }
+
+    #[test]
+    fn ascii_login_with_newline() {
+        let (imei, used) = parse_login_frame(b"350317170767788\n").expect("ascii login parses");
+        assert_eq!(imei, "350317170767788");
+        assert_eq!(used, 15);
+    }
+
+    #[test]
+    fn ascii_login_bare_digits() {
+        let (imei, _) =
+            parse_login_frame(b"867857031213783").expect("bare digits parse");
+        assert_eq!(imei, "867857031213783");
+    }
+
+    #[test]
+    fn garbage_waits_or_rejects_without_panic() {
+        // Must not parse, must not panic — caller keeps reading / errors on cap.
+        assert!(parse_login_frame(b"\x00\x00").is_none());
+        assert!(parse_login_frame(b"abc").is_none());
     }
 }
