@@ -29,6 +29,10 @@ from Google Cloud Console is pasted once in Settings → Maps (see
 - **Accounts and roles** — real login with Argon2-hashed passwords, HTTP-only
   sessions, first-run admin setup, and `admin` / `viewer` roles. Viewers get
   read-only access to dashboards and reports.
+- **Per-user devices** — admins assign devices to viewers (Users → Manage);
+  viewers only see their own devices everywhere: dashboard, reports, events,
+  stats, and the live WebSocket stream. New devices must be assigned
+  explicitly; admins always see everything.
 - **Settings** — admin-configurable platform name, Google Maps API key,
   overspeed threshold, idle threshold (5–180 min), and online timeout,
   applied to live tracker packets without a restart (maps need a page reload).
@@ -104,7 +108,7 @@ instances):
 | GET | `/devices` | Device registry (admin only) |
 | GET | `/users` | User management (admin only) |
 | GET | `/settings` | Platform settings (admin only) |
-| GET | `/api/devices` | Devices with online status, vehicle name, and latest position |
+| GET | `/api/devices` | Visible devices (assigned only for viewers) with online status and latest position |
 | POST | `/api/devices` | Pre-register a device (`{imei, name}`, admin only) |
 | PATCH | `/api/devices/{imei}` | Rename a device (`{name}`, admin only) |
 | DELETE | `/api/devices/{imei}` | Delete a device with its positions and events (admin only) |
@@ -127,10 +131,13 @@ instances):
 | POST | `/api/users` | Create user (`{username, password, role}`) |
 | PATCH | `/api/users/{id}` | Update role/active/password (admin only) |
 | DELETE | `/api/users/{id}` | Delete user (admin only) |
+| GET | `/api/users/{id}/devices` | Assigned IMEIs (admin only) |
+| POST | `/api/users/{id}/devices` | Assign device (`{imei}`, admin only) |
+| DELETE | `/api/users/{id}/devices/{imei}` | Unassign device (admin only) |
 | GET | `/api/settings` | Read settings (admin only) |
 | POST | `/api/settings` | Update settings (admin only) |
 | GET | `/api/settings/public` | Public branding (`platform_name`) |
-| GET | `/ws` | Authenticated WebSocket position/event stream |
+| GET | `/ws` | Authenticated position/event stream (viewers: assigned devices only) |
 
 ## Teltonika protocol
 
@@ -186,5 +193,5 @@ CHANGELOG.md       release history
   variables listed above.
 - Reporting rules and CSV examples: see `docs/REPORTS.md`.
 - Google Maps key setup: see `docs/MAPS.md`.
-- Release history: see `CHANGELOG.md`. Current version: `0.5.2`
+- Release history: see `CHANGELOG.md`. Current version: `0.6.0`
   (`Cargo.toml`).

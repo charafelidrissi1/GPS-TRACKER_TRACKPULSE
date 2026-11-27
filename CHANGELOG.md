@@ -2,6 +2,20 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.6.0] - 2026-11-27
+
+### Added
+
+- Per-user devices: `user_devices` mapping, admin assignment APIs
+  (`GET|POST /api/users/{id}/devices`, `DELETE .../{imei}`), Users → Manage
+  modal with per-device checkboxes and assignment counts.
+- Access enforcement: viewers only see assigned devices in `/api/devices`,
+  positions, tracks, reports (incl. fleet/heatmap), events, stats, and the
+  live `/ws` stream (assignment set refreshed every 60 s). Unassigned access
+  returns 403. Admins bypass everything.
+- New devices must be assigned explicitly; deleting a device or user cleans
+  up its assignments.
+
 ## [0.5.2] - 2026-11-27
 
 ### Changed

@@ -91,7 +91,10 @@ fn emit_event(
             "created_at": chrono::Utc::now().to_rfc3339()
         }
     });
-    let _ = tx.send(ServerMessage::Event(evt.to_string()));
+    let _ = tx.send(ServerMessage::Event {
+        imei: imei.to_string(),
+        payload: evt.to_string(),
+    });
 }
 
 /// Check geofences for enter/exit transitions and emit events.

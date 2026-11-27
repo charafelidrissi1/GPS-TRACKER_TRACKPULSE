@@ -267,6 +267,15 @@ impl SqliteStorage {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS user_devices (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                imei TEXT NOT NULL REFERENCES devices(imei) ON DELETE CASCADE,
+                PRIMARY KEY (user_id, imei)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_user_devices_imei
+                ON user_devices (imei);
             ",
         )?;
 
@@ -428,6 +437,99 @@ impl SqliteStorage {
             .get_devices()?
             .into_iter()
             .find(|device| device.imei == imei))
+    }
+
+    // ------------------------------------------------------------------
+    // Per-user device assignments (viewers only see assigned devices;
+    // admins always see everything).
+    // ------------------------------------------------------------------
+
+    /// Assign a device to a user. Idempotent; errors on unknown user/device.
+    pub fn assign_device(&self, user_id: i64, imei: &str) -> rusqlite::Result<()> {
+        let user: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM users WHERE id = ?1", params![user_id], |r| r.get(0))
+            .optional()?;
+        if user.is_none() {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        let device: Option<String> = self
+            .conn
+            .query_row("SELECT imei FROM devices WHERE imei = ?1", params![imei], |r| r.get(0))
+            .optional()?;
+        if device.is_none() {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        self.conn.execute(
+            "INSERT INTO user_devices (user_id, imei) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+            params![user_id, imei],
+        )?;
+        Ok(())
+    }
+
+    /// Remove a device assignment. Returns true when a row was removed.
+    pub fn unassign_device(&self, user_id: i64, imei: &str) -> rusqlite::Result<bool> {
+        let changed = self.conn.execute(
+            "DELETE FROM user_devices WHERE user_id = ?1 AND imei = ?2",
+            params![user_id, imei],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// IMEIs assigned to a user, ordered for stable output.
+    pub fn get_user_device_imeis(&self, user_id: i64) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT imei FROM user_devices WHERE user_id = ?1 ORDER BY imei")?;
+        let rows = stmt.query_map(params![user_id], |row| row.get(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// User IDs a device is assigned to.
+    pub fn get_device_user_ids(&self, imei: &str) -> rusqlite::Result<Vec<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT user_id FROM user_devices WHERE imei = ?1 ORDER BY user_id")?;
+        let rows = stmt.query_map(params![imei], |row| row.get(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Whether `user_id` may access `imei` (admins bypass assignments).
+    pub fn user_can_access(&self, user_id: i64, is_admin: bool, imei: &str) -> rusqlite::Result<bool> {
+        if is_admin {
+            return Ok(true);
+        }
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM user_devices WHERE user_id = ?1 AND imei = ?2",
+            params![user_id, imei],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Devices visible to a user: everything for admins, assignments for others.
+    pub fn get_visible_devices(
+        &self,
+        user_id: i64,
+        is_admin: bool,
+    ) -> rusqlite::Result<Vec<Device>> {
+        let all = self.get_devices()?;
+        if is_admin {
+            return Ok(all);
+        }
+        let allowed = self.get_user_device_imeis(user_id)?;
+        Ok(all
+            .into_iter()
+            .filter(|d| allowed.contains(&d.imei))
+            .collect())
     }
 
     /// Aggregate platform statistics for the dashboard.
@@ -957,6 +1059,111 @@ impl SqliteStorage {
         }
         Ok(out)
     }
+
+    /// Events for an explicit IMEI set (viewer-scoped queries).
+    /// An empty set returns no events.
+    pub fn get_events_for_imeis(
+        &self,
+        imeis: &[String],
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Event>> {
+        if imeis.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = imeis.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let query = format!(
+            "SELECT id, imei, type, message, timestamp_ms, created_at FROM events WHERE imei IN ({}) ORDER BY timestamp_ms DESC LIMIT ?",
+            placeholders
+        );
+        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> =
+            imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
+        params_vec.push(Box::new(limit as i64));
+        let mut stmt = self.conn.prepare(&query)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+        let rows = stmt.query_map(&param_refs[..], |row| {
+            Ok(Event {
+                id: row.get(0)?,
+                imei: row.get(1)?,
+                r#type: row.get(2)?,
+                message: row.get(3)?,
+                timestamp_ms: row.get::<_, i64>(4)? as u64,
+                created_at: row.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Platform statistics scoped to an IMEI set (viewer dashboards).
+    /// An empty set yields a zeroed Stats.
+    pub fn get_stats_for_imeis(&self, imeis: &[String]) -> rusqlite::Result<Stats> {
+        if imeis.is_empty() {
+            return Ok(Stats::default());
+        }
+        let online_window = self.get_settings()?.online_timeout_seconds;
+        let placeholders = imeis.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let mut count_params: Vec<Box<dyn rusqlite::ToSql>> =
+            imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
+        count_params.push(Box::new(online_window));
+        let count_refs: Vec<&dyn rusqlite::ToSql> = count_params.iter().map(|p| p.as_ref()).collect();
+        let devices_total = imeis.len() as i64;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT COUNT(*) FROM devices WHERE imei IN ({}) AND (strftime('%s','now') - strftime('%s', last_seen)) <= ?",
+            placeholders
+        ))?;
+        let devices_online: i64 = stmt.query_row(&count_refs[..], |r| r.get(0))?;
+
+        let mut num_params: Vec<Box<dyn rusqlite::ToSql>> =
+            imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
+        let num_refs: Vec<&dyn rusqlite::ToSql> = num_params.iter().map(|p| p.as_ref()).collect();
+        let mut num_params2: Vec<Box<dyn rusqlite::ToSql>> =
+            imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
+        let num_refs2: Vec<&dyn rusqlite::ToSql> = num_params2.iter().map(|p| p.as_ref()).collect();
+        let mut today_params: Vec<Box<dyn rusqlite::ToSql>> =
+            imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
+        let today_refs: Vec<&dyn rusqlite::ToSql> = today_params.iter().map(|p| p.as_ref()).collect();
+        let mut today_params2: Vec<Box<dyn rusqlite::ToSql>> =
+            imeis.iter().map(|i| Box::new(i.clone()) as Box<dyn rusqlite::ToSql>).collect();
+        let today_refs2: Vec<&dyn rusqlite::ToSql> = today_params2.iter().map(|p| p.as_ref()).collect();
+        let positions_total: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM positions WHERE imei IN ({})", placeholders),
+            &num_refs[..],
+            |r| r.get(0),
+        )?;
+        let events_total: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM events WHERE imei IN ({})", placeholders),
+            &num_refs2[..],
+            |r| r.get(0),
+        )?;
+        let positions_today: i64 = self.conn.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM positions WHERE imei IN ({}) AND date(received_at) = date('now')",
+                placeholders
+            ),
+            &today_refs[..],
+            |r| r.get(0),
+        )?;
+        let events_today: i64 = self.conn.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM events WHERE imei IN ({}) AND date(created_at) = date('now')",
+                placeholders
+            ),
+            &today_refs2[..],
+            |r| r.get(0),
+        )?;
+
+        Ok(Stats {
+            devices_total,
+            devices_online,
+            positions_total,
+            events_total,
+            positions_today,
+            events_today,
+        })
+    }
 }
 
 impl Drop for SqliteStorage {
@@ -1212,5 +1419,62 @@ mod tests {
         let devices = storage.get_devices().unwrap();
         assert_eq!(devices.len(), 1);
         assert!(devices[0].online);
+    }
+
+    #[test]
+    fn user_device_assignments() {
+        let storage = SqliteStorage::open(":memory:").unwrap();
+        let admin_id = storage.create_user("admin", "h", "admin").unwrap();
+        let viewer_id = storage.create_user("viewer", "h", "viewer").unwrap();
+        let imei_a = "111111111111111";
+        let imei_b = "222222222222222";
+        storage.create_device(imei_a, "Van A").unwrap();
+        storage.create_device(imei_b, "Van B").unwrap();
+
+        // Unknown user/device are rejected.
+        assert!(storage.assign_device(9999, imei_a).is_err());
+        assert!(storage.assign_device(viewer_id, "000000000000000").is_err());
+
+        // Assign is idempotent.
+        storage.assign_device(viewer_id, imei_a).unwrap();
+        storage.assign_device(viewer_id, imei_a).unwrap();
+        assert_eq!(storage.get_user_device_imeis(viewer_id).unwrap(), vec![imei_a.to_string()]);
+        assert_eq!(storage.get_device_user_ids(imei_a).unwrap(), vec![viewer_id]);
+
+        // Access rules: admins bypass, viewers need an assignment.
+        assert!(storage.user_can_access(admin_id, true, imei_b).unwrap());
+        assert!(storage.user_can_access(viewer_id, false, imei_a).unwrap());
+        assert!(!storage.user_can_access(viewer_id, false, imei_b).unwrap());
+
+        // Visible-device filtering.
+        assert_eq!(storage.get_visible_devices(admin_id, true).unwrap().len(), 2);
+        let visible = storage.get_visible_devices(viewer_id, false).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].imei, imei_a);
+
+        // Unassign removes access; unknown pairs report false.
+        assert!(storage.unassign_device(viewer_id, imei_a).unwrap());
+        assert!(!storage.unassign_device(viewer_id, imei_a).unwrap());
+        assert!(storage.get_visible_devices(viewer_id, false).unwrap().is_empty());
+
+        // Scoped events/stats follow assignments.
+        storage.assign_device(viewer_id, imei_a).unwrap();
+        storage.create_event(imei_a, "overspeed", "fast", 1_700_000_000_000).unwrap();
+        storage.create_event(imei_b, "overspeed", "fast", 1_700_000_000_001).unwrap();
+        let evts = storage.get_events_for_imeis(&[imei_a.to_string()], 10).unwrap();
+        assert_eq!(evts.len(), 1);
+        assert_eq!(evts[0].imei, imei_a);
+        assert!(storage.get_events_for_imeis(&[], 10).unwrap().is_empty());
+        let stats = storage.get_stats_for_imeis(&[imei_a.to_string()]).unwrap();
+        assert_eq!(stats.devices_total, 1);
+        assert_eq!(stats.events_total, 1);
+        assert_eq!(storage.get_stats_for_imeis(&[]).unwrap().devices_total, 0);
+
+        // Deleting a device or user cleans up its assignments.
+        assert!(storage.delete_device(imei_a).unwrap());
+        assert!(storage.get_user_device_imeis(viewer_id).unwrap().is_empty());
+        storage.assign_device(viewer_id, imei_b).unwrap();
+        storage.delete_user(viewer_id).unwrap();
+        assert!(storage.get_device_user_ids(imei_b).unwrap().is_empty());
     }
 }

@@ -244,3 +244,81 @@ pub async fn delete_user(
 
     Json(json!({ "ok": true })).into_response()
 }
+
+// ---------------------------------------------------------------------------
+// Per-user device assignments (admin only).
+// Viewers only see devices assigned to them; admins always see everything.
+// ---------------------------------------------------------------------------
+
+/// List IMEIs assigned to a user.
+pub async fn list_user_devices(
+    Path(id): Path<i64>,
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+) -> Response {
+    if let Some(response) = admin_guard(&current) {
+        return response;
+    }
+
+    let storage = state.storage.lock().unwrap();
+    if storage.get_user(id).ok().flatten().is_none() {
+        return error(StatusCode::NOT_FOUND, "User not found");
+    }
+    match storage.get_user_device_imeis(id) {
+        Ok(devices) => Json(json!({ "devices": devices })).into_response(),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not load assignments"),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AssignDeviceRequest {
+    pub imei: String,
+}
+
+/// Assign a device to a user (idempotent).
+pub async fn assign_user_device(
+    Path(id): Path<i64>,
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Json(body): Json<AssignDeviceRequest>,
+) -> Response {
+    if let Some(response) = admin_guard(&current) {
+        return response;
+    }
+
+    let imei = body.imei.trim().to_string();
+    if imei.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "IMEI is required");
+    }
+
+    let storage = state.storage.lock().unwrap();
+    match storage.assign_device(id, &imei) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => {
+            let msg = err.to_string();
+            if msg.contains("QueryReturnedNoRows") {
+                error(StatusCode::NOT_FOUND, "User or device not found")
+            } else {
+                error(StatusCode::INTERNAL_SERVER_ERROR, "Could not assign device")
+            }
+        }
+    }
+}
+
+/// Remove a device assignment.
+pub async fn unassign_user_device(
+    Path((id, imei)): Path<(i64, String)>,
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+) -> Response {
+    if let Some(response) = admin_guard(&current) {
+        return response;
+    }
+
+    let storage = state.storage.lock().unwrap();
+    match storage.unassign_device(id, &imei) {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => error(StatusCode::NOT_FOUND, "Assignment not found"),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not unassign device"),
+    }
+}

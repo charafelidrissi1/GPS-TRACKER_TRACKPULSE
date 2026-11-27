@@ -41,7 +41,7 @@
 //!   GET  /users                     — user management (admin only)
 //!   GET  /settings                  — platform settings (admin only)
 
-mod auth;
+pub(crate) mod auth;
 mod devices;
 mod settings;
 mod users;
@@ -49,6 +49,7 @@ pub mod reports;
 
 use axum::{
     extract::{Path, Query, State},
+    http::StatusCode,
     routing::{get, post, delete, patch},
     Extension, Router,
     response::{Html, IntoResponse, Json, Redirect, Response},
@@ -132,6 +133,41 @@ pub struct OkResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Per-user device visibility (admins see everything, viewers only their
+// assigned devices).
+// ---------------------------------------------------------------------------
+
+fn forbidden(message: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({ "error": message })),
+    )
+        .into_response()
+}
+
+/// Whether `user` may access `imei`.
+pub fn device_visible(
+    storage: &crate::storage::SqliteStorage,
+    user: &CurrentUser,
+    imei: &str,
+) -> bool {
+    storage
+        .user_can_access(user.id, user.is_admin(), imei)
+        .unwrap_or(false)
+}
+
+/// IMEIs a viewer is assigned (empty for admins = unrestricted).
+fn viewer_imeis(
+    storage: &crate::storage::SqliteStorage,
+    user: &CurrentUser,
+) -> Vec<String> {
+    if user.is_admin() {
+        return Vec::new();
+    }
+    storage.get_user_device_imeis(user.id).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 
@@ -177,6 +213,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/users/{id}",
             patch(users::update_user).delete(users::delete_user),
+        )
+        .route(
+            "/api/users/{id}/devices",
+            get(users::list_user_devices).post(users::assign_user_device),
+        )
+        .route(
+            "/api/users/{id}/devices/{imei}",
+            delete(users::unassign_user_device),
         )
         .route(
             "/api/settings",
@@ -225,41 +269,65 @@ async fn root_handler() -> Redirect {
     Redirect::to("/map")
 }
 
-async fn list_devices(State(state): State<AppState>) -> Json<DeviceList> {
+async fn list_devices(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<DeviceList> {
     let storage = state.storage.lock().unwrap();
-    let devices = storage.get_devices().unwrap_or_default();
+    let devices = storage
+        .get_visible_devices(user.id, user.is_admin())
+        .unwrap_or_default();
     Json(DeviceList { devices })
 }
 
-async fn get_stats(State(state): State<AppState>) -> Json<crate::storage::Stats> {
+async fn get_stats(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<crate::storage::Stats> {
     let storage = state.storage.lock().unwrap();
-    Json(storage.get_stats().unwrap_or_default())
+    if user.is_admin() {
+        return Json(storage.get_stats().unwrap_or_default());
+    }
+    let imeis = storage.get_user_device_imeis(user.id).unwrap_or_default();
+    Json(storage.get_stats_for_imeis(&imeis).unwrap_or_default())
 }
 
 async fn get_positions(
     Query(params): Query<PositionsQuery>,
     State(state): State<AppState>,
-) -> Json<PositionResponse> {
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let storage = state.storage.lock().unwrap();
+    if !device_visible(&storage, &user, &params.imei) {
+        return forbidden("no access to this device");
+    }
     let positions = storage.get_positions(&params.imei, params.limit).unwrap_or_default();
-    Json(PositionResponse { positions })
+    Json(PositionResponse { positions }).into_response()
 }
 
 async fn get_positions_by_imei(
     Path(imei): Path<String>,
     State(state): State<AppState>,
-) -> Json<PositionResponse> {
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let storage = state.storage.lock().unwrap();
+    if !device_visible(&storage, &user, &imei) {
+        return forbidden("no access to this device");
+    }
     let positions = storage.get_positions(&imei, 100).unwrap_or_default();
-    Json(PositionResponse { positions })
+    Json(PositionResponse { positions }).into_response()
 }
 
 async fn get_tracks(
     Query(params): Query<TracksQuery>,
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
 ) -> Response {
     let limit = params.limit.clamp(1, 50_000);
     let storage = state.storage.lock().unwrap();
+    if !device_visible(&storage, &user, &params.imei) {
+        return forbidden("no access to this device");
+    }
     let positions = storage
         .get_tracks(&params.imei, params.from, params.to, limit)
         .unwrap_or_default();
@@ -329,12 +397,25 @@ async fn delete_geofence(
 async fn list_events(
     Query(params): Query<EventsQuery>,
     State(state): State<AppState>,
-) -> Json<EventList> {
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let storage = state.storage.lock().unwrap();
-    let events = storage
-        .get_events(params.imei.as_deref(), params.limit)
-        .unwrap_or_default();
-    Json(EventList { events })
+    if user.is_admin() {
+        let events = storage
+            .get_events(params.imei.as_deref(), params.limit)
+            .unwrap_or_default();
+        return Json(EventList { events }).into_response();
+    }
+    let allowed = viewer_imeis(&storage, &user);
+    if let Some(imei) = params.imei.as_deref() {
+        if !allowed.contains(&imei.to_string()) {
+            return forbidden("no access to this device");
+        }
+        let events = storage.get_events(Some(imei), params.limit).unwrap_or_default();
+        return Json(EventList { events }).into_response();
+    }
+    let events = storage.get_events_for_imeis(&allowed, params.limit).unwrap_or_default();
+    Json(EventList { events }).into_response()
 }
 
 async fn map_page() -> Html<&'static str> {

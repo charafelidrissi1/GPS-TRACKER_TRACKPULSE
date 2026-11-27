@@ -2,10 +2,13 @@
 
 use axum::{
     extract::{Query, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
+    Extension,
 };
 use serde::Deserialize;
 
+use crate::api::auth::CurrentUser;
 use crate::reports;
 use crate::ws::AppState;
 
@@ -84,6 +87,31 @@ fn threshold(state: &AppState) -> u16 {
         .unwrap_or(80)
 }
 
+/// 403 unless `user` may access `imei`.
+fn check_access(state: &AppState, user: &CurrentUser, imei: &str) -> Option<Response> {
+    let storage = state.storage.lock().unwrap();
+    if super::device_visible(&storage, user, imei) {
+        None
+    } else {
+        Some(
+            (
+                StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({"error": "no access to this device"})),
+            )
+                .into_response(),
+        )
+    }
+}
+
+/// IMEIs a non-admin may query (admins pass an empty vec = unrestricted).
+fn visible_imeis(state: &AppState, user: &CurrentUser) -> Vec<String> {
+    if user.is_admin() {
+        return Vec::new();
+    }
+    let storage = state.storage.lock().unwrap();
+    storage.get_user_device_imeis(user.id).unwrap_or_default()
+}
+
 fn idle_secs(state: &AppState, override_min: Option<i64>) -> i64 {
     if let Some(m) = override_min {
         if (5..=180).contains(&m) {
@@ -104,10 +132,14 @@ fn idle_secs(state: &AppState, override_min: Option<i64>) -> i64 {
 pub async fn summary(
     Query(q): Query<ReportQuery>,
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
 ) -> Response {
     let Some(imei) = q.imei.clone() else {
         return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
     };
+    if let Some(resp) = check_access(&state, &user, &imei) {
+        return resp;
+    }
     let limit = clamp_limit(q.limit);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
     let s = reports::summarize(
@@ -147,10 +179,17 @@ pub async fn summary(
 // Trips
 // ---------------------------------------------------------------------------
 
-pub async fn trips(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+pub async fn trips(
+    Query(q): Query<ReportQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let Some(imei) = q.imei.clone() else {
         return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
     };
+    if let Some(resp) = check_access(&state, &user, &imei) {
+        return resp;
+    }
     let limit = clamp_limit(q.limit);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
     let list = reports::detect_trips(&pts);
@@ -186,10 +225,17 @@ pub async fn trips(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
 // Stops
 // ---------------------------------------------------------------------------
 
-pub async fn stops(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+pub async fn stops(
+    Query(q): Query<ReportQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let Some(imei) = q.imei.clone() else {
         return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
     };
+    if let Some(resp) = check_access(&state, &user, &imei) {
+        return resp;
+    }
     let limit = clamp_limit(q.limit);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
     let list = reports::detect_stops(&pts);
@@ -220,10 +266,17 @@ pub async fn stops(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
 // Daily
 // ---------------------------------------------------------------------------
 
-pub async fn daily(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+pub async fn daily(
+    Query(q): Query<ReportQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let Some(imei) = q.imei.clone() else {
         return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
     };
+    if let Some(resp) = check_access(&state, &user, &imei) {
+        return resp;
+    }
     let limit = clamp_limit(q.limit);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
     let rows = reports::daily(
@@ -258,15 +311,19 @@ pub async fn daily(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
 // Fleet (all devices)
 // ---------------------------------------------------------------------------
 
-pub async fn fleet(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+pub async fn fleet(
+    Query(q): Query<ReportQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let limit = clamp_limit(q.limit);
     let th = threshold(&state);
     let idle_th = idle_secs(&state, q.idle_minutes);
-    // Snapshot device list first to avoid holding the lock while querying tracks.
+    // Snapshot visible devices first to avoid holding the lock while querying.
     let devices: Vec<(String, Option<String>)> = {
         let storage = state.storage.lock().unwrap();
         storage
-            .get_devices()
+            .get_visible_devices(user.id, user.is_admin())
             .unwrap_or_default()
             .into_iter()
             .map(|d| (d.imei, d.name))
@@ -333,10 +390,17 @@ pub async fn fleet(Query(q): Query<ReportQuery>, State(state): State<AppState>) 
 // Idle periods (engine-on-but-stationary)
 // ---------------------------------------------------------------------------
 
-pub async fn idle(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+pub async fn idle(
+    Query(q): Query<ReportQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let Some(imei) = q.imei.clone() else {
         return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
     };
+    if let Some(resp) = check_access(&state, &user, &imei) {
+        return resp;
+    }
     let limit = clamp_limit(q.limit);
     let th_secs = idle_secs(&state, q.idle_minutes);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
@@ -368,10 +432,17 @@ pub async fn idle(Query(q): Query<ReportQuery>, State(state): State<AppState>) -
 // Speeding segments (continuous runs over the limit)
 // ---------------------------------------------------------------------------
 
-pub async fn speeding(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+pub async fn speeding(
+    Query(q): Query<ReportQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let Some(imei) = q.imei.clone() else {
         return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
     };
+    if let Some(resp) = check_access(&state, &user, &imei) {
+        return resp;
+    }
     let limit = clamp_limit(q.limit);
     let th = threshold(&state);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
@@ -408,19 +479,26 @@ pub async fn speeding(Query(q): Query<ReportQuery>, State(state): State<AppState
 // Speeding heatmap (grid-clustered hotspots)
 // ---------------------------------------------------------------------------
 
-pub async fn heatmap(Query(q): Query<ReportQuery>, State(state): State<AppState>) -> Response {
+pub async fn heatmap(
+    Query(q): Query<ReportQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let limit = clamp_limit(q.limit);
     let th = threshold(&state);
     let grid = q.grid.unwrap_or(reports::DEFAULT_HEAT_GRID_DEG);
     let only_speeding = !matches!(q.kind.as_deref(), Some("all") | Some("ALL"));
     let mut pts: Vec<crate::storage::Position> = Vec::new();
     if let Some(imei) = q.imei.clone() {
+        if let Some(resp) = check_access(&state, &user, &imei) {
+            return resp;
+        }
         pts = load_positions(&state, &imei, q.from, q.to, limit);
     } else {
         let imeis: Vec<String> = {
             let storage = state.storage.lock().unwrap();
             storage
-                .get_devices()
+                .get_visible_devices(user.id, user.is_admin())
                 .unwrap_or_default()
                 .into_iter()
                 .map(|d| d.imei)

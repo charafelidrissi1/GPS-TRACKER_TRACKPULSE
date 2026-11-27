@@ -129,7 +129,7 @@
   <div class="page-head">
     <div>
       <h1>Users</h1>
-      <div class="sub">Accounts that can sign in to this platform</div>
+      <div class="sub">Accounts that can sign in. Viewers only see their assigned devices.</div>
     </div>
     <div class="spacer"></div>
     <button class="btn" id="new-user">+ New user</button>
@@ -148,6 +148,7 @@
         <tr>
           <th>User</th>
           <th>Role</th>
+          <th>Devices</th>
           <th>Status</th>
           <th>Created</th>
           <th>Last sign-in</th>
@@ -155,11 +156,24 @@
         </tr>
       </thead>
       <tbody id="users-body">
-        <tr><td colspan="6"><div class="empty-state">Loading users…</div></td></tr>
+        <tr><td colspan="7"><div class="empty-state">Loading users…</div></td></tr>
       </tbody>
     </table>
   </div>
 </main>
+
+<div class="modal-backdrop" id="devices-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="devices-title" style="max-width:520px">
+    <h3 id="devices-title">Assign devices</h3>
+    <p class="sub" id="devices-sub">Viewers only see devices assigned to them. New devices must be assigned explicitly.</p>
+    <div class="modal-error" id="devices-error"></div>
+    <div id="devices-list" style="max-height:320px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:12px"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" type="button" id="devices-cancel">Cancel</button>
+      <button class="btn" type="button" id="devices-save">Save assignments</button>
+    </div>
+  </div>
+</div>
 
 <div class="modal-backdrop" id="modal-backdrop">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -207,6 +221,10 @@ let users = [];
 let me = null;
 let mode = 'create'; // create | password
 let passwordTarget = null;
+let allDevices = [];
+let assignCounts = {};
+let assignTarget = null;
+let assignChecked = new Set();
 
 function escapeHtml(value) {
   return String(value == null ? '' : value)
@@ -271,15 +289,26 @@ async function api(url, options) {
 
 async function load() {
   try {
-    const [meData, data] = await Promise.all([
+    const [meData, data, devData] = await Promise.all([
       api('/api/auth/me'),
       api('/api/users'),
+      api('/api/devices'),
     ]);
     me = meData;
     users = data.users || [];
+    allDevices = devData.devices || [];
+    assignCounts = {};
+    await Promise.all(users.map(async (u) => {
+      if (u.role === 'viewer') {
+        try {
+          const d = await api(`/api/users/${u.id}/devices`);
+          assignCounts[u.id] = (d.devices || []).length;
+        } catch (_) { assignCounts[u.id] = 0; }
+      }
+    }));
     render();
   } catch (err) {
-    usersBody.innerHTML = `<tr><td colspan="6"><div class="empty-state">${escapeHtml(err.message)}</div></td></tr>`;
+    usersBody.innerHTML = `<tr><td colspan="7"><div class="empty-state">${escapeHtml(err.message)}</div></td></tr>`;
   }
 }
 
@@ -293,7 +322,7 @@ function render() {
   document.getElementById('stat-active').textContent = active.length;
 
   if (!users.length) {
-    usersBody.innerHTML = '<tr><td colspan="6"><div class="empty-state">No users yet.</div></td></tr>';
+    usersBody.innerHTML = '<tr><td colspan="7"><div class="empty-state">No users yet.</div></td></tr>';
     return;
   }
 
@@ -331,6 +360,12 @@ function render() {
           </select>
         </td>
         <td>
+          ${user.role === 'admin'
+            ? '<span class="muted">All devices</span>'
+            : `<span class="muted">${assignCounts[user.id] ?? 0} assigned</span>
+               <button class="btn secondary small" data-action="devices" data-id="${user.id}" style="margin-left:8px">Manage</button>`}
+        </td>
+        <td>
           <span class="status-pill ${user.active ? 'active' : 'disabled'}">
             <span class="dot"></span>${user.active ? 'Active' : 'Disabled'}
           </span>
@@ -352,6 +387,10 @@ usersBody.addEventListener('click', async (event) => {
   const action = button.dataset.action;
   if (action === 'password') {
     openModal('password', user);
+    return;
+  }
+  if (action === 'devices') {
+    openDevicesModal(user);
     return;
   }
 
@@ -399,6 +438,79 @@ usersBody.addEventListener('change', async (event) => {
     if (window.tpToast) window.tpToast(err.message);
     select.value = user.role;
     select.disabled = false;
+  }
+});
+
+const devicesBackdrop = document.getElementById('devices-backdrop');
+const devicesListEl = document.getElementById('devices-list');
+const devicesError = document.getElementById('devices-error');
+const devicesSave = document.getElementById('devices-save');
+document.getElementById('devices-cancel').addEventListener('click', () => devicesBackdrop.classList.remove('open'));
+devicesBackdrop.addEventListener('click', (event) => {
+  if (event.target === devicesBackdrop) devicesBackdrop.classList.remove('open');
+});
+
+function deviceLabel(d) {
+  return (d.name ? d.name + ' — ' + d.imei : d.imei) + (d.online ? '  (online)' : '  (offline)');
+}
+
+async function openDevicesModal(user) {
+  assignTarget = user;
+  assignChecked = new Set();
+  devicesError.classList.remove('show');
+  document.getElementById('devices-title').textContent = `Devices for ${user.username}`;
+  devicesListEl.innerHTML = '<div class="empty-state">Loading…</div>';
+  devicesBackdrop.classList.add('open');
+  try {
+    const [devData, asg] = await Promise.all([api('/api/devices'), api(`/api/users/${user.id}/devices`)]);
+    allDevices = devData.devices || [];
+    assignChecked = new Set(asg.devices || []);
+    if (!allDevices.length) {
+      devicesListEl.innerHTML = '<div class="empty-state">No devices yet. Connect a tracker or pre-register one on the Devices page.</div>';
+      return;
+    }
+    devicesListEl.innerHTML = allDevices.map((d) => `
+      <label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #f1f5f9;font-size:0.82rem;cursor:pointer">
+        <input type="checkbox" data-imei="${escapeHtml(d.imei)}" ${assignChecked.has(d.imei) ? 'checked' : ''} />
+        <span>${escapeHtml(deviceLabel(d))}</span>
+      </label>`).join('');
+  } catch (err) {
+    devicesError.textContent = err.message;
+    devicesError.classList.add('show');
+  }
+}
+
+devicesSave.addEventListener('click', async () => {
+  if (!assignTarget) return;
+  devicesError.classList.remove('show');
+  const want = new Set(
+    [...devicesListEl.querySelectorAll('input[type="checkbox"]')]
+      .filter((c) => c.checked)
+      .map((c) => c.dataset.imei)
+  );
+  const toAdd = [...want].filter((imei) => !assignChecked.has(imei));
+  const toRemove = [...assignChecked].filter((imei) => !want.has(imei));
+  devicesSave.disabled = true;
+  try {
+    for (const imei of toAdd) {
+      await api(`/api/users/${assignTarget.id}/devices`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imei }),
+      });
+    }
+    for (const imei of toRemove) {
+      await api(`/api/users/${assignTarget.id}/devices/${encodeURIComponent(imei)}`, { method: 'DELETE' });
+    }
+    assignCounts[assignTarget.id] = want.size;
+    devicesBackdrop.classList.remove('open');
+    if (window.tpToast) window.tpToast(`Devices updated for ${assignTarget.username}`);
+    render();
+  } catch (err) {
+    devicesError.textContent = err.message;
+    devicesError.classList.add('show');
+  } finally {
+    devicesSave.disabled = false;
   }
 });
 
