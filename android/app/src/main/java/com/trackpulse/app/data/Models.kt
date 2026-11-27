@@ -1,0 +1,244 @@
+package com.trackpulse.app.data
+
+import com.google.gson.JsonElement
+import com.google.gson.annotations.SerializedName
+
+// ---------------------------------------------------------------------------
+// Mirrors of the Rust server's JSON shapes (see src/storage + src/reports).
+// Nullable + defaulted so the app tolerates server evolution.
+// ---------------------------------------------------------------------------
+
+data class Position(
+    val imei: String = "",
+    val timestamp_ms: Long = 0L,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val altitude: Int = 0,
+    val speed: Int = 0,
+    val angle: Int = 0,
+    val satellites: Int = 0,
+    val odometer_m: Long? = null,
+    val fuel_level: Double? = null,
+    val device_battery_mv: Long? = null,
+    val vehicle_battery_mv: Long? = null,
+    val gsm_signal: Long? = null
+)
+
+data class Device(
+    val imei: String = "",
+    val name: String? = null,
+    val first_seen: String = "",
+    val last_seen: String = "",
+    val online: Boolean = false,
+    val latest: Position? = null
+) {
+    val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: imei
+}
+
+data class Stats(
+    val devices_total: Int = 0,
+    val devices_online: Int = 0,
+    val positions_total: Long = 0L,
+    val events_total: Long = 0L,
+    val positions_today: Long = 0L,
+    val events_today: Long = 0L
+)
+
+data class Event(
+    val id: Long? = null,
+    val imei: String = "",
+    @SerializedName("type") val eventType: String = "",
+    val message: String = "",
+    val timestamp_ms: Long = 0L,
+    val created_at: String = ""
+)
+
+data class Geofence(
+    val id: Long? = null,
+    val name: String = "",
+    val geojson: JsonElement? = null,
+    val created_at: String = ""
+)
+
+data class User(
+    val id: Long = 0L,
+    val username: String = "",
+    val role: String = "viewer",
+    val active: Boolean = true,
+    val created_at: String = "",
+    val last_login: String? = null
+) {
+    val isAdmin: Boolean get() = role == "admin"
+}
+
+data class AppSettings(
+    val platform_name: String = "TrackPulse",
+    val overspeed_kmh: Int = 80,
+    val online_timeout_seconds: Long = 300L,
+    val idle_threshold_minutes: Long = 15L,
+    val google_maps_api_key: String = ""
+)
+
+data class PublicSettings(
+    val platform_name: String = "TrackPulse",
+    val google_maps_api_key: String = ""
+)
+
+data class CurrentUser(
+    val id: Long = 0L,
+    val username: String = "",
+    val role: String = "viewer"
+) {
+    val isAdmin: Boolean get() = role == "admin"
+}
+
+data class AuthStatus(
+    val setup_required: Boolean = false,
+    val authenticated: Boolean = false,
+    val user: CurrentUser? = null
+)
+
+data class AuthResult(
+    val ok: Boolean = false,
+    val user: CurrentUser? = null
+)
+
+// --- report rows (see src/reports/mod.rs) ----------------------------------
+
+data class Trip(
+    val imei: String = "",
+    val start_ms: Long = 0L,
+    val end_ms: Long = 0L,
+    val duration_secs: Long = 0L,
+    val distance_km: Double = 0.0,
+    val avg_speed_kmh: Double = 0.0,
+    val max_speed_kmh: Int = 0,
+    val start_lat: Double = 0.0,
+    val start_lon: Double = 0.0,
+    val end_lat: Double = 0.0,
+    val end_lon: Double = 0.0,
+    val points: Int = 0
+)
+
+data class Stop(
+    val imei: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val start_ms: Long = 0L,
+    val end_ms: Long = 0L,
+    val duration_secs: Long = 0L,
+    val points: Int = 0
+)
+
+data class FleetSummary(
+    val imei: String = "",
+    val from_ms: Long? = null,
+    val to_ms: Long? = null,
+    val points: Int = 0,
+    val distance_km: Double = 0.0,
+    val odometer_km: Double? = null,
+    val driving_secs: Long = 0L,
+    val stopped_secs: Long = 0L,
+    val trips_count: Int = 0,
+    val stops_count: Int = 0,
+    val max_speed_kmh: Int = 0,
+    val avg_moving_speed_kmh: Double = 0.0,
+    val overspeed_count: Long = 0L,
+    val overspeed_threshold_kmh: Int = 80,
+    val fuel_used_l: Double? = null,
+    val idle_count: Int = 0,
+    val idle_secs: Long = 0L,
+    val speeding_segments: Int = 0
+)
+
+data class IdlePeriod(
+    val imei: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val start_ms: Long = 0L,
+    val end_ms: Long = 0L,
+    val duration_secs: Long = 0L,
+    val points: Int = 0
+)
+
+data class SpeedSegment(
+    val imei: String = "",
+    val start_ms: Long = 0L,
+    val end_ms: Long = 0L,
+    val duration_secs: Long = 0L,
+    val distance_km: Double = 0.0,
+    val max_speed_kmh: Int = 0,
+    val avg_speed_kmh: Double = 0.0,
+    val start_lat: Double = 0.0,
+    val start_lon: Double = 0.0,
+    val end_lat: Double = 0.0,
+    val end_lon: Double = 0.0,
+    val points: Int = 0
+)
+
+data class HeatCell(
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    val count: Int = 0,
+    val max_speed_kmh: Int = 0,
+    val avg_speed_kmh: Double = 0.0
+)
+
+data class DailyRow(
+    val date: String = "",
+    val points: Int = 0,
+    val distance_km: Double = 0.0,
+    val driving_secs: Long = 0L,
+    val stopped_secs: Long = 0L,
+    val trips: Int = 0,
+    val stops: Int = 0,
+    val max_speed_kmh: Int = 0,
+    val avg_moving_speed_kmh: Double = 0.0,
+    val overspeed_count: Long = 0L,
+    val idle_count: Int = 0
+)
+
+data class FleetRow(
+    val imei: String = "",
+    val name: String? = null,
+    val points: Int = 0,
+    val distance_km: Double = 0.0,
+    val driving_secs: Long = 0L,
+    val trips: Int = 0,
+    val stops: Int = 0,
+    val max_speed_kmh: Int = 0,
+    val overspeed_count: Long = 0L,
+    val idle_count: Int = 0
+)
+
+// --- response wrappers ------------------------------------------------------
+
+data class DeviceList(val devices: List<Device> = emptyList())
+data class PositionResponse(val positions: List<Position> = emptyList())
+data class EventList(val events: List<Event> = emptyList())
+data class GeofenceList(val geofences: List<Geofence> = emptyList())
+data class UserList(val users: List<User> = emptyList())
+data class TripsResponse(val trips: List<Trip> = emptyList())
+data class StopsResponse(val stops: List<Stop> = emptyList())
+data class DailyResponse(val daily: List<DailyRow> = emptyList())
+data class FleetResponse(val fleet: List<FleetRow> = emptyList())
+data class IdleResponse(
+    @SerializedName("idle") val periods: List<IdlePeriod> = emptyList(),
+    val threshold_secs: Long = 900L
+)
+data class SpeedingResponse(
+    val segments: List<SpeedSegment> = emptyList(),
+    val limit_kmh: Int = 80
+)
+data class HeatmapResponse(
+    val cells: List<HeatCell> = emptyList(),
+    val grid_deg: Double = 0.01,
+    val kind: String = "speeding",
+    val limit_kmh: Int = 80,
+    val points_scanned: Int = 0
+)
+data class OkResponse(val ok: Boolean = false)
+data class DeviceResult(val ok: Boolean = false, val device: Device? = null)
+data class UserResult(val ok: Boolean = false, val user: User? = null)
+data class AssignedDevices(val devices: List<String> = emptyList())
+data class ErrorBody(val error: String? = null)

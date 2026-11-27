@@ -1,0 +1,2 @@
+-keep class com.trackpulse.app.data.** { *; }
+-keep class com.google.android.gms.maps.** { *; }

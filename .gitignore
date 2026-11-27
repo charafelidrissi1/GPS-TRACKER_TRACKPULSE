@@ -9,3 +9,12 @@
 # Logs and OS noise
 *.log
 .DS_Store
+
+# Android app (see android/README.md)
+android/.gradle/
+android/app/build/
+android/app/release/
+android/build/
+android/local.properties
+android/*.iml
+.idea/

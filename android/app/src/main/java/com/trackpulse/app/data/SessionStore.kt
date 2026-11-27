@@ -1,0 +1,55 @@
+package com.trackpulse.app.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.trackpulse.app.BuildConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+
+private val Context.dataStore by preferencesDataStore(name = "trackpulse")
+
+/** Persists the server URL + session cookie token across restarts. */
+class SessionStore(private val appContext: Context) {
+
+    private val serverUrlKey = stringPreferencesKey("server_url")
+    private val tokenKey = stringPreferencesKey("session_token")
+
+    /** In-memory mirror so OkHttp interceptors can read the token synchronously. */
+    @Volatile var token: String? = null
+        private set
+
+    val serverUrl: Flow<String> = appContext.dataStore.data.map { prefs ->
+        prefs[serverUrlKey]?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL
+    }
+
+    val tokenFlow: Flow<String?> = appContext.dataStore.data.map { prefs -> prefs[tokenKey] }
+
+    suspend fun currentServerUrl(): String = serverUrl.first()
+
+    /** Must be called once at startup to warm the in-memory token. */
+    suspend fun load() {
+        token = appContext.dataStore.data.first()[tokenKey]
+    }
+
+    suspend fun setServerUrl(url: String) {
+        appContext.dataStore.edit { it[serverUrlKey] = url.trim().trimEnd('/') }
+    }
+
+    suspend fun setToken(value: String?) {
+        token = value
+        appContext.dataStore.edit { prefs ->
+            if (value.isNullOrBlank()) prefs.remove(tokenKey) else prefs[tokenKey] = value
+        }
+    }
+
+    /** Synchronous read for interceptors. */
+    fun tokenBlocking(): String? = token ?: runBlocking {
+        runCatching { appContext.dataStore.data.first()[tokenKey] }.getOrNull().also {
+            token = it
+        }
+    }
+}

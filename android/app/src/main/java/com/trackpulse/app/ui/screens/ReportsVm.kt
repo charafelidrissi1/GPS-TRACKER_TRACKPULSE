@@ -1,0 +1,250 @@
+package com.trackpulse.app.ui.screens
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.trackpulse.app.data.ApiProvider
+import com.trackpulse.app.data.DailyRow
+import com.trackpulse.app.data.Device
+import com.trackpulse.app.data.FleetRow
+import com.trackpulse.app.data.FleetSummary
+import com.trackpulse.app.data.HeatCell
+import com.trackpulse.app.data.IdlePeriod
+import com.trackpulse.app.data.Position
+import com.trackpulse.app.data.ServiceLocator
+import com.trackpulse.app.data.SpeedSegment
+import com.trackpulse.app.data.Stop
+import com.trackpulse.app.data.Trip
+import com.trackpulse.app.data.safeCall
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
+
+enum class ReportTab(val label: String) {
+    SUMMARY("Summary"), TRIPS("Trips"), STOPS("Stops"), SPEEDING("Speeding"),
+    IDLE("Idle"), HEATMAP("Heatmap"), DAILY("Daily"), FLEET("Fleet"), GPS("GPS Data")
+}
+
+class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
+
+    private val _devices = MutableStateFlow<List<Device>>(emptyList())
+    val devices: StateFlow<List<Device>> = _devices.asStateFlow()
+
+    private val _imei = MutableStateFlow<String?>(null)
+    val imei: StateFlow<String?> = _imei.asStateFlow()
+
+    //-shadow: UI uses ReportTab; keep a parallel enum via ordinal mapping
+    private val _tab = MutableStateFlow(ReportTab.SUMMARY)
+    val tab: StateFlow<ReportTab> = _tab.asStateFlow()
+
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    private val _fromDays = MutableStateFlow("7")
+    val fromDays: StateFlow<String> = _fromDays.asStateFlow()
+
+    private val _toDays = MutableStateFlow("0")
+    val toDays: StateFlow<String> = _toDays.asStateFlow()
+
+    private val _summary = MutableStateFlow<FleetSummary?>(null)
+    val summary: StateFlow<FleetSummary?> = _summary.asStateFlow()
+
+    private val _trips = MutableStateFlow<List<Trip>>(emptyList())
+    val trips: StateFlow<List<Trip>> = _trips.asStateFlow()
+
+    private val _stops = MutableStateFlow<List<Stop>>(emptyList())
+    val stops: StateFlow<List<Stop>> = _stops.asStateFlow()
+
+    private val _speeding = MutableStateFlow<List<SpeedSegment>>(emptyList())
+    val speeding: StateFlow<List<SpeedSegment>> = _speeding.asStateFlow()
+
+    private val _idle = MutableStateFlow<List<IdlePeriod>>(emptyList())
+    val idle: StateFlow<List<IdlePeriod>> = _idle.asStateFlow()
+
+    private val _heat = MutableStateFlow<List<HeatCell>>(emptyList())
+    val heat: StateFlow<List<HeatCell>> = _heat.asStateFlow()
+
+    private val _daily = MutableStateFlow<List<DailyRow>>(emptyList())
+    val daily: StateFlow<List<DailyRow>> = _daily.asStateFlow()
+
+    private val _fleet = MutableStateFlow<List<FleetRow>>(emptyList())
+    val fleet: StateFlow<List<FleetRow>> = _fleet.asStateFlow()
+
+    private val _positions = MutableStateFlow<List<Position>>(emptyList())
+    val positions: StateFlow<List<Position>> = _positions.asStateFlow()
+
+    private var serverUrl = ""
+    private var attached = false
+
+    fun attach(url: String) {
+        serverUrl = url
+        if (!attached && url.isNotBlank()) {
+            attached = true
+            viewModelScope.launch {
+                val dev = safeCall(provider, { it.devices() }, serverUrl).getOrNull()
+                if (dev != null) {
+                    _devices.value = dev.devices
+                    if (_imei.value == null) _imei.value = dev.devices.firstOrNull()?.imei
+                    reload()
+                }
+            }
+        }
+    }
+
+    fun setImei(v: String?) {
+        _imei.value = v
+        reload()
+    }
+
+    fun setFromDays(v: String) {
+        _fromDays.value = v.filter { it.isDigit() }.take(4)
+    }
+
+    fun setToDays(v: String) {
+        _toDays.value = v.filter { it.isDigit() }.take(4)
+    }
+
+    fun useLast24h() {
+        _fromDays.value = "1"
+        _toDays.value = "0"
+        reload()
+    }
+
+    fun useLast7d() {
+        _fromDays.value = "7"
+        _toDays.value = "0"
+        reload()
+    }
+
+    fun setTab(t: ReportTab) {
+        _tab.value = t
+        reload()
+    }
+
+    fun clearError() {
+        _error.value = null
+    }
+
+    private fun range(): Pair<Long?, Long?> {
+        val zone = ZoneId.systemDefault()
+        val fromDays = _fromDays.value.toLongOrNull()
+        val toDays = _toDays.value.toLongOrNull()
+        val from = fromDays?.let {
+            LocalDate.now().minusDays(it).atStartOfDay(zone).toInstant().toEpochMilli()
+        }
+        val to = toDays?.let {
+            LocalDate.now().minusDays(it).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+        }
+        return from to to
+    }
+
+    fun reload() {
+        if (serverUrl.isBlank()) return
+        viewModelScope.launch {
+            _loading.value = true
+            _error.value = null
+            val (from, to) = range()
+            val current = _tab.value
+            try {
+                when (current) {
+                    ReportTab.SUMMARY -> {
+                        val id = _imei.value ?: return@launch
+                        _summary.value = safeCall(
+                            provider, { it.summary(id, from, to) }, serverUrl
+                        ).getOrThrow()
+                    }
+                    ReportTab.TRIPS -> {
+                        val id = _imei.value ?: return@launch
+                        _trips.value = safeCall(
+                            provider, { it.trips(id, from, to) }, serverUrl
+                        ).getOrThrow().trips
+                    }
+                    ReportTab.STOPS -> {
+                        val id = _imei.value ?: return@launch
+                        _stops.value = safeCall(
+                            provider, { it.stops(id, from, to) }, serverUrl
+                        ).getOrThrow().stops
+                    }
+                    ReportTab.SPEEDING -> {
+                        val id = _imei.value ?: return@launch
+                        _speeding.value = safeCall(
+                            provider, { it.speeding(id, from, to) }, serverUrl
+                        ).getOrThrow().segments
+                    }
+                    ReportTab.IDLE -> {
+                        val id = _imei.value ?: return@launch
+                        _idle.value = safeCall(
+                            provider, { it.idle(id, from, to) }, serverUrl
+                        ).getOrThrow().periods
+                    }
+                    ReportTab.HEATMAP -> {
+                        _heat.value = safeCall(
+                            provider, { it.heatmap(_imei.value, from, to) }, serverUrl
+                        ).getOrThrow().cells
+                    }
+                    ReportTab.DAILY -> {
+                        val id = _imei.value ?: return@launch
+                        _daily.value = safeCall(
+                            provider, { it.daily(id, from, to) }, serverUrl
+                        ).getOrThrow().daily
+                    }
+                    ReportTab.FLEET -> {
+                        _fleet.value = safeCall(
+                            provider, { it.fleet(from, to) }, serverUrl
+                        ).getOrThrow().fleet
+                    }
+                    ReportTab.GPS -> {
+                        val id = _imei.value ?: return@launch
+                        _positions.value = safeCall(
+                            provider, { it.tracks(id, from, to, limit = 2000) }, serverUrl
+                        ).getOrThrow().positions
+                    }
+                }
+            } catch (e: Exception) {
+                _error.value = e.message
+            }
+            _loading.value = false
+        }
+    }
+
+    /** Downloads the CSV for the active tab (or GPS track). */
+    suspend fun exportCsv(): ByteArray? {
+        if (serverUrl.isBlank()) return null
+        val (from, to) = range()
+        return try {
+            val current = _tab.value
+            val response = when (current) {
+                ReportTab.FLEET -> provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
+                    .fleetCsv(from, to)
+                ReportTab.GPS, ReportTab.TRIPS, ReportTab.STOPS, ReportTab.SPEEDING, ReportTab.IDLE,
+                ReportTab.DAILY, ReportTab.HEATMAP -> {
+                    val id = _imei.value ?: return null
+                    provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
+                        .tracksCsv(id, from, to)
+                }
+                else -> {
+                    val id = _imei.value ?: return null
+                    provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
+                        .summaryCsv(id, from, to)
+                }
+            }
+            if (response.isSuccessful) response.body()?.bytes() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+object ReportsVmFactory : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        val provider = ServiceLocator.provider ?: error("ServiceLocator not initialized")
+        return ReportsViewModel(provider) as T
+    }
+}

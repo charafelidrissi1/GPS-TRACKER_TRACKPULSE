@@ -1,0 +1,359 @@
+package com.trackpulse.app.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.model.LatLng
+import com.google.gson.JsonParser
+import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapProperties
+import com.google.maps.android.compose.MapUiSettings
+import com.google.maps.android.compose.Marker
+import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.Polygon
+import com.google.maps.android.compose.rememberCameraPositionState
+import com.trackpulse.app.LocalSession
+import com.trackpulse.app.data.ApiProvider
+import com.trackpulse.app.data.Geofence
+import com.trackpulse.app.data.ServiceLocator
+import com.trackpulse.app.data.safeCall
+import com.trackpulse.app.ui.ConfirmDialog
+import com.trackpulse.app.ui.EmptyState
+import com.trackpulse.app.ui.ErrorBar
+import com.trackpulse.app.ui.LoadingRow
+import com.trackpulse.app.ui.OkBanner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class GeofencesViewModel(val provider: ApiProvider) : ViewModel() {
+    private val _zones = MutableStateFlow<List<Geofence>>(emptyList())
+    val zones: StateFlow<List<Geofence>> = _zones.asStateFlow()
+
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    var serverUrl = ""
+
+    fun attach(url: String) {
+        serverUrl = url
+        if (_zones.value.isEmpty() && url.isNotBlank()) refresh()
+    }
+
+    fun refresh() {
+        if (serverUrl.isBlank()) return
+        viewModelScope.launch {
+            _loading.value = true
+            _error.value = null
+            safeCall(provider, { it.geofences() }, serverUrl)
+                .onSuccess { _zones.value = it.geofences }
+                .onFailure { _error.value = it.message }
+            _loading.value = false
+        }
+    }
+
+    fun create(name: String, ring: List<LatLng>, done: () -> Unit) {
+        if (serverUrl.isBlank()) return
+        viewModelScope.launch {
+            _error.value = null
+            val closed = if (ring.firstOrNull() == ring.lastOrNull()) ring else ring + ring.first()
+            val coords = closed.map { listOf(it.longitude, it.latitude) }
+            val geojson = mapOf<String, Any>(
+                "type" to "Feature",
+                "geometry" to mapOf(
+                    "type" to "Polygon",
+                    "coordinates" to listOf(coords)
+                ),
+                "properties" to mapOf("name" to name)
+            )
+            val body = mapOf<String, Any>("name" to name, "geojson" to geojson)
+            val res = runCatching {
+                provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
+                    .createGeofence(body)
+            }.getOrNull()
+            if (res?.isSuccessful == true) {
+                _notice.value = "Geofence “$name” created"
+                refresh()
+                done()
+            } else {
+                _error.value = "Could not create geofence"
+            }
+        }
+    }
+
+    fun delete(id: Long) {
+        if (serverUrl.isBlank()) return
+        viewModelScope.launch {
+            runCatching {
+                provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl)).deleteGeofence(id)
+            }
+            refresh()
+        }
+    }
+
+    fun clearError() {
+        _error.value = null
+    }
+
+    fun clearNotice() {
+        _notice.value = null
+    }
+}
+
+object GeofencesVmFactory : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        val provider = ServiceLocator.provider ?: error("ServiceLocator not initialized")
+        return GeofencesViewModel(provider) as T
+    }
+}
+
+/** Extract outer polygon ring (lon/lat pairs) from a GeoJSON Polygon. */
+fun geofenceRing(g: Geofence): List<LatLng> {
+    return try {
+        val el = g.geojson ?: return emptyList()
+        val obj = if (el.isJsonObject) el.asJsonObject else JsonParser.parseString(el.toString()).asJsonObject
+        val geom = obj.getAsJsonObject("geometry") ?: obj
+        val coords = geom.getAsJsonArray("coordinates")?.get(0)?.asJsonArray ?: return emptyList()
+        coords.mapNotNull { pt ->
+            val arr = pt.asJsonArray
+            if (arr.size() >= 2) LatLng(arr[1].asDouble, arr[0].asDouble) else null
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFactory)) {
+    val session = LocalSession.current
+    val serverUrl by session.serverUrl.collectAsState()
+    val zones by vm.zones.collectAsState()
+    val loading by vm.loading.collectAsState()
+    val error by vm.error.collectAsState()
+    val notice by vm.notice.collectAsState()
+    val camera = rememberCameraPositionState()
+
+    var name by remember { mutableStateOf("") }
+    var creating by remember { mutableStateOf(false) }
+    val draft = remember { mutableStateListOf<LatLng>() }
+    var pendingDelete by remember { mutableStateOf<Geofence?>(null) }
+
+    LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
+    LaunchedEffect(zones) {
+        val ring = zones.firstOrNull()?.let { geofenceRing(it) }
+        val first = ring?.firstOrNull()
+        if (first != null) {
+            runCatching {
+                camera.move(CameraUpdateFactory.newLatLngZoom(first, 13f))
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Geofences", fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(onClick = { vm.refresh() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Reload")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (error != null) {
+                ErrorBar(error!!, onRetry = { vm.refresh() }, onDismiss = { vm.clearError() })
+            }
+            if (notice != null) {
+                OkBanner(notice!!)
+                LaunchedEffect(notice) {
+                    kotlinx.coroutines.delay(2500)
+                    vm.clearNotice()
+                }
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column {
+                    GoogleMap(
+                        modifier = Modifier.fillMaxWidth().height(300.dp),
+                        cameraPositionState = camera,
+                        properties = MapProperties(),
+                        uiSettings = MapUiSettings(zoomControlsEnabled = true),
+                        onMapClick = { latLng ->
+                            if (creating) {
+                                draft.add(latLng)
+                                runCatching {
+                                    camera.move(CameraUpdateFactory.newLatLng(latLng))
+                                }
+                            }
+                        }
+                    ) {
+                        zones.forEach { z ->
+                            val ring = geofenceRing(z)
+                            if (ring.size >= 3) {
+                                Polygon(points = ring, fillColor = androidx.compose.ui.graphics.Color(0x3322AA55))
+                            }
+                            ring.firstOrNull()?.let {
+                                Marker(
+                                    state = MarkerState(it),
+                                    title = z.name
+                                )
+                            }
+                        }
+                        if (draft.size >= 3) {
+                            Polygon(points = draft.toList(), fillColor = androidx.compose.ui.graphics.Color(0x441A73E8))
+                        }
+                        draft.forEachIndexed { i, pt ->
+                            Marker(state = MarkerState(pt), title = "P${i + 1}")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!creating) {
+                            Button(onClick = { creating = true; draft.clear() }) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Text("  New: tap map")
+                            }
+                            Text(
+                                "Tap polygons' zones; enter/exit events land in Events.",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = name, onValueChange = { name = it },
+                                label = { Text("Zone name") }, singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    vm.create(name.trim(), draft.toList()) {
+                                        creating = false
+                                        name = ""
+                                        draft.clear()
+                                    }
+                                },
+                                enabled = name.trim().isNotEmpty() && draft.size >= 3
+                            ) {
+                                Text("Save (${draft.size})")
+                            }
+                            Button(onClick = { creating = false; draft.clear() }) {
+                                Text("Cancel")
+                            }
+                        }
+                    }
+                    if (creating && draft.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(onClick = { if (draft.isNotEmpty()) draft.removeAt(draft.lastIndex) }) {
+                                Text("Undo point")
+                            }
+                            Text(
+                                "Need ≥3 points; polygon auto-closes.",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+            }
+            if (loading && zones.isEmpty()) {
+                LoadingRow("Loading geofences…")
+            }
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(zones, key = { it.id ?: it.name }) { z ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(z.name, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${geofenceRing(z).size} points • ${z.created_at}",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            IconButton(onClick = { pendingDelete = z }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                            }
+                        }
+                    }
+                }
+                if (zones.isEmpty() && !loading) {
+                    item {
+                        EmptyState("No geofences", "Draw a polygon above to create one.")
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { z ->
+        ConfirmDialog(
+            title = "Delete geofence?",
+            message = "“${z.name}” will be removed.",
+            onConfirm = {
+                z.id?.let { vm.delete(it) }
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
+}

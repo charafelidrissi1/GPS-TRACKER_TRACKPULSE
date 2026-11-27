@@ -49,7 +49,6 @@ from Google Cloud Console is pasted once in Settings → Maps (see
 cargo build --release
 ./target/release/gps-tracker
 ```
-
 Then open <http://localhost:8080/setup> to create the first administrator
 account. There are no default credentials. After setup, sign in at
 <http://localhost:8080/login>.
@@ -62,6 +61,14 @@ account. There are no default credentials. After setup, sign in at
 
 The SQLite database (`gps-tracker.db`) is created automatically on first run.
 Point a Teltonika tracker (or the mock client) at TCP port `8082`.
+
+### Native Android app
+
+`android/` holds a native Kotlin + Jetpack Compose client with all features:
+live map + WebSocket stream, reports + CSV export, route replay, trip
+history, geofences, events, devices, users, and settings. See
+[`android/README.md`](android/README.md). Build with
+`cd android && ./gradlew assembleDebug` (needs JDK 17 + Android SDK).
 
 ### Configuration
 
