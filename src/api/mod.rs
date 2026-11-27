@@ -41,6 +41,7 @@ mod auth;
 mod devices;
 mod settings;
 mod users;
+pub mod reports;
 
 use axum::{
     extract::{Path, Query, State},
@@ -75,6 +76,8 @@ pub struct TracksQuery {
     pub to: Option<u64>,
     #[serde(default = "default_limit")]
     pub limit: usize,
+    #[serde(default)]
+    pub format: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -154,6 +157,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/positions", get(get_positions))
         .route("/api/positions/{imei}", get(get_positions_by_imei))
         .route("/api/tracks", get(get_tracks))
+        .route("/api/reports/summary", get(reports::summary))
+        .route("/api/reports/trips", get(reports::trips))
+        .route("/api/reports/stops", get(reports::stops))
+        .route("/api/reports/daily", get(reports::daily))
+        .route("/api/reports/fleet", get(reports::fleet))
         .route("/api/geofences", get(list_geofences).post(create_geofence))
         .route("/api/geofences/{id}", delete(delete_geofence))
         .route("/api/events", get(list_events))
@@ -241,12 +249,49 @@ async fn get_positions_by_imei(
 async fn get_tracks(
     Query(params): Query<TracksQuery>,
     State(state): State<AppState>,
-) -> Json<PositionResponse> {
+) -> Response {
+    let limit = params.limit.clamp(1, 50_000);
     let storage = state.storage.lock().unwrap();
     let positions = storage
-        .get_tracks(&params.imei, params.from, params.to, params.limit)
+        .get_tracks(&params.imei, params.from, params.to, limit)
         .unwrap_or_default();
-    Json(PositionResponse { positions })
+    drop(storage);
+    if matches!(params.format.as_deref(), Some("csv") | Some("CSV")) {
+        let mut out = String::from("timestamp,latitude,longitude,speed_kmh,angle,altitude,satellites,odometer_m,fuel_level,device_battery_mv,vehicle_battery_mv,gsm_signal\n");
+        for p in &positions {
+            let ts = chrono::DateTime::from_timestamp_millis(p.timestamp_ms as i64)
+                .map(|d| d.to_rfc3339())
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "{},{:.6},{:.6},{},{},{},{},{},{},{},{},{}\n",
+                ts,
+                p.latitude,
+                p.longitude,
+                p.speed,
+                p.angle,
+                p.altitude,
+                p.satellites,
+                p.odometer_m.map(|v| v.to_string()).unwrap_or_default(),
+                p.fuel_level.map(|v| v.to_string()).unwrap_or_default(),
+                p.device_battery_mv.map(|v| v.to_string()).unwrap_or_default(),
+                p.vehicle_battery_mv.map(|v| v.to_string()).unwrap_or_default(),
+                p.gsm_signal.map(|v| v.to_string()).unwrap_or_default(),
+            ));
+        }
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            "content-type",
+            axum::http::HeaderValue::from_static("text/csv; charset=utf-8"),
+        );
+        if let Ok(v) = axum::http::HeaderValue::from_str(&format!(
+            "attachment; filename=\"gps-{}.csv\"",
+            params.imei
+        )) {
+            headers.insert("content-disposition", v);
+        }
+        return (headers, out).into_response();
+    }
+    Json(PositionResponse { positions }).into_response()
 }
 
 async fn list_geofences(State(state): State<AppState>) -> Json<GeofenceList> {

@@ -4,6 +4,7 @@ mod storage;
 mod api;
 mod ws;
 mod geo;
+mod reports;
 
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;

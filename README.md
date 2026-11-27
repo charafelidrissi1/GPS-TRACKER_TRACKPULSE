@@ -15,6 +15,10 @@ key required.
 - **GPS Data report** — Traccar-style telemetry table with timestamp, event
   badge, coordinates, speed category, heading, altitude, odometer, fuel,
   batteries, and signal quality.
+- **Fleet reports** — automatic trip detection, stop detection (≥5 min),
+  daily rollups, per-device summary (distance, driving/stopped time,
+  avg/max speed, overspeed count, fuel used), fleet comparison, and
+  one-click CSV export for every tab.
 - **Route replay** — animated playback with play/pause, point stepping,
   timeline scrubbing, 0.5×–64× speed, follow mode, and keyboard shortcuts.
 - **Trip history** — draw a device's route for any time range.
@@ -88,7 +92,7 @@ instances):
 | GET | `/api/auth/status` | Setup/authentication status |
 | POST | `/api/auth/password` | Change own password (`{current_password, new_password}`) |
 | GET | `/map` | Live fleet dashboard |
-| GET | `/reports` | GPS Data telemetry table |
+| GET | `/reports` | Fleet reports: trips, stops, daily, fleet, GPS Data + CSV |
 | GET | `/replay` | Route replay |
 | GET | `/tracks` | Trip history |
 | GET | `/geofences` | Geofence editor |
@@ -102,7 +106,12 @@ instances):
 | DELETE | `/api/devices/{imei}` | Delete a device with its positions and events (admin only) |
 | GET | `/api/stats` | Aggregate platform statistics |
 | GET | `/api/positions?imei=X&limit=N` | Latest positions |
-| GET | `/api/tracks?imei=X&from=&to=&limit=N` | Track trace (epoch ms) |
+| GET | `/api/tracks?imei=X&from=&to=&limit=N` | Track trace (epoch ms, `&format=csv` for export) |
+| GET | `/api/reports/summary?imei=X&from=&to=` | Trip summary: distance, driving/stopped, trips/stops, speeding, fuel |
+| GET | `/api/reports/trips?imei=X&from=&to=` | Detected trips (movement between stops/gaps) |
+| GET | `/api/reports/stops?imei=X&from=&to=` | Detected stops ≥5 min with avg position |
+| GET | `/api/reports/daily?imei=X&from=&to=` | Per-day rollup |
+| GET | `/api/reports/fleet?from=&to=` | All-devices comparison (most-driven first) |
 | GET | `/api/geofences` | List geofences |
 | POST | `/api/geofences` | Create geofence (`{name, geojson}`) |
 | DELETE | `/api/geofences/{id}` | Delete geofence |
@@ -137,7 +146,7 @@ Relevant AVL IO IDs:
 ## Development
 
 ```bash
-cargo test          # protocol, storage, geofence, users/sessions/settings tests
+cargo test          # protocol, storage, geofence, reports, users/sessions/settings tests
 cargo build --release
 ```
 
@@ -149,9 +158,14 @@ src/
   protocol/        Teltonika Codec 8 parser/encoder + CRC16
   server/          Tokio TCP tracker server
   storage/         SQLite storage and queries
+  reports/         trip/stop/daily/summary engine (pure functions + tests)
   api/             Axum routes + embedded HTML pages
+    reports.rs     /api/reports/* JSON + CSV handlers
   ws.rs            WebSocket broadcast
   geo.rs           point-in-polygon geofence checks
+docs/
+  REPORTS.md       reporting rules, API, and CSV examples
+CHANGELOG.md       release history
 ```
 
 ## Notes
@@ -162,3 +176,6 @@ src/
   `TrackPulse`.
 - Bind addresses and the database path can be overridden with the environment
   variables listed above.
+- Reporting rules and CSV examples: see `docs/REPORTS.md`.
+- Release history: see `CHANGELOG.md`. Current version: `0.3.0`
+  (`Cargo.toml`).
