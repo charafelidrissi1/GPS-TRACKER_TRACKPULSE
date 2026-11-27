@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.5] - 2026-11-27
+
+### Fixed
+
+- Dashboard device search no longer triggers the browser's username/password
+  autofill (the change-password modal's password fields made Chrome pair the
+  search box as a login username). The input is now `type="search"` with
+  autofill disabled and stays `readonly` until focused.
+
 ## [0.7.4] - 2026-11-27
 
 ### Fixed
