@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.10] - 2026-11-27
+
+### Fixed
+
+- Theme switching is now instant and atomic instead of cross-fading: on
+  slower devices the per-element transitions could freeze mid-flight and
+  read as flashing. Added `color-scheme` metadata so browsers with
+  force-dark features stop fighting the site's own themes.
+
 ## [0.7.9] - 2026-11-27
 
 ### Fixed
