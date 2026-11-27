@@ -1,9 +1,10 @@
 /* TrackPulse free-maps toolkit (Leaflet + OpenStreetMap).
  *
  * Used when Settings → Maps → provider is `osm` (the default: no key, no
- * billing, no quota). Provides tile layers (OSM standard, CARTO dark for
- * dark themes, Esri satellite), a rotating navigation-cursor marker, and a
- * Map/Satellite toggle. Requires /leaflet.js + /leaflet.css before this file.
+ * billing, no quota). Provides OSM standard tiles (CSS-inverted for dark
+ * themes), an Esri satellite toggle, a rotating navigation-cursor marker,
+ * and a Map/Satellite toggle. Requires /leaflet.js + /leaflet.css before
+ * this file.
  *
  * Attribution (required by the tile providers) is shown on every map.
  */
