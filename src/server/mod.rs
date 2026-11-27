@@ -13,7 +13,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use bytes::{Buf, BytesMut};
 use tokio::sync::broadcast;
-use crate::protocol::{build_data_ack, build_login_ack, parse_avl_packet, ProtocolError};
+use crate::protocol::{
+    build_data_ack, build_login_ack, parse_avl_packet, parse_avl_packet_lenient,
+    ProtocolError, CODEC_8_EXT,
+};
 use crate::storage::SqliteStorage;
 use crate::ws::ServerMessage;
 
@@ -221,6 +224,109 @@ fn check_idle(
     }
 }
 
+/// Persist one parsed AVL record: store the position, run overspeed/idle/
+/// geofence detection, broadcast to WebSocket clients, and ACK the tracker.
+/// `lenient` marks packets accepted without a valid CRC (logged by caller).
+async fn handle_record(
+    proto_pos: crate::protocol::Position,
+    storage: &Arc<Mutex<SqliteStorage>>,
+    tx: &broadcast::Sender<ServerMessage>,
+    gf_state: &GeofenceState,
+    idle_state: &IdleState,
+    imei: &str,
+    socket: &mut TcpStream,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Convert protocol::Position -> storage::Position,
+    // extracting the telemetry IO elements we care about.
+    let io = &proto_pos.io;
+    let pos = crate::storage::Position {
+        imei: proto_pos.imei.clone(),
+        timestamp_ms: proto_pos.timestamp_ms,
+        latitude: proto_pos.latitude,
+        longitude: proto_pos.longitude,
+        altitude: proto_pos.altitude,
+        speed: proto_pos.speed,
+        angle: proto_pos.angle,
+        satellites: proto_pos.satellites,
+        odometer_m: io.get(&16).copied(),
+        fuel_level: io
+            .get(&201)
+            .or_else(|| io.get(&210))
+            .or_else(|| io.get(&203))
+            .or_else(|| io.get(&212))
+            .or_else(|| io.get(&214))
+            .map(|v| *v as f64),
+        device_battery_mv: io.get(&67).copied(),
+        vehicle_battery_mv: io.get(&66).copied(),
+        gsm_signal: io.get(&21).copied(),
+    };
+
+    // Persist position (updates device heartbeat) and read the
+    // current thresholds from platform settings.
+    let (overspeed_kmh, idle_minutes) = {
+        let guard = storage.lock().unwrap();
+        let _ = guard.insert_position(&pos);
+        let s = guard.get_settings().unwrap_or_default();
+        (s.overspeed_kmh, s.idle_threshold_minutes)
+    };
+
+    println!(
+        "[{}] position lat={:.6} lon={:.6} speed={}kmh sats={}",
+        imei, pos.latitude, pos.longitude, pos.speed, pos.satellites
+    );
+
+    // Broadcast position to all WebSocket dashboard clients
+    let _ = tx.send(ServerMessage::Position(pos.clone()));
+
+    // Overspeed detection
+    if pos.speed > overspeed_kmh {
+        emit_event(
+            storage,
+            tx,
+            imei,
+            "overspeed",
+            &format!(
+                "Overspeed: {} km/h exceeds limit {} km/h",
+                pos.speed, overspeed_kmh
+            ),
+            pos.timestamp_ms,
+        );
+    }
+
+    // Live idle detection (stationary >= threshold).
+    check_idle(
+        storage,
+        tx,
+        idle_state,
+        imei,
+        pos.latitude,
+        pos.longitude,
+        pos.speed,
+        pos.timestamp_ms,
+        if idle_minutes <= 0 {
+            DEFAULT_IDLE_MINUTES
+        } else {
+            idle_minutes
+        },
+    );
+
+    // Geofence enter/exit detection
+    check_geofences(
+        storage,
+        tx,
+        gf_state,
+        imei,
+        pos.latitude,
+        pos.longitude,
+        pos.timestamp_ms,
+    );
+
+    // ACK: one record received
+    socket.write_all(&build_data_ack(1)).await?;
+    socket.flush().await?;
+    Ok(())
+}
+
 /// Handle a single tracker connection.
 async fn handle_connection(
     mut socket: TcpStream,
@@ -247,99 +353,15 @@ async fn handle_connection(
     );
 
     // ---- Phase 2: AVL data stream ----
+    // `lenient_warned` throttles the non-standard-CRC warning to once per
+    // connection so a chatty device does not flood the logs.
+    let mut lenient_warned = false;
     loop {
         match parse_avl_packet(&buf, &imei) {
             Ok((proto_pos, consumed)) => {
                 buf.advance(consumed);
-
-                // Convert protocol::Position -> storage::Position,
-                // extracting the telemetry IO elements we care about.
-                let io = &proto_pos.io;
-                let pos = crate::storage::Position {
-                    imei: proto_pos.imei.clone(),
-                    timestamp_ms: proto_pos.timestamp_ms,
-                    latitude: proto_pos.latitude,
-                    longitude: proto_pos.longitude,
-                    altitude: proto_pos.altitude,
-                    speed: proto_pos.speed,
-                    angle: proto_pos.angle,
-                    satellites: proto_pos.satellites,
-                    odometer_m: io.get(&16).copied(),
-                    fuel_level: io
-                        .get(&201)
-                        .or_else(|| io.get(&210))
-                        .or_else(|| io.get(&203))
-                        .or_else(|| io.get(&212))
-                        .or_else(|| io.get(&214))
-                        .map(|v| *v as f64),
-                    device_battery_mv: io.get(&67).copied(),
-                    vehicle_battery_mv: io.get(&66).copied(),
-                    gsm_signal: io.get(&21).copied(),
-                };
-
-                // Persist position (updates device heartbeat) and read the
-                // current thresholds from platform settings.
-                let (overspeed_kmh, idle_minutes) = {
-                    let guard = storage.lock().unwrap();
-                    let _ = guard.insert_position(&pos);
-                    let s = guard.get_settings().unwrap_or_default();
-                    (s.overspeed_kmh, s.idle_threshold_minutes)
-                };
-
-                println!(
-                    "[{}] position lat={:.6} lon={:.6} speed={}kmh sats={}",
-                    imei, pos.latitude, pos.longitude, pos.speed, pos.satellites
-                );
-
-                // Broadcast position to all WebSocket dashboard clients
-                let _ = tx.send(ServerMessage::Position(pos.clone()));
-
-                // Overspeed detection
-                if pos.speed > overspeed_kmh {
-                    emit_event(
-                        &storage,
-                        &tx,
-                        &imei,
-                        "overspeed",
-                        &format!(
-                            "Overspeed: {} km/h exceeds limit {} km/h",
-                            pos.speed, overspeed_kmh
-                        ),
-                        pos.timestamp_ms,
-                    );
-                }
-
-                // Live idle detection (stationary >= threshold).
-                check_idle(
-                    &storage,
-                    &tx,
-                    &idle_state,
-                    &imei,
-                    pos.latitude,
-                    pos.longitude,
-                    pos.speed,
-                    pos.timestamp_ms,
-                    if idle_minutes <= 0 {
-                        DEFAULT_IDLE_MINUTES
-                    } else {
-                        idle_minutes
-                    },
-                );
-
-                // Geofence enter/exit detection
-                check_geofences(
-                    &storage,
-                    &tx,
-                    &gf_state,
-                    &imei,
-                    pos.latitude,
-                    pos.longitude,
-                    pos.timestamp_ms,
-                );
-
-                // ACK: one record received
-                socket.write_all(&build_data_ack(1)).await?;
-                socket.flush().await?;
+                handle_record(proto_pos, &storage, &tx, &gf_state, &idle_state, &imei, &mut socket)
+                    .await?;
             }
             Err(ProtocolError::Incomplete) => {
                 let n = socket.read_buf(&mut buf).await?;
@@ -348,6 +370,36 @@ async fn handle_connection(
                 }
             }
             Err(e) => {
+                // Some Codec 8 Extended devices send well-formed packets with
+                // a non-validating CRC. Try a structural parse before giving
+                // up and resyncing, so tracking data is not lost.
+                let mut accepted = false;
+                if matches!(e, ProtocolError::CrcMismatch { .. })
+                    && buf.len() > 5
+                    && buf[5] == CODEC_8_EXT
+                {
+                    match parse_avl_packet_lenient(&buf, &imei) {
+                        Ok((proto_pos, consumed)) => {
+                            buf.advance(consumed);
+                            if !lenient_warned {
+                                eprintln!(
+                                    "[{}] accepted Codec 8 Extended packet with non-standard CRC; continuing leniently",
+                                    imei
+                                );
+                                lenient_warned = true;
+                            }
+                            handle_record(
+                                proto_pos, &storage, &tx, &gf_state, &idle_state, &imei, &mut socket,
+                            )
+                            .await?;
+                            accepted = true;
+                        }
+                        Err(_) => {}
+                    }
+                }
+                if accepted {
+                    continue;
+                }
                 eprintln!("[{}] parse error: {:?}; resyncing", imei, e);
                 if !buf.is_empty() {
                     buf.advance(1);

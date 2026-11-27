@@ -353,6 +353,301 @@ pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Position, usize), Pro
     Ok((position, total))
 }
 
+/// Upper bound for an IO group element count; larger values indicate a
+/// misaligned parse rather than real tracker data.
+const MAX_IO_COUNT: usize = 64;
+
+/// A fully parsed record (imei attached by the caller).
+#[derive(Debug, Clone)]
+struct RawRecord {
+    timestamp_ms: u64,
+    latitude: f64,
+    longitude: f64,
+    altitude: i16,
+    speed: u16,
+    angle: u16,
+    satellites: u8,
+    io: BTreeMap<u16, i64>,
+}
+
+/// Parse `num_records` Codec 8 Extended records from `data` (positioned just
+/// after codec + record count), consuming only structurally valid bytes.
+///
+/// `no_len_gps`: the GPS element has no length prefix — some devices send the
+/// fixed 15 bytes directly (lon/lat/alt/angle/sats/speed). Otherwise a
+/// 1-byte length (which must be 15) is expected.
+///
+/// `skip_pad`: skip 2 bytes after the N1 group (firmware quirk observed in
+/// the wild: a 2-byte pad between N1 entries and the N2 count).
+///
+/// `suffix_zeros`: consume a 2-byte `00 00` suffix after the N8 group of
+/// every record (firmware quirk observed in real captures from IMEI
+/// 867857031213783: each 56-byte record carries 2 trailing zero bytes,
+/// making 58 bytes on the wire, followed by a 1-byte record-count trailer).
+///
+/// Every structural fact is validated (counts, GPS range, exact consumption);
+/// anything off returns `MalformedRecord`.
+fn parse_records_ext(
+    data: &[u8],
+    num_records: usize,
+    no_len_gps: bool,
+    skip_pad: bool,
+    suffix_zeros: bool,
+) -> Result<(Vec<RawRecord>, usize), ProtocolError> {
+    if num_records == 0 || num_records > 255 {
+        return Err(ProtocolError::MalformedRecord);
+    }
+    let end = data.len();
+    let mut offset = 0;
+    let mut out = Vec::with_capacity(num_records.min(16));
+
+    for _ in 0..num_records {
+        // timestamp(8) + priority(1)
+        if offset + 9 > end {
+            return Err(ProtocolError::MalformedRecord);
+        }
+        let timestamp_ms = u64::from_be_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+            data[offset + 4],
+            data[offset + 5],
+            data[offset + 6],
+            data[offset + 7],
+        ]);
+        offset += 9; // priority byte skipped
+
+        // GPS element: fixed 15-byte layout (lon/lat/alt/angle/sats/speed).
+        let gps: &[u8] = if no_len_gps {
+            if offset + 15 > end {
+                return Err(ProtocolError::MalformedRecord);
+            }
+            let g = &data[offset..offset + 15];
+            offset += 15;
+            g
+        } else {
+            if offset + 1 > end {
+                return Err(ProtocolError::MalformedRecord);
+            }
+            if data[offset] as usize != 15 {
+                return Err(ProtocolError::MalformedRecord);
+            }
+            offset += 1;
+            if offset + 15 > end {
+                return Err(ProtocolError::MalformedRecord);
+            }
+            let g = &data[offset..offset + 15];
+            offset += 15;
+            g
+        };
+        let longitude = i32::from_be_bytes([gps[0], gps[1], gps[2], gps[3]]) as f64 / 1e7;
+        let latitude = i32::from_be_bytes([gps[4], gps[5], gps[6], gps[7]]) as f64 / 1e7;
+        if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+            return Err(ProtocolError::MalformedRecord);
+        }
+        let altitude = i16::from_be_bytes([gps[8], gps[9]]);
+        let angle = u16::from_be_bytes([gps[10], gps[11]]);
+        let satellites = gps[12];
+        let speed = u16::from_be_bytes([gps[13], gps[14]]);
+
+        // IO element: 2-byte event id, total, and per-group counts.
+        if offset + 4 > end {
+            return Err(ProtocolError::MalformedRecord);
+        }
+        offset += 2; // event IO id
+        let total = u16::from_be_bytes([data[offset], data[offset + 1]]) as usize;
+        offset += 2;
+        if total > MAX_IO_COUNT {
+            return Err(ProtocolError::MalformedRecord);
+        }
+
+        let mut io: BTreeMap<u16, i64> = BTreeMap::new();
+        let mut counted = 0;
+        for size in [1usize, 2, 4, 8] {
+            if offset + 2 > end {
+                return Err(ProtocolError::MalformedRecord);
+            }
+            let count = u16::from_be_bytes([data[offset], data[offset + 1]]) as usize;
+            offset += 2;
+            if count > MAX_IO_COUNT || counted + count > total {
+                return Err(ProtocolError::MalformedRecord);
+            }
+            counted += count;
+
+            for _ in 0..count {
+                if offset + 2 + size > end {
+                    return Err(ProtocolError::MalformedRecord);
+                }
+                let id = u16::from_be_bytes([data[offset], data[offset + 1]]);
+                offset += 2;
+                let value: u64 = match size {
+                    1 => data[offset] as u64,
+                    2 => u16::from_be_bytes([data[offset], data[offset + 1]]) as u64,
+                    4 => u32::from_be_bytes([
+                        data[offset],
+                        data[offset + 1],
+                        data[offset + 2],
+                        data[offset + 3],
+                    ]) as u64,
+                    8 => u64::from_be_bytes([
+                        data[offset],
+                        data[offset + 1],
+                        data[offset + 2],
+                        data[offset + 3],
+                        data[offset + 4],
+                        data[offset + 5],
+                        data[offset + 6],
+                        data[offset + 7],
+                    ]),
+                    _ => unreachable!(),
+                };
+                offset += size;
+                io.insert(id, value as i64);
+            }
+
+            // Firmware quirk: 2 pad bytes between the N1 group and N2 count.
+            if skip_pad && size == 1 {
+                if offset + 2 > end {
+                    return Err(ProtocolError::MalformedRecord);
+                }
+                offset += 2;
+            }
+        }
+        if counted != total {
+            return Err(ProtocolError::MalformedRecord);
+        }
+        // Firmware quirk: 2 zero bytes after the N8 group of every record.
+        if suffix_zeros {
+            if offset + 2 > end {
+                return Err(ProtocolError::MalformedRecord);
+            }
+            if data[offset] != 0 || data[offset + 1] != 0 {
+                return Err(ProtocolError::MalformedRecord);
+            }
+            offset += 2;
+        }
+
+        out.push(RawRecord {
+            timestamp_ms,
+            latitude,
+            longitude,
+            altitude,
+            speed,
+            angle,
+            satellites,
+            io,
+        });
+    }
+
+    Ok((out, offset))
+}
+
+/// Lenient Codec 8 Extended parse for devices whose CRC does not validate
+/// (observed in the wild: otherwise well-formed packets with zero/garbage
+/// CRC). The layout must still validate structurally: exact consumption,
+/// trailing record count matching the header, sane GPS and IO counts.
+///
+/// Tries the standard layout (GPS length byte) and the no-length-prefix
+/// dialect, with and without the N1/N2 pad quirk and with and without the
+/// 2-byte zero record suffix. Returns the last record
+/// as `Position` plus bytes consumed.
+pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usize), ProtocolError> {
+    if buf.len() < 5 {
+        return Err(ProtocolError::Incomplete);
+    }
+    if buf[0] != PREAMBLE {
+        return Err(ProtocolError::BadPreamble);
+    }
+    let data_len = u32::from_be_bytes([buf[1], buf[2], buf[3], buf[4]]) as usize;
+    let total = 1 + 4 + data_len;
+    if buf.len() < total {
+        return Err(ProtocolError::Incomplete);
+    }
+    let payload = &buf[5..5 + data_len];
+    if payload.len() < 2 || payload[0] != CODEC_8_EXT {
+        return Err(ProtocolError::MalformedRecord);
+    }
+    let num_records = payload[1] as usize;
+    if num_records == 0 {
+        return Err(ProtocolError::MalformedRecord);
+    }
+
+    // Prefer the layout matching the GPS length hint (0x0F = standard).
+    // Real-world capture (IMEI 867857031213783) is no-len GPS, no N1 pad,
+    // 2-byte zero suffix per record, so try that combination first.
+    let no_len_first = payload.get(11).map(|b| *b != 15).unwrap_or(true);
+    let mut layouts = [
+        (false, false, false),
+        (false, false, true),
+        (false, true, false),
+        (false, true, true),
+        (true, false, false),
+        (true, false, true),
+        (true, true, false),
+        (true, true, true),
+    ];
+    if no_len_first {
+        layouts = [
+            (true, false, true),
+            (true, false, false),
+            (true, true, false),
+            (true, true, true),
+            (false, false, false),
+            (false, false, true),
+            (false, true, false),
+            (false, true, true),
+        ];
+    }
+
+    let mut last_err = ProtocolError::MalformedRecord;
+    for (no_len_gps, skip_pad, suffix_zeros) in layouts {
+        match parse_records_ext(
+            &payload[2..],
+            num_records,
+            no_len_gps,
+            skip_pad,
+            suffix_zeros,
+        ) {
+            Ok((records, used)) => {
+                // Trailing bytes must be empty, a Number-of-Data trailer echoing
+                // the record count (1 byte, or 2-byte big-endian), or that
+                // trailer plus a trailing 2-byte CRC which this dialect does
+                // not validate.
+                let tail = &payload[2 + used..];
+                let ok = match tail {
+                    [] => true,
+                    [a] => *a as usize == num_records,
+                    [hi, lo] => u16::from_be_bytes([*hi, *lo]) as usize == num_records,
+                    [a, b, _, _] => u16::from_be_bytes([*a, *b]) as usize == num_records,
+                    _ => false,
+                };
+                if !ok {
+                    continue;
+                }
+                if let Some(r) = records.last() {
+                    return Ok((
+                        Position {
+                            imei: imei.to_string(),
+                            timestamp_ms: r.timestamp_ms,
+                            latitude: r.latitude,
+                            longitude: r.longitude,
+                            altitude: r.altitude,
+                            speed: r.speed,
+                            angle: r.angle,
+                            satellites: r.satellites,
+                            io: r.io.clone(),
+                        },
+                        total,
+                    ));
+                }
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +718,90 @@ mod tests {
         let mut packet = encode_codec8e_packet(&pos);
         packet.truncate(packet.len() - 3); // chop into the CRC/IO area
         assert!(parse_avl_packet(&packet, &pos.imei).is_err());
+    }
+
+    /// Decode a hex string (whitespace ignored) for embedding real captures.
+    fn unhex(s: &str) -> Vec<u8> {
+        let h: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(h.len() % 2 == 0);
+        (0..h.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// Real-world Codec 8 Extended packet from a tracker whose CRC does not
+    /// validate: 1 record, no GPS length byte, 2-byte zero suffix per record,
+    /// 1-byte record count trailer. Strict parsing must reject it (bad CRC);
+    /// lenient parsing must recover the position (Morocco, parked, 12.3 V
+    /// vehicle battery).
+    #[test]
+    fn lenient_accepts_real_dialect_packet() {
+        let buf = unhex(concat!(
+            "00 00 00 00 3d 8e 01 00 00 01 a2 1b be 96 c8 01 fc 15 5e 54 13 0e 72 0a 05 6a 01 4f 0e 00 00 00 00 00 06 00 04 00 ef 01 00 01 00 00 02 00 00 71",
+            "64 00 02 00 42 30 13 03 84 00 4e 00 00 00 00 00 00 01 00 00 dc 3d"
+        ));
+        assert_eq!(buf.len(), 70);
+
+        // Strict parsing rejects it: the trailing CRC bytes do not match.
+        assert!(matches!(
+            parse_avl_packet(&buf, "867857031213783").unwrap_err(),
+            ProtocolError::CrcMismatch { .. }
+        ));
+
+        let (pos, consumed) = parse_avl_packet_lenient(&buf, "867857031213783").unwrap();
+        assert_eq!(consumed, 66); // 1 + 4 + 61, trailing bytes left for resync
+        assert_eq!(pos.imei, "867857031213783");
+        assert!((pos.latitude - 31.9713802).abs() < 1e-4);
+        assert!((pos.longitude - (-6.5708460)).abs() < 1e-4);
+        assert_eq!(pos.satellites, 14);
+        assert_eq!(pos.speed, 0);
+        assert_eq!(pos.io.get(&66), Some(&12307)); // vehicle voltage, mV
+        assert_eq!(pos.io.get(&900), Some(&78));
+        assert_eq!(pos.io.get(&239), Some(&1));
+        assert_eq!(pos.io.get(&1), Some(&0));
+    }
+
+    /// Same dialect, 3-record packet: all records parse with increasing
+    /// timestamps and near-identical GPS (parked device).
+    #[test]
+    fn lenient_accepts_real_dialect_multi_record() {
+        let buf = unhex(concat!(
+            "00 00 00 00 b1 8e 03 00 00 01 a2 1b bb eb 30 01 fc 15 5c 4c 13 0e 6f f4 05 5f 01 10 11 00 00 00 00 00 06 00 04 00 ef 01 00 01 00 00 02 00 00 71",
+            "64 00 02 00 42 30 2d 03 84 00 4e 00 00 00 00 00 00 00 00 01 a2 1b bc d5 90 01 fc 15 5c 4c 13 0e 6f f4 05 5f 01 10 11 00 00 00 00 00 06 00 04 00",
+            "ef 01 00 01 00 00 02 00 00 71 64 00 02 00 42 30 37 03 84 00 4e 00 00 00 00 00 00 00 00 01 a2 1b bd 4e a8 01 fc 15 5c 4c 13 0e 6f f4 05 5f 01 10",
+            "10 00 00 00 00 00 06 00 04 00 ef 01 00 01 00 00 02 00 00 71 64 00 02 00 42 2f 60 03 84 00 4e 00 00 00 00 00 00 03 00 00 f4 a6"
+        ));
+        assert_eq!(buf.len(), 186);
+        // Not asserted on strict (CRC mismatch expected); lenient must parse.
+        let (pos, consumed) = parse_avl_packet_lenient(&buf, "867857031213783").unwrap();
+        assert_eq!(consumed, 182); // 1 + 4 + 177
+        // Last of the three records wins, like the strict parser.
+        assert!(pos.timestamp_ms > 1_700_000_000_000);
+        assert!((pos.latitude - 31.97).abs() < 0.05);
+        assert!((pos.longitude - (-6.57)).abs() < 0.05);
+        assert!(pos.io.get(&66).is_some());
+    }
+
+    #[test]
+    fn lenient_rejects_garbage() {
+        // Bad preamble.
+        assert!(parse_avl_packet_lenient(&[0xAA, 0, 0, 0, 5, 0x8E], "x").is_err());
+        // Truncated packet claims more than available.
+        assert_eq!(
+            parse_avl_packet_lenient(&[0x00, 0, 0, 0, 61, 0x8E, 0x01], "x").unwrap_err(),
+            ProtocolError::Incomplete
+        );
+        // Wrong codec must not be force-parsed as 8E.
+        let mut pkt = encode_codec8_packet(&sample_position());
+        assert!(parse_avl_packet_lenient(&pkt, "x").is_err());
+        pkt[5] = 0xFF;
+        assert!(parse_avl_packet_lenient(&pkt, "x").is_err());
+        // Codec 8 with corrupt CRC stays rejected even leniently
+        // (lenient path is 8E-only).
+        let mut pkt8 = encode_codec8_packet(&sample_position());
+        *pkt8.last_mut().unwrap() ^= 0xFF;
+        assert!(parse_avl_packet_lenient(&pkt8, "x").is_err());
     }
 
     #[test]

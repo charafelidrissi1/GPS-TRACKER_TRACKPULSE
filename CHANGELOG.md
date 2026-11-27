@@ -2,6 +2,20 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.1] - 2026-11-27
+
+### Fixed
+
+- Lenient Codec 8 Extended ingest for trackers with non-validating CRC
+  (e.g. IMEI `867857031213783`): real captures use no GPS length byte, no N1
+  pad, a 2-byte `00 00` suffix per record, and a 1-byte record-count
+  trailer. The lenient parser now tries all 8 layout combinations with the
+  observed `no-len / no-pad / suffix` dialect first, so 1-record and
+  3-record packets parse (positions + telemetry + overspeed/idle/geofence
+  handling + data ACK) instead of `MalformedRecord; resyncing`.
+- Removed temporary `dbg_dialect` debug test; kept the two real-capture
+  regression tests (`pkt70` 1-record, `pkt186` 3-record).
+
 ## [0.7.0] - 2026-11-27
 
 ### Added

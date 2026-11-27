@@ -146,6 +146,10 @@ instances):
 - AVL packets use Codec 8 (`0x08`) or Codec 8 Extended (`0x8E`), with CRC-16/CCITT-FALSE.
 - Codec 8 Extended carries 2-byte IO IDs/counts (IDs above 255 supported).
 - The parser handles the N1/N2/N4/N8 IO element groups.
+- Trackers with a non-validating CRC are still ingested via a strict
+  structural fallback (Codec 8 Extended only): no GPS length byte, optional
+  N1 pad, optional 2-byte zero record suffix, and a 1-byte record-count
+  trailer must all validate, otherwise the packet is rejected.
 - Each valid data packet is acknowledged with `0x01`.
 
 Relevant AVL IO IDs:
@@ -194,5 +198,5 @@ CHANGELOG.md       release history
   variables listed above.
 - Reporting rules and CSV examples: see `docs/REPORTS.md`.
 - Google Maps key setup: see `docs/MAPS.md`.
-- Release history: see `CHANGELOG.md`. Current version: `0.7.0`
+- Release history: see `CHANGELOG.md`. Current version: `0.7.1`
   (`Cargo.toml`).
