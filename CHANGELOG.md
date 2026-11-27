@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.5.1] - 2026-11-27
+
+### Added
+
+- Brand logo (`GET /logo.svg`, public, no auth): gradient map-pin mark
+  shown in every page header. Clicking it returns to the homepage (`/`).
+  Dynamic platform name still applies via `.brand-name` (auth.js, Settings).
+
 ## [0.5.0] - 2026-11-27
 
 ### Changed

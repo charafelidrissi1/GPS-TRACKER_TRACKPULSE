@@ -224,16 +224,11 @@
   function updateBrand(platformName) {
     if (!platformName || platformName === 'TrackPulse') return;
     document.title = document.title.replace(/^TrackPulse/, platformName);
-    document.querySelectorAll('.brand').forEach((el) => {
-      let replaced = false;
-      for (const node of el.childNodes) {
-        if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
-          node.textContent = platformName;
-          replaced = true;
-          break;
-        }
-      }
-      if (!replaced) el.appendChild(document.createTextNode(platformName));
+    document.querySelectorAll('.brand-name').forEach((el) => {
+      el.textContent = platformName;
+    });
+    document.querySelectorAll('.brand-logo').forEach((el) => {
+      el.alt = `${platformName} logo`;
     });
     const legacy = document.querySelector('body > header > div:first-child');
     if (legacy && legacy.textContent.trim() === 'TrackPulse') {

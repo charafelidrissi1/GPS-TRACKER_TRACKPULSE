@@ -22,12 +22,12 @@
   /* ---------- Top bar ---------- */
   .topbar { height: 58px; background: #0f172a; color: #fff; display: flex; align-items: center; gap: 1rem; padding: 0 1.1rem; position: fixed; top: 0; left: 0; right: 0; z-index: 30; box-shadow: 0 2px 12px rgba(15,23,42,0.18); }
   .brand { display: flex; align-items: center; gap: 0.55rem; font-weight: 800; letter-spacing: 0.3px; font-size: 1.05rem; }
-  .brand .logo-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--online); box-shadow: 0 0 0 0 rgba(16,185,129,.7); animation: brandPulse 2s infinite; }
-  @keyframes brandPulse { 0% { box-shadow: 0 0 0 0 rgba(16,185,129,.7); } 70% { box-shadow: 0 0 0 10px rgba(16,185,129,0); } 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); } }
   .nav { display: flex; gap: 0.25rem; margin-left: 1rem; }
   .nav a { color: #cbd5e1; text-decoration: none; font-size: 0.82rem; padding: 0.4rem 0.7rem; border-radius: 8px; transition: 0.15s; }
   .nav a:hover { background: rgba(255,255,255,0.08); color: #fff; }
   .nav a.active { background: rgba(37,99,235,0.25); color: #fff; }
+  a.brand { color: inherit; text-decoration: none; }
+  .brand-logo { width: 24px; height: 24px; flex: 0 0 auto; }
   .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 0.9rem; }
 
   main { padding: 22px 24px 60px; max-width: 1080px; margin: 0 auto; }
@@ -66,7 +66,6 @@
   /* ---------- Preview ---------- */
   .preview-label { font-size: 0.62rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin-bottom: 8px; }
   .preview-bar { background: #0f172a; border-radius: 11px; padding: 12px 14px; color: #fff; display: flex; align-items: center; gap: 9px; box-shadow: 0 8px 20px rgba(15,23,42,.22); }
-  .preview-bar .logo-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--online); flex: 0 0 auto; }
   .preview-bar .name { font-weight: 800; font-size: 0.9rem; letter-spacing: 0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .preview-note { font-size: 0.7rem; color: var(--muted); line-height: 1.5; margin-top: 10px; }
 
@@ -99,7 +98,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo-dot"></span>TrackPulse</div>
+  <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav">
     <a href="/map.html">Dashboard</a>
     <a href="/reports">GPS Data</a>
@@ -218,7 +217,7 @@
         <div class="card-body">
           <div class="preview-label">Live preview</div>
           <div class="preview-bar">
-            <span class="logo-dot"></span>
+            <img class="brand-logo" src="/logo.svg" alt="TrackPulse logo" style="width:22px;height:22px;flex:0 0 auto">
             <span class="name" id="preview-name">TrackPulse</span>
           </div>
           <p class="preview-note">Page titles and the sign-in screen use the same name.</p>
@@ -392,13 +391,11 @@ saveButton.addEventListener('click', async () => {
       return;
     }
     apply(data);
-    document.querySelectorAll('.brand').forEach((el) => {
-      for (const node of el.childNodes) {
-        if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
-          node.textContent = data.platform_name;
-          break;
-        }
-      }
+    document.querySelectorAll('.brand-name').forEach((el) => {
+      el.textContent = data.platform_name;
+    });
+    document.querySelectorAll('.brand-logo').forEach((el) => {
+      el.alt = `${data.platform_name} logo`;
     });
     document.title = `${data.platform_name} — Settings`;
     showToast('Settings saved');

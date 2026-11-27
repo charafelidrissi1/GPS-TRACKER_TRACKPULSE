@@ -75,8 +75,6 @@
     box-shadow: 0 0 0 34px rgba(147,197,253,.05), 0 0 0 68px rgba(147,197,253,.035);
   }
   .brand { display: flex; align-items: center; gap: .55rem; font-weight: 800; letter-spacing: .3px; font-size: 1.05rem; }
-  .logo-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--online); box-shadow: 0 0 0 0 rgba(16,185,129,.7); animation: brandPulse 2s infinite; }
-  @keyframes brandPulse { 0% { box-shadow: 0 0 0 0 rgba(16,185,129,.7); } 70% { box-shadow: 0 0 0 10px rgba(16,185,129,0); } 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); } }
   .step-badge { display: inline-flex; align-items: center; gap: .45rem; align-self: flex-start; margin-top: 30px; font-size: .62rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #93c5fd; background: rgba(147,197,253,.1); border: 1px solid rgba(147,197,253,.25); padding: .35rem .65rem; border-radius: 999px; }
   .brand-panel h1 { font-size: 1.85rem; line-height: 1.15; letter-spacing: -.02em; margin-top: auto; margin-bottom: 14px; }
   .brand-panel p { color: #bfdbfe; font-size: .86rem; line-height: 1.6; max-width: 330px; }
@@ -116,7 +114,7 @@
 <body>
   <div class="card">
     <aside class="brand-panel">
-      <div class="brand"><span class="logo-dot"></span><span id="brand-name">TrackPulse</span></div>
+      <a class="brand" href="/" style="color:#fff;text-decoration:none"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo" style="width:26px;height:26px"><span id="brand-name" class="brand-name">TrackPulse</span></a>
       <div class="step-badge">First-run setup</div>
       <h1>Let's secure<br>your platform.</h1>
       <p>Create the administrator account. It has full access to devices, users and platform settings.</p>
