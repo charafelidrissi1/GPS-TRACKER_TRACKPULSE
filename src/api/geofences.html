@@ -61,6 +61,7 @@
   #map { position: absolute; inset: 0; }
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
+<script src="/theme.js"></script>
 </head>
 <body>
 <div class="topbar">
@@ -307,7 +308,6 @@ clearBtn.addEventListener('click', () => {
 
 initMap();
 </script>
-<script src="/theme.js"></script>
 <script src="/auth.js"></script>
 </body>
 </html>
