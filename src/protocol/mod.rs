@@ -82,6 +82,23 @@ pub fn crc16_ccitt(data: &[u8]) -> u16 {
     crc
 }
 
+/// CRC-16/ARC (reflected poly 0xA001, init 0x0000) — used by genuine
+/// Teltonika 4-byte-preamble framing. The 1-byte-preamble variant uses
+/// CRC-16/CCITT-FALSE instead.
+pub fn crc16_arc(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0x0000;
+    for &byte in data {
+        crc ^= byte as u16;
+        for _ in 0..8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ 0xA001;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    crc
+}
 /// Encode a Codec-8 AVL packet containing one GPS record.
 /// Used to build synthetic test packets for a mock tracker.
 pub fn encode_codec8_packet(pos: &Position) -> Vec<u8> {
@@ -387,12 +404,15 @@ struct RawRecord {
 ///
 /// Every structural fact is validated (counts, GPS range, exact consumption);
 /// anything off returns `MalformedRecord`.
+/// `wide` selects the IO section widths: Codec 8 Extended uses 2-byte IDs
+/// and counts, plain Codec 8 uses 1 byte for those.
 fn parse_records_ext(
     data: &[u8],
     num_records: usize,
     no_len_gps: bool,
     skip_pad: bool,
     suffix_zeros: bool,
+    wide: bool,
 ) -> Result<(Vec<RawRecord>, usize), ProtocolError> {
     if num_records == 0 || num_records > 255 {
         return Err(ProtocolError::MalformedRecord);
@@ -451,13 +471,19 @@ fn parse_records_ext(
         let satellites = gps[12];
         let speed = u16::from_be_bytes([gps[13], gps[14]]);
 
-        // IO element: 2-byte event id, total, and per-group counts.
-        if offset + 4 > end {
+        // IO element: event id, total, and per-group counts.
+        // Codec 8 Extended uses 2-byte IDs/counts, plain Codec 8 uses 1 byte.
+        let w = if wide { 2 } else { 1 };
+        if offset + 2 * w > end {
             return Err(ProtocolError::MalformedRecord);
         }
-        offset += 2; // event IO id
-        let total = u16::from_be_bytes([data[offset], data[offset + 1]]) as usize;
-        offset += 2;
+        offset += w; // event IO id
+        let total = if wide {
+            u16::from_be_bytes([data[offset], data[offset + 1]]) as usize
+        } else {
+            data[offset] as usize
+        };
+        offset += w;
         if total > MAX_IO_COUNT {
             return Err(ProtocolError::MalformedRecord);
         }
@@ -465,22 +491,30 @@ fn parse_records_ext(
         let mut io: BTreeMap<u16, i64> = BTreeMap::new();
         let mut counted = 0;
         for size in [1usize, 2, 4, 8] {
-            if offset + 2 > end {
+            if offset + w > end {
                 return Err(ProtocolError::MalformedRecord);
             }
-            let count = u16::from_be_bytes([data[offset], data[offset + 1]]) as usize;
-            offset += 2;
+            let count = if wide {
+                u16::from_be_bytes([data[offset], data[offset + 1]]) as usize
+            } else {
+                data[offset] as usize
+            };
+            offset += w;
             if count > MAX_IO_COUNT || counted + count > total {
                 return Err(ProtocolError::MalformedRecord);
             }
             counted += count;
 
             for _ in 0..count {
-                if offset + 2 + size > end {
+                if offset + w + size > end {
                     return Err(ProtocolError::MalformedRecord);
                 }
-                let id = u16::from_be_bytes([data[offset], data[offset + 1]]);
-                offset += 2;
+                let id = if wide {
+                    u16::from_be_bytes([data[offset], data[offset + 1]])
+                } else {
+                    data[offset] as u16
+                };
+                offset += w;
                 let value: u64 = match size {
                     1 => data[offset] as u64,
                     2 => u16::from_be_bytes([data[offset], data[offset + 1]]) as u64,
@@ -608,6 +642,7 @@ pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usi
             no_len_gps,
             skip_pad,
             suffix_zeros,
+            true,
         ) {
             Ok((records, used)) => {
                 // Trailing bytes must be empty, a Number-of-Data trailer echoing
@@ -644,6 +679,155 @@ pub fn parse_avl_packet_lenient(buf: &[u8], imei: &str) -> Result<(Position, usi
             }
             Err(e) => last_err = e,
         }
+    }
+    Err(last_err)
+}
+
+/// Parse a genuine-Teltonika-framed AVL packet (4-byte zero preamble), as
+/// sent by real FMB units in the wild (e.g. IMEI 350317170767788):
+///
+///   [Preamble: 4 bytes 0x00]
+///   [Data Length: 4 bytes big-endian] (codec ID through trailing count)
+///   [Codec ID] [Number of Data 1] [Records...] [Number of Data 2 (= N1)]
+///   [pad: 0-4 zero bytes (firmware quirk, 2 observed)]
+///   [CRC-16: 2 bytes] (CRC-16/ARC; some units send CCITT-FALSE)
+///
+/// GPS elements carry no length prefix (the prefixed layout is still tried
+/// as a fallback). Both Codec 8 (1-byte IO widths) and Codec 8 Extended
+/// (2-byte) are accepted. The length field does not cover the pad zeros or
+/// the CRC.
+///
+/// Returns the last record, bytes consumed, and whether the CRC validated.
+/// Callers may still accept structurally-sound packets with a non-standard
+/// CRC, mirroring the lenient Codec 8 Extended path.
+pub fn parse_avl_packet_genuine(
+    buf: &[u8],
+    imei: &str,
+) -> Result<(Position, usize, bool), ProtocolError> {
+    if buf.len() < 9 {
+        return Err(ProtocolError::Incomplete);
+    }
+    if buf[0..4] != [0, 0, 0, 0] {
+        return Err(ProtocolError::BadPreamble);
+    }
+    let data_len = u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]) as usize;
+    if data_len < 4 || data_len > 1_000_000 {
+        return Err(ProtocolError::MalformedRecord);
+    }
+    // Length covers codec..trailing-count; pad zeros + CRC follow outside it
+    // and may still be in flight, so require only the counted region here.
+    // The tail is judged from available bytes below.
+    if buf.len() < 8 + data_len {
+        return Err(ProtocolError::Incomplete);
+    }
+    let payload = &buf[8..8 + data_len];
+    let wide = match payload[0] {
+        CODEC_8 => false,
+        CODEC_8_EXT => true,
+        other => return Err(ProtocolError::UnsupportedCodec(other)),
+    };
+    let num_records = payload[1] as usize;
+    if num_records == 0 || num_records > 255 {
+        return Err(ProtocolError::MalformedRecord);
+    }
+
+    let mut fallback: Option<(Position, usize)> = None;
+    let mut last_err = ProtocolError::MalformedRecord;
+    // Genuine records have no GPS length prefix; the prefixed layout is
+    // still tried in case a unit sends it.
+    for no_len_gps in [true, false] {
+        let parsed = parse_records_ext(&payload[2..], num_records, no_len_gps, false, false, wide);
+        let (records, used) = match parsed {
+            Ok(v) => v,
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        };
+        // Tail starts right after the counted region: trailing record-count
+        // echo, up to 4 zero pad bytes, then the 2-byte CRC. The pad/CRC sit
+        // outside the length field, so judge from available bytes: the first
+        // CRC match wins and returns the exact split. Otherwise the largest
+        // feasible pad is kept as a structural fallback (falling short would
+        // leave pad bytes that misframe the next parse; overshooting at most
+        // re-syncs a few bytes). Absence of any feasible pad means the CRC
+        // bytes are still in flight -> Incomplete.
+        let tail_start = 8 + 2 + used;
+        if buf.len() < tail_start + 1 {
+            return Err(ProtocolError::Incomplete);
+        }
+        if buf[tail_start] as usize != num_records {
+            last_err = ProtocolError::MalformedRecord;
+            continue;
+        }
+        let region = &buf[8..tail_start + 1]; // codec..trailing-count
+        let avail = buf.len() - tail_start;
+        let mut feasible: Option<usize> = None;
+        for p in 0..=4usize {
+            if avail < 1 + p + 2 {
+                break; // longer pads need bytes not yet arrived
+            }
+            if !buf[tail_start + 1..tail_start + 1 + p]
+                .iter()
+                .all(|&b| b == 0)
+            {
+                break; // a non-zero pad byte rules out this and longer pads
+            }
+            let stored = u16::from_be_bytes([
+                buf[tail_start + 1 + p],
+                buf[tail_start + 1 + p + 1],
+            ]);
+            if crc16_ccitt(region) == stored || crc16_arc(region) == stored {
+                let r = match records.last() {
+                    Some(r) => r.clone(),
+                    None => {
+                        last_err = ProtocolError::MalformedRecord;
+                        continue;
+                    }
+                };
+                let pos = Position {
+                    imei: imei.to_string(),
+                    timestamp_ms: r.timestamp_ms,
+                    latitude: r.latitude,
+                    longitude: r.longitude,
+                    altitude: r.altitude,
+                    speed: r.speed,
+                    angle: r.angle,
+                    satellites: r.satellites,
+                    io: r.io.clone(),
+                };
+                return Ok((pos, tail_start + 1 + p + 2, true));
+            }
+            feasible = Some(p);
+        }
+        let p = match feasible {
+            Some(p) => p,
+            None => return Err(ProtocolError::Incomplete),
+        };
+        let r = match records.last() {
+            Some(r) => r.clone(),
+            None => continue,
+        };
+        let pos = Position {
+            imei: imei.to_string(),
+            timestamp_ms: r.timestamp_ms,
+            latitude: r.latitude,
+            longitude: r.longitude,
+            altitude: r.altitude,
+            speed: r.speed,
+            angle: r.angle,
+            satellites: r.satellites,
+            io: r.io.clone(),
+        };
+        // Structurally sound but non-standard CRC: keep as fallback.
+        // `consumed` is exact: feasibility guaranteed these bytes arrived.
+        let consumed = tail_start + 1 + p + 2;
+        if fallback.is_none() {
+            fallback = Some((pos, consumed));
+        }
+    }
+    if let Some((pos, consumed)) = fallback {
+        return Ok((pos, consumed, false));
     }
     Err(last_err)
 }
@@ -691,6 +875,171 @@ mod tests {
         // CRC-16/CCITT-FALSE of "123456789" is 0x29B1
         assert_eq!(crc16_ccitt(b"123456789"), 0x29B1);
         assert_eq!(crc16_ccitt(b""), 0xFFFF);
+        // CRC-16/ARC of "123456789" is 0xBB3D
+        assert_eq!(crc16_arc(b"123456789"), 0xBB3D);
+        assert_eq!(crc16_arc(b""), 0x0000);
+    }
+
+    /// Build a genuine-Teltonika-framed packet (4-byte preamble, trailing
+    /// record count, zero pad, ARC-or-CCITT CRC) mirroring the wild capture
+    /// from IMEI 350317170767788 (Codec 8, no GPS length prefix).
+    fn build_genuine_packet(wide: bool, use_arc: bool, pad: usize) -> (Vec<u8>, Position) {
+        let mut pos = sample_position();
+        pos.timestamp_ms = 1_795_774_198_000;
+        pos.latitude = 31.9426083;
+        pos.longitude = -6.6073883;
+
+        let mut rec = bytes::BytesMut::new();
+        rec.put_u64(pos.timestamp_ms);
+        rec.put_u8(0); // priority
+        // No GPS length prefix (genuine layout).
+        rec.put_i32((pos.longitude * 1e7) as i32);
+        rec.put_i32((pos.latitude * 1e7) as i32);
+        rec.put_i16(pos.altitude);
+        rec.put_u16(pos.angle);
+        rec.put_u8(pos.satellites);
+        rec.put_u16(pos.speed);
+        // IO: event id + total, then N1/N2/N4/N8 groups.
+        let mut put_count = |rec: &mut bytes::BytesMut, n: usize| {
+            if wide {
+                rec.put_u16(n as u16);
+            } else {
+                rec.put_u8(n as u8);
+            }
+        };
+        let mut put_id = |rec: &mut bytes::BytesMut, id: u16| {
+            if wide {
+                rec.put_u16(id);
+            } else {
+                rec.put_u8(id as u8);
+            }
+        };
+        if wide {
+            rec.put_u16(0);
+        } else {
+            rec.put_u8(0);
+        }
+        put_count(&mut rec, 3);
+        // N1: GSM signal.
+        put_count(&mut rec, 1);
+        put_id(&mut rec, 21);
+        rec.put_u8(4);
+        // N2: external voltage.
+        put_count(&mut rec, 1);
+        put_id(&mut rec, 66);
+        rec.put_u16(14_250);
+        // N4: odometer.
+        put_count(&mut rec, 1);
+        put_id(&mut rec, 16);
+        rec.put_u32(115_488_039);
+        // N8: none.
+        put_count(&mut rec, 0);
+
+        let codec = if wide { CODEC_8_EXT } else { CODEC_8 };
+        let mut payload = bytes::BytesMut::new();
+        payload.put_u8(codec);
+        payload.put_u8(1); // one record
+        payload.extend_from_slice(&rec);
+        payload.put_u8(1); // trailing record-count echo
+        let region = payload.to_vec();
+        payload.extend(std::iter::repeat(0u8).take(pad));
+        let crc = if use_arc {
+            crc16_arc(&region)
+        } else {
+            crc16_ccitt(&region)
+        };
+        payload.put_u16(crc);
+
+        let mut packet = bytes::BytesMut::new();
+        packet.put_bytes(0, 4); // genuine 4-byte preamble
+        packet.put_u32(region.len() as u32); // length covers codec..trailer
+        packet.extend_from_slice(&payload);
+        (packet.to_vec(), pos)
+    }
+
+    #[test]
+    fn genuine_codec8_arc_roundtrip() {
+        let (packet, pos) = build_genuine_packet(false, true, 2);
+        let (decoded, consumed, crc_ok) =
+            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        assert!(crc_ok);
+        assert_eq!(consumed, packet.len());
+        assert_eq!(decoded.imei, pos.imei);
+        assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
+        assert!((decoded.latitude - pos.latitude).abs() < 1e-6);
+        assert!((decoded.longitude - pos.longitude).abs() < 1e-6);
+        assert_eq!(decoded.speed, pos.speed);
+        assert_eq!(decoded.satellites, pos.satellites);
+        assert_eq!(decoded.io.get(&21), Some(&4));
+        assert_eq!(decoded.io.get(&66), Some(&14_250));
+        assert_eq!(decoded.io.get(&16), Some(&115_488_039));
+    }
+
+    #[test]
+    fn genuine_codec8e_ccitt_roundtrip_no_pad() {
+        let (packet, pos) = build_genuine_packet(true, false, 0);
+        let (decoded, consumed, crc_ok) =
+            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        assert!(crc_ok);
+        assert_eq!(consumed, packet.len());
+        assert_eq!(decoded.io.get(&21), Some(&4));
+        assert_eq!(decoded.io.get(&66), Some(&14_250));
+        assert_eq!(decoded.io.get(&16), Some(&115_488_039));
+    }
+
+    #[test]
+    fn genuine_rejects_bad_codec_and_truncation() {
+        let (mut packet, pos) = build_genuine_packet(false, true, 2);
+        packet[8] = 0xD6; // garbage codec
+        assert!(matches!(
+            parse_avl_packet_genuine(&packet, &pos.imei),
+            Err(ProtocolError::UnsupportedCodec(0xD6))
+        ));
+
+        let (packet, pos) = build_genuine_packet(false, true, 2);
+        let cut = packet.len() - 3; // chop into pad/CRC
+        assert!(matches!(
+            parse_avl_packet_genuine(&packet[..cut], &pos.imei),
+            Err(ProtocolError::Incomplete)
+        ));
+        // ...but once the rest arrives the same bytes parse exactly.
+        let (decoded, consumed, crc_ok) =
+            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        assert!(crc_ok);
+        assert_eq!(consumed, packet.len());
+        assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
+    }
+
+    #[test]
+    fn genuine_split_arrival_waits_for_counted_region() {
+        // Only the counted region present (no tail yet) -> Incomplete, and
+        // the packet parses once the tail arrives.
+        let (packet, pos) = build_genuine_packet(false, true, 2);
+        let split = 8 + 43; // preamble + length + counted region
+        assert!(matches!(
+            parse_avl_packet_genuine(&packet[..split], &pos.imei),
+            Err(ProtocolError::Incomplete)
+        ));
+        let (decoded, consumed, crc_ok) =
+            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        assert!(crc_ok);
+        assert_eq!(consumed, packet.len());
+        assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
+    }
+
+    #[test]
+    fn genuine_structural_accept_with_zero_crc() {
+        // Some firmwares send a zero CRC: framing + counts must still
+        // validate, and the packet is accepted with crc_ok == false.
+        let (mut packet, pos) = build_genuine_packet(false, true, 2);
+        let n = packet.len();
+        packet[n - 2] = 0;
+        packet[n - 1] = 0;
+        let (decoded, consumed, crc_ok) =
+            parse_avl_packet_genuine(&packet, &pos.imei).unwrap();
+        assert!(!crc_ok);
+        assert_eq!(consumed, packet.len());
+        assert_eq!(decoded.timestamp_ms, pos.timestamp_ms);
     }
 
     #[test]

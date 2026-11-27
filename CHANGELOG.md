@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.4] - 2026-11-27
+
+### Fixed
+
+- Genuine Teltonika framing (4-byte zero preamble, trailing record-count
+  echo, zero pad, CRC-16/ARC) is now parsed for both Codec 8 and Codec 8
+  Extended, with or without the GPS length prefix. Real FMB units sending
+  this dialect (e.g. IMEI 350317170767788) were stuck in `MalformedRecord` /
+  `UnsupportedCodec` resync loops and stored nothing; their packets now
+  ingest on first sight, with structurally-sound non-CRC packets accepted
+  leniently like before.
+
 ## [0.7.3] - 2026-11-27
 
 ### Fixed

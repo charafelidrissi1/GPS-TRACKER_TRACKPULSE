@@ -14,8 +14,8 @@ use tokio::net::{TcpListener, TcpStream};
 use bytes::{Buf, BytesMut};
 use tokio::sync::broadcast;
 use crate::protocol::{
-    build_data_ack, build_login_ack, parse_avl_packet, parse_avl_packet_lenient,
-    ProtocolError, CODEC_8_EXT,
+    build_data_ack, build_login_ack, parse_avl_packet, parse_avl_packet_genuine,
+    parse_avl_packet_lenient, ProtocolError, CODEC_8_EXT,
 };
 use crate::storage::SqliteStorage;
 use crate::ws::ServerMessage;
@@ -393,6 +393,41 @@ async fn handle_connection(
                             )
                             .await?;
                             accepted = true;
+                        }
+                        Err(_) => {}
+                    }
+                }
+                if accepted {
+                    continue;
+                }
+                // Genuine Teltonika framing (4-byte zero preamble, trailing
+                // record count, ARC CRC): five leading zero bytes. Real FMB
+                // units send this; the 1-byte-preamble parse above cannot
+                // frame it, hence the resync garbage without this branch.
+                if !accepted && buf.len() >= 9 && buf.starts_with(&[0, 0, 0, 0, 0]) {
+                    match parse_avl_packet_genuine(&buf, &imei) {
+                        Ok((proto_pos, consumed, crc_ok)) => {
+                            buf.advance(consumed);
+                            if !crc_ok && !lenient_warned {
+                                eprintln!(
+                                    "[{}] accepted genuine-framed packet with non-standard CRC; continuing",
+                                    imei
+                                );
+                                lenient_warned = true;
+                            }
+                            handle_record(
+                                proto_pos, &storage, &tx, &gf_state, &idle_state, &imei,
+                                &mut socket,
+                            )
+                            .await?;
+                            accepted = true;
+                        }
+                        Err(ProtocolError::Incomplete) => {
+                            let n = socket.read_buf(&mut buf).await?;
+                            if n == 0 {
+                                break;
+                            }
+                            continue;
                         }
                         Err(_) => {}
                     }
