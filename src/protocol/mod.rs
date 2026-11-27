@@ -6,10 +6,13 @@
 //! Packet structure (TCP stream):
 //!   [Preamble: 1 byte 0x00]
 //!   [Data Length: 4 bytes big-endian u32]  (covers everything after this field up to & including CRC)
-//!   [Codec ID: 1 byte]                     (0x08 = Codec 8 extended)
+//!   [Codec ID: 1 byte]                     (0x08 = Codec 8, 0x8E = Codec 8 Extended)
 //!   [Number of Records: 1 byte]
 //!   [Records: variable]
 //!   [CRC16: 2 bytes]                       (CRC-16/CCITT-FALSE, poly 0x1021, init 0xFFFF)
+//!
+//! Codec 8 Extended is identical except the IO section uses 2-byte IO IDs
+//! and 2-byte counts/event ID (plain Codec 8 uses 1 byte for those).
 //!
 //! Login sequence:
 //!   Tracker connects and sends its IMEI as ASCII (e.g. "356913032041875").
@@ -31,8 +34,9 @@ pub struct Position {
     pub satellites: u8,
     /// Raw Teltonika AVL IO elements (AVL ID -> value), e.g. 16=odometer,
     /// 21=GSM signal, 66=external voltage, 67=battery voltage.
+    /// IDs are u16 because Codec 8 Extended supports IDs above 255.
     #[serde(skip)]
-    pub io: BTreeMap<u8, i64>,
+    pub io: BTreeMap<u16, i64>,
 }
 
 /// Login acknowledgment byte sent by the server.
@@ -41,6 +45,8 @@ pub const LOGIN_ACK_FAIL: u8 = 0x00;
 
 /// Codec IDs.
 pub const CODEC_8: u8 = 0x08;
+/// Codec 8 Extended: same records, but IO IDs/counts are 2 bytes wide.
+pub const CODEC_8_EXT: u8 = 0x8E;
 
 /// Teltonika protocol preamble byte.
 pub const PREAMBLE: u8 = 0x00;
@@ -115,7 +121,7 @@ pub fn encode_codec8_packet(pos: &Position) -> Vec<u8> {
     payload.put_u8(0); // N2: 2-byte values
     payload.put_u8(pos.io.len() as u8); // N4: 4-byte values
     for (id, value) in &pos.io {
-        payload.put_u8(*id);
+        payload.put_u8(*id as u8); // Codec 8 IDs are 1 byte (use 8E for IDs > 255)
         payload.put_u32(*value as u32);
     }
     payload.put_u8(0); // N8: 8-byte values
@@ -127,6 +133,47 @@ pub fn encode_codec8_packet(pos: &Position) -> Vec<u8> {
     let mut packet = bytes::BytesMut::new();
     packet.put_u8(PREAMBLE);
     // data length = payload bytes (codec + records + crc)
+    packet.put_u32(payload.len() as u32);
+    packet.extend_from_slice(&payload);
+
+    packet.to_vec()
+}
+
+/// Encode a Codec-8-Extended AVL packet containing one GPS record.
+/// Same record layout, but IO IDs and counts are 2 bytes wide.
+pub fn encode_codec8e_packet(pos: &Position) -> Vec<u8> {
+    let mut payload = bytes::BytesMut::new();
+
+    payload.put_u8(CODEC_8_EXT);
+    payload.put_u8(1); // number of records
+
+    payload.put_u64(pos.timestamp_ms);
+    payload.put_u8(0); // priority
+    payload.put_u8(15); // GPS element length
+    payload.put_i32((pos.longitude * 1e7) as i32);
+    payload.put_i32((pos.latitude * 1e7) as i32);
+    payload.put_i16(pos.altitude);
+    payload.put_u16(pos.angle);
+    payload.put_u8(pos.satellites);
+    payload.put_u16(pos.speed);
+
+    // IO element (Codec 8 Extended): 2-byte event ID, count, and group counts.
+    payload.put_u16(0); // event IO id
+    payload.put_u16(pos.io.len() as u16); // total IO count
+    payload.put_u16(0); // N1
+    payload.put_u16(0); // N2
+    payload.put_u16(pos.io.len() as u16); // N4
+    for (id, value) in &pos.io {
+        payload.put_u16(*id);
+        payload.put_u32(*value as u32);
+    }
+    payload.put_u16(0); // N8
+
+    let crc = crc16_ccitt(&payload);
+    payload.put_u16(crc);
+
+    let mut packet = bytes::BytesMut::new();
+    packet.put_u8(PREAMBLE);
     packet.put_u32(payload.len() as u32);
     packet.extend_from_slice(&payload);
 
@@ -172,9 +219,11 @@ pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Position, usize), Pro
     }
 
     let codec = payload[0];
-    if codec != CODEC_8 {
-        return Err(ProtocolError::UnsupportedCodec(codec));
-    }
+    let extended = match codec {
+        CODEC_8 => false,
+        CODEC_8_EXT => true,
+        other => return Err(ProtocolError::UnsupportedCodec(other)),
+    };
 
     let num_records = payload[1] as usize;
 
@@ -189,7 +238,8 @@ pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Position, usize), Pro
         });
     }
 
-    // Parse records (Codec 8)
+    // Parse records (Codec 8 / Codec 8 Extended share everything
+    // except the IO section widths).
     let mut offset = 2; // skip codec + num_records
     let mut position: Option<Position> = None;
 
@@ -228,30 +278,38 @@ pub fn parse_avl_packet(buf: &[u8], imei: &str) -> Result<(Position, usize), Pro
         let satellites = gps[12];
         let speed = u16::from_be_bytes([gps[13], gps[14]]);
 
-        // IO element (Codec 8):
-        //   event IO id (1) + total count (1) + N1/N2/N4/N8 groups.
-        if offset + 2 > payload.len() - 2 {
+        // IO element: event IO id + total count, then N1/N2/N4/N8 groups.
+        // Codec 8 uses 1-byte IDs/counts, Codec 8 Extended uses 2 bytes.
+        let id_width = if extended { 2 } else { 1 };
+        let count_width = if extended { 2 } else { 1 };
+        if offset + id_width + count_width > payload.len() - 2 {
             return Err(ProtocolError::MalformedRecord);
         }
-        let _event_io_id = payload[offset];
-        offset += 1;
-        let _total_io = payload[offset];
-        offset += 1;
+        offset += id_width; // event IO id
+        offset += count_width; // total IO count (validated implicitly below)
 
-        let mut io: BTreeMap<u8, i64> = BTreeMap::new();
+        let mut io: BTreeMap<u16, i64> = BTreeMap::new();
         for size in [1usize, 2, 4, 8] {
-            if offset + 1 > payload.len() - 2 {
+            if offset + count_width > payload.len() - 2 {
                 return Err(ProtocolError::MalformedRecord);
             }
-            let count = payload[offset] as usize;
-            offset += 1;
+            let count = if extended {
+                u16::from_be_bytes([payload[offset], payload[offset + 1]]) as usize
+            } else {
+                payload[offset] as usize
+            };
+            offset += count_width;
 
             for _ in 0..count {
-                if offset + 1 + size > payload.len() - 2 {
+                if offset + id_width + size > payload.len() - 2 {
                     return Err(ProtocolError::MalformedRecord);
                 }
-                let id = payload[offset];
-                offset += 1;
+                let id = if extended {
+                    u16::from_be_bytes([payload[offset], payload[offset + 1]])
+                } else {
+                    payload[offset] as u16
+                };
+                offset += id_width;
                 let value: u64 = match size {
                     1 => payload[offset] as u64,
                     2 => u16::from_be_bytes([payload[offset], payload[offset + 1]]) as u64,
@@ -338,6 +396,33 @@ mod tests {
         // CRC-16/CCITT-FALSE of "123456789" is 0x29B1
         assert_eq!(crc16_ccitt(b"123456789"), 0x29B1);
         assert_eq!(crc16_ccitt(b""), 0xFFFF);
+    }
+
+    #[test]
+    fn extended_codec_roundtrip_with_wide_io_ids() {
+        let mut pos = sample_position();
+        pos.io.insert(16, 115_488_039);
+        pos.io.insert(300, 7); // IO IDs above 255 only exist in Codec 8E
+        pos.io.insert(1024, 14_250);
+
+        let packet = encode_codec8e_packet(&pos);
+        assert_eq!(packet[5], CODEC_8_EXT);
+        let (decoded, consumed) = parse_avl_packet(&packet, &pos.imei).unwrap();
+        assert_eq!(consumed, packet.len());
+        assert_eq!(decoded.io.len(), 3);
+        assert_eq!(decoded.io.get(&16), Some(&115_488_039));
+        assert_eq!(decoded.io.get(&300), Some(&7));
+        assert_eq!(decoded.io.get(&1024), Some(&14_250));
+        assert!((decoded.latitude - pos.latitude).abs() < 1e-6);
+        assert_eq!(decoded.speed, pos.speed);
+    }
+
+    #[test]
+    fn extended_codec_rejects_truncated_io() {
+        let pos = sample_position();
+        let mut packet = encode_codec8e_packet(&pos);
+        packet.truncate(packet.len() - 3); // chop into the CRC/IO area
+        assert!(parse_avl_packet(&packet, &pos.imei).is_err());
     }
 
     #[test]

@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.7.0] - 2026-11-27
+
+### Added
+
+- Codec 8 Extended (`0x8E`) parsing: IO IDs/counts are 2 bytes wide, so
+  trackers sending extended packets (and IO IDs above 255) are now accepted.
+  IO IDs widened to u16 throughout. Real trackers that were stuck in
+  `UnsupportedCodec(142); resyncing` with zero stored positions now ingest
+  normally (verified live: positions + telemetry + overspeed events).
+
 ## [0.6.3] - 2026-11-27
 
 ### Fixed

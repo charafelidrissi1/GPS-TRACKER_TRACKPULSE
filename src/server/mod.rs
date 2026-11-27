@@ -1,11 +1,11 @@
-//! Tokio TCP server for Teltonika tracker connections (Phase 2+5).
+//! Tokio TCP server for Teltonika tracker connections.
 //!
 //! Flow per connection:
 //!   1. Read tracker IMEI (ASCII digits) from the stream.
 //!   2. Reply with login ACK (0x01 = ok).
-//!   3. Loop: read AVL packets, parse them, persist positions, send data ACK,
-//!      broadcast position + events (overspeed, geofence enter/exit) to
-//!      WebSocket dashboard clients.
+//!   3. Loop: read AVL packets (Codec 8 and Codec 8 Extended), parse them,
+//!      persist positions, send data ACK, broadcast position + events
+//!      (overspeed, idle, geofence enter/exit) to WebSocket dashboard clients.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

@@ -8,8 +8,8 @@ from Google Cloud Console is pasted once in Settings → Maps (see
 
 ## Features
 
-- **Teltonika TCP server** — IMEI login, Codec 8 AVL parsing, data ACKs, IO
-  telemetry (odometer, fuel level, battery/vehicle voltage, GSM signal).
+- **Teltonika TCP server** — IMEI login, Codec 8 **and Codec 8 Extended** AVL parsing, data ACKs, IO
+  telemetry (odometer, fuel level, battery/vehicle voltage, GSM signal, incl. IDs above 255).
 - **Live dashboard** — Google Maps, smooth marker updates,
   online/offline indicators, follow mode, device detail panel, activity feed
   (incl. idle alerts), speeding-heatmap toggle, and toast notifications.
@@ -143,7 +143,8 @@ instances):
 
 - Tracker sends its IMEI as ASCII; the server replies with `0x01` (accepted)
   or `0x00` (rejected).
-- AVL packets use Codec 8 (`0x08`), with CRC-16/CCITT-FALSE.
+- AVL packets use Codec 8 (`0x08`) or Codec 8 Extended (`0x8E`), with CRC-16/CCITT-FALSE.
+- Codec 8 Extended carries 2-byte IO IDs/counts (IDs above 255 supported).
 - The parser handles the N1/N2/N4/N8 IO element groups.
 - Each valid data packet is acknowledged with `0x01`.
 
@@ -193,5 +194,5 @@ CHANGELOG.md       release history
   variables listed above.
 - Reporting rules and CSV examples: see `docs/REPORTS.md`.
 - Google Maps key setup: see `docs/MAPS.md`.
-- Release history: see `CHANGELOG.md`. Current version: `0.6.3`
+- Release history: see `CHANGELOG.md`. Current version: `0.7.0`
   (`Cargo.toml`).
