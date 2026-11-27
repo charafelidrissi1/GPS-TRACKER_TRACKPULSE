@@ -460,15 +460,14 @@ function clearRoute() {
   if (osmMode) {
     for (const l of [fullLine, traveledLine]) if (l) osmMap.removeLayer(l);
     for (const m of [startMarker, endMarker, carMarker]) if (m) osmMap.removeLayer(m);
+    fullLine = traveledLine = startMarker = endMarker = carMarker = null;
   } else {
     if (fullLine) fullLine.setPath([]);
     if (traveledLine) traveledLine.setPath([]);
     if (startMarker) { startMarker.setMap(null); startMarker = null; }
     if (endMarker) { endMarker.setMap(null); endMarker = null; }
     if (carMarker) { carMarker.setMap(null); carMarker = null; }
-    return;
   }
-  fullLine = traveledLine = startMarker = endMarker = carMarker = null;
   playback.classList.remove('visible');
   routeStats.classList.remove('visible');
   emptyNote.classList.remove('visible');
@@ -477,8 +476,10 @@ function clearRoute() {
 async function loadRoute() {
   const imei = imeiSel.value;
   if (!imei) return;
-  if (!map) {
-    emptyNote.textContent = 'Map is not ready yet (Google Maps still loading or API key missing).';
+  await mapReady;
+  const activeMap = osmMode ? osmMap : map;
+  if (!activeMap) {
+    emptyNote.textContent = 'Map failed to load. Check your connection or Maps settings and reload the page.';
     emptyNote.classList.add('visible');
     return;
   }

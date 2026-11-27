@@ -47,15 +47,17 @@
 
   /* ---------- Map overlays ---------- */
   .map-overlay { position: absolute; z-index: 900; }
-  #stats { top: 14px; left: 14px; display: grid; grid-template-columns: repeat(2, minmax(118px, 1fr)); gap: 8px; }
-  .stat-card { background: rgba(255,255,255,0.94); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 12px; padding: 0.6rem 0.8rem; box-shadow: 0 4px 14px rgba(15,23,42,0.08); min-width: 118px; }
+  /* Leave room for Leaflet's +/- zoom (top-left) so cards are never covered. */
+  #stats { top: 14px; left: 54px; display: grid; grid-template-columns: repeat(2, minmax(118px, 1fr)); gap: 8px; }
+  .stat-card { background: var(--panel); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 12px; padding: 0.6rem 0.8rem; box-shadow: 0 4px 14px rgba(15,23,42,0.08); min-width: 118px; color: var(--text); }
   .stat-label { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 700; }
-  .stat-value { font-size: 1.35rem; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat-value { font-size: 1.35rem; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; color: var(--text); }
   .stat-value.green { color: var(--online); }
   .stat-value.blue { color: var(--accent); }
   .stat-value.red { color: var(--alert); }
+  /* Leaflet zoom lives bottom-right (like Google); stats offset keeps top-left clear. */
 
-  #detail { bottom: 24px; left: 14px; width: 330px; background: rgba(255,255,255,0.96); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 28px rgba(15,23,42,0.16); padding: 0.9rem 1rem; display: none; }
+  #detail { bottom: 24px; left: 14px; width: 330px; background: var(--panel); color: var(--text); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 28px rgba(15,23,42,0.16); padding: 0.9rem 1rem; display: none; }
   #detail.visible { display: block; }
   .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.65rem; }
   .detail-title { min-width: 0; }
@@ -162,8 +164,8 @@
       <div class="stat-card"><div class="stat-label">Positions Today</div><div class="stat-value" id="stat-positions">0</div></div>
       <div class="stat-card"><div class="stat-label">Alerts Today</div><div class="stat-value red" id="stat-alerts">0</div></div>
     </div>
-    <div class="map-overlay" id="heatctl" style="top:14px;right:14px;display:flex;gap:6px">
-      <button id="heat-btn" style="border:1px solid var(--border);background:rgba(255,255,255,.94);border-radius:9px;padding:.45rem .7rem;font-size:.75rem;font-weight:700;cursor:pointer">Speed heatmap: off</button>
+    <div class="map-overlay" id="heatctl" style="top:64px;right:10px;display:flex;gap:6px">
+      <button id="heat-btn" style="border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:9px;padding:.45rem .7rem;font-size:.75rem;font-weight:700;cursor:pointer">Speed heatmap: off</button>
     </div>
 
     <div class="map-overlay" id="detail">
@@ -233,7 +235,9 @@ function initOsmMap() {
   osmMap = TPMaps.create(document.getElementById('map'), {
     center: [52.52, 13.405],
     zoom: 10,
+    zoomControl: false,
   });
+  try { L.control.zoom({ position: 'bottomright' }).addTo(osmMap); } catch (_) {}
   osmInfo = L.popup({ closeButton: true });
   osmMode = true;
   osmMap.on('dragstart', () => setFollow(false));
@@ -453,15 +457,25 @@ async function loadDevices() {
     for (const d of data.devices) {
       next[d.imei] = d;
       // Draw stored devices on the map too, not only live ones.
-      if (map && d.latest) ensureMarker(d.imei, d.latest, d.online);
+      if ((osmMode ? osmMap : map) && d.latest) ensureMarker(d.imei, d.latest, d.online);
     }
     devicesData = next;
 
     // Drop markers for devices that were deleted in the registry.
     for (const imei of Object.keys(markers)) {
       if (!next[imei]) {
-        markers[imei].marker.setMap(null);
-        if (markers[imei].polyline) markers[imei].polyline.setMap(null);
+        const entry = markers[imei];
+        try {
+          if (entry.osm) {
+            if (osmMap) {
+              osmMap.removeLayer(entry.marker);
+              if (entry.polyline) osmMap.removeLayer(entry.polyline);
+            }
+          } else {
+            entry.marker.setMap(null);
+            if (entry.polyline) entry.polyline.setMap(null);
+          }
+        } catch (_) {}
         delete markers[imei];
       }
     }
@@ -479,7 +493,7 @@ async function loadDevices() {
       }
     }
 
-    if (map && !didInitialFit && Object.keys(markers).length) {
+    if ((osmMode ? osmMap : map) && !didInitialFit && Object.keys(markers).length) {
       didInitialFit = true;
       fitAllMarkers();
     }
