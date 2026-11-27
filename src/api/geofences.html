@@ -4,8 +4,6 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TrackPulse — Geofences</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-<link rel="stylesheet" href="https://unpkg.com/leaflet.draw@1.0.4/dist/leaflet.draw.css" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f3f4f6; height: 100vh; overflow: hidden; padding-top: 48px; }
@@ -25,6 +23,7 @@
   .controls button { width: 100%; padding: 0.5rem; background: #1f2937; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
   .controls button:hover { background: #374151; }
   .controls button.secondary { background: #ef4444; }
+  .controls button:disabled { opacity: 0.5; cursor: wait; }
   #geofence-list { flex: 1; overflow-y: auto; padding: 0.5rem; }
   .gf-item { padding: 0.6rem 0.75rem; border-bottom: 1px solid #f3f4f6; }
   .gf-name { font-weight: 600; font-size: 0.85rem; color: #111827; }
@@ -34,6 +33,10 @@
   .gf-actions .zoom { background: #2563eb; color: #fff; }
   #empty { padding: 1rem; color: #6b7280; font-size: 0.85rem; text-align: center; }
   #draw-hint { padding: 0.5rem 1rem; font-size: 0.75rem; color: #6b7280; border-top: 1px solid #f3f4f6; background: #fff; }
+  #map-hint { display: none; position: absolute; z-index: 20; top: 12px; left: 12px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 0.7rem 0.9rem; font-size: 0.8rem; max-width: 420px; }
+  #map-hint a { color: #1d4ed8; font-weight: 700; }
+  #map-wrap { flex: 1; position: relative; }
+  #map { position: absolute; inset: 0; }
 </style>
 </head>
 <body>
@@ -43,37 +46,28 @@
   <a href="/map.html">← Dashboard</a>
 </header>
 <div id="main">
-  <div id="map"></div>
+  <div id="map-wrap"><div id="map"></div><div id="map-hint"></div></div>
   <div id="sidebar">
     <header><h2>Geofences</h2></header>
     <div class="controls">
       <label>Zone name</label>
       <input type="text" id="gf-name" placeholder="e.g. Depot Zone A" />
-      <p style="font-size:0.7rem;color:#6b7280;margin-bottom:0.5rem">Draw a polygon on the map, then click Save.</p>
+      <p style="font-size:0.7rem;color:#6b7280;margin-bottom:0.5rem">Draw a polygon with the map toolbar, then click Save.</p>
       <button id="save-btn" disabled>Save Geofence</button>
       <button id="clear-btn" class="secondary">Clear Drawing</button>
     </div>
-    <div id="draw-hint">Use the polygon tool (top-left of the map) to draw zones. Breach events appear on the Events page.</div>
+    <div id="draw-hint">Use the polygon tool on the map to draw zones. Breach events appear on the Events page.</div>
     <div id="geofence-list"></div>
     <div id="empty">No geofences defined.</div>
   </div>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/leaflet.draw@1.0.4/dist/leaflet.draw.js"></script>
 <script>
 const API_BASE = "";
-const map = L.map('map', { zoomControl: false }).setView([52.52, 13.405], 10);
-
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-}).addTo(map);
-
-L.control.zoom({ position: 'bottomright' }).addTo(map);
-
-const drawnItems = L.featureGroup().addTo(map);
-const gfLayers = []; // saved geofence layers on map
+let map = null;
+let drawingManager = null;
+let drawnPolygon = null;
+const gfPolygons = [];
 
 const nameInput = document.getElementById('gf-name');
 const saveBtn = document.getElementById('save-btn');
@@ -81,25 +75,76 @@ const clearBtn = document.getElementById('clear-btn');
 const gfList = document.getElementById('geofence-list');
 const emptyEl = document.getElementById('empty');
 
-// Leaflet Draw control
-const drawControl = new L.Control.Draw({
-  edit: { featureGroup: drawnItems },
-  draw: {
-    polygon: { allowIntersection: false, showArea: true },
-    polyline: false,
-    circle: false,
-    rectangle: false,
-    marker: false,
-    circlemarker: false
+function polygonPathToGeoJSON(polygon) {
+  const path = polygon.getPath().getArray().map(ll => [ll.lng(), ll.lat()]);
+  if (path.length && (path[0][0] !== path[path.length-1][0] || path[0][1] !== path[path.length-1][1])) {
+    path.push(path[0]);
   }
-});
-map.addControl(drawControl);
+  return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [path] } };
+}
 
-map.on(L.Draw.Event.CREATED, (event) => {
-  drawnItems.clearLayers();
-  drawnItems.addLayer(event.layer);
-  saveBtn.disabled = false;
-});
+function geoJSONToPaths(geojson) {
+  const geom = geojson && (geojson.geometry || geojson);
+  if (!geom || !geom.coordinates) return [];
+  if (geom.type === 'Polygon') {
+    return [geom.coordinates[0].map(([lng, lat]) => ({ lat, lng }))];
+  }
+  if (geom.type === 'MultiPolygon') {
+    return geom.coordinates.map(poly => poly[0].map(([lng, lat]) => ({ lat, lng })));
+  }
+  return [];
+}
+
+async function initMap() {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/public`);
+    const data = await res.json().catch(() => ({}));
+    const key = (data.google_maps_api_key || '').trim();
+    if (!key) {
+      const hint = document.getElementById('map-hint');
+      hint.style.display = 'block';
+      hint.innerHTML = 'Google Maps API key is not set. An admin must add it in <a href="/settings">Settings → Maps</a>.';
+      return;
+    }
+    await new Promise((resolve, reject) => {
+      if (window.google && window.google.maps && window.google.maps.drawing) return resolve();
+      window.__gmapReady = resolve;
+      const s = document.createElement('script');
+      s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&libraries=drawing,geometry&callback=__gmapReady`;
+      s.async = true; s.defer = true; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+    map = new google.maps.Map(document.getElementById('map'), {
+      center: { lat: 52.52, lng: 13.405 },
+      zoom: 10,
+      mapTypeControl: true,
+      streetViewControl: false,
+      fullscreenControl: true,
+    });
+    drawingManager = new google.maps.drawing.DrawingManager({
+      drawingMode: null,
+      drawingControl: true,
+      drawingControlOptions: {
+        position: google.maps.ControlPosition.TOP_LEFT,
+        drawingModes: [google.maps.drawing.OverlayType.POLYGON],
+      },
+      polygonOptions: {
+        editable: true, draggable: false,
+        strokeColor: '#2563eb', strokeWeight: 2, fillColor: '#2563eb', fillOpacity: 0.15,
+      },
+    });
+    drawingManager.setMap(map);
+    google.maps.event.addListener(drawingManager, 'overlaycomplete', (e) => {
+      if (drawnPolygon) drawnPolygon.setMap(null);
+      drawnPolygon = e.overlay;
+      drawingManager.setDrawingMode(null);
+      saveBtn.disabled = false;
+    });
+    loadGeofences();
+  } catch (e) {
+    console.error('map init', e);
+  }
+}
 
 async function loadGeofences() {
   try {
@@ -113,8 +158,7 @@ async function loadGeofences() {
 
 function renderGeofences(geofences) {
   gfList.innerHTML = '';
-  for (const l of gfLayers) map.removeLayer(l);
-  gfLayers.length = 0;
+  for (const p of gfPolygons.splice(0)) p.setMap(null);
 
   if (!geofences.length) {
     emptyEl.style.display = 'block';
@@ -149,14 +193,19 @@ function renderGeofences(geofences) {
     item.appendChild(actions);
     gfList.appendChild(item);
 
+    if (!map) continue;
     try {
-      const layer = L.geoJSON(gf.geojson, {
-        style: { color: '#dc2626', weight: 2, fillOpacity: 0.15 },
-        onEachFeature: (feature, layer) => {
-          layer.bindPopup(`<b>${gf.name}</b>`);
-        }
-      }).addTo(map);
-      gfLayers.push(layer);
+      for (const path of geoJSONToPaths(gf.geojson)) {
+        const poly = new google.maps.Polygon({
+          paths: path,
+          strokeColor: '#dc2626', strokeWeight: 2,
+          fillColor: '#dc2626', fillOpacity: 0.15,
+          map,
+        });
+        const win = new google.maps.InfoWindow({ content: `<b>${gf.name.replace(/</g,'&lt;')}</b>` });
+        poly.addListener('click', (e) => win.setPosition(e.latLng) || win.open(map));
+        gfPolygons.push(poly);
+      }
     } catch (e) {
       console.error('geojson render error', e);
     }
@@ -166,11 +215,9 @@ function renderGeofences(geofences) {
 async function saveGeofence() {
   const name = nameInput.value.trim();
   if (!name) { alert('Enter a zone name'); return; }
+  if (!drawnPolygon) { alert('Draw a polygon on the map first'); return; }
 
-  const layers = drawnItems.getLayers();
-  if (!layers.length) { alert('Draw a polygon on the map first'); return; }
-
-  const geojson = layers[0].toGeoJSON();
+  const geojson = polygonPathToGeoJSON(drawnPolygon);
   saveBtn.textContent = 'Saving…';
   saveBtn.disabled = true;
 
@@ -182,7 +229,8 @@ async function saveGeofence() {
     });
     if (!res.ok) throw new Error('Save failed');
     nameInput.value = '';
-    drawnItems.clearLayers();
+    drawnPolygon.setMap(null);
+    drawnPolygon = null;
     saveBtn.textContent = 'Save Geofence';
     loadGeofences();
   } catch (e) {
@@ -204,20 +252,24 @@ async function deleteGeofence(id) {
 }
 
 function zoomToGeofence(geojson) {
+  if (!map) return;
   try {
-    const layer = L.geoJSON(geojson);
-    const bounds = layer.getBounds();
-    if (bounds.isValid()) map.fitBounds(bounds, { padding: [50, 50] });
+    const bounds = new google.maps.LatLngBounds();
+    let any = false;
+    for (const path of geoJSONToPaths(geojson)) {
+      for (const pt of path) { bounds.extend(pt); any = true; }
+    }
+    if (any) map.fitBounds(bounds, 50);
   } catch (e) {}
 }
 
 saveBtn.addEventListener('click', saveGeofence);
 clearBtn.addEventListener('click', () => {
-  drawnItems.clearLayers();
+  if (drawnPolygon) { drawnPolygon.setMap(null); drawnPolygon = null; }
   saveBtn.disabled = true;
 });
 
-loadGeofences();
+initMap();
 </script>
 <script src="/auth.js"></script>
 </body>

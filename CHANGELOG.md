@@ -2,6 +2,19 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.5.0] - 2026-11-27
+
+### Changed
+
+- Maps moved from Leaflet + OpenStreetMap to the **Google Maps JavaScript
+  API** on all pages: live dashboard, trip history, route replay, geofence
+  editor (DrawingManager polygons), reports heatmap.
+- New `google_maps_api_key` setting (Settings → Maps, 10–300 chars),
+  exposed via `GET /api/settings/public` for map pages. Pages show a setup
+  hint until a key is saved. "Open map" links now point to Google Maps.
+- Docs: `docs/MAPS.md` (key creation, referrer restrictions, rotation),
+  README + source layout updated.
+
 ## [0.4.0] - 2026-11-27
 
 ### Added

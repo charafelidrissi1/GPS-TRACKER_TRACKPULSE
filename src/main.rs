@@ -28,7 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Dashboard    : http://{}/map", dashboard_addr);
     println!("First run    : open /setup to create the admin account");
     println!("Database     : {}", database);
-    println!("Map tiles    : OpenStreetMap (free, no API key)");
+    println!("Map tiles      : Google Maps (API key in Settings)");
     println!();
 
     // Shared SQLite storage (accessed by TCP server + HTTP API)

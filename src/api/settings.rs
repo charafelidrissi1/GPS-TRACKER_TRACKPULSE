@@ -29,13 +29,17 @@ fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-/// Public branding data used by the login/setup pages and the top bar.
+/// Public branding + map data used by the login/setup pages and map UIs.
+/// The Google Maps key is a domain-restricted browser key by design.
 pub async fn public_settings(State(state): State<AppState>) -> Json<serde_json::Value> {
     let settings = {
         let storage = state.storage.lock().unwrap();
         storage.get_settings().unwrap_or_default()
     };
-    Json(json!({ "platform_name": settings.platform_name }))
+    Json(json!({
+        "platform_name": settings.platform_name,
+        "google_maps_api_key": settings.google_maps_api_key,
+    }))
 }
 
 pub async fn get_settings(
@@ -60,6 +64,8 @@ pub struct UpdateSettingsRequest {
     pub online_timeout_seconds: i64,
     #[serde(default = "default_idle_minutes")]
     pub idle_threshold_minutes: i64,
+    #[serde(default)]
+    pub google_maps_api_key: String,
 }
 
 fn default_idle_minutes() -> i64 {
@@ -100,12 +106,20 @@ pub async fn update_settings(
             "Idle threshold must be between 5 and 180 minutes",
         );
     }
+    let google_maps_api_key = body.google_maps_api_key.trim().to_string();
+    if !google_maps_api_key.is_empty() && !(10..=300).contains(&google_maps_api_key.len()) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Google Maps API key looks invalid",
+        );
+    }
 
     let settings = AppSettings {
         platform_name,
         overspeed_kmh: body.overspeed_kmh,
         online_timeout_seconds: body.online_timeout_seconds,
         idle_threshold_minutes: body.idle_threshold_minutes,
+        google_maps_api_key,
     };
 
     let storage = state.storage.lock().unwrap();

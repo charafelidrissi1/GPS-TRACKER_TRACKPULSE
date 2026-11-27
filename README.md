@@ -2,14 +2,15 @@
 
 A small, self-hosted GPS tracking platform written in Rust. It speaks the
 Teltonika AVL protocol (Codec 8), stores positions in SQLite, and serves a live
-fleet dashboard over HTTP and WebSocket. Maps use OpenStreetMap — free, no API
-key required.
+fleet dashboard over HTTP and WebSocket. Maps use Google Maps — an API key
+from Google Cloud Console is pasted once in Settings → Maps (see
+`docs/MAPS.md`).
 
 ## Features
 
 - **Teltonika TCP server** — IMEI login, Codec 8 AVL parsing, data ACKs, IO
   telemetry (odometer, fuel level, battery/vehicle voltage, GSM signal).
-- **Live dashboard** — Leaflet + OpenStreetMap, smooth marker updates,
+- **Live dashboard** — Google Maps, smooth marker updates,
   online/offline indicators, follow mode, device detail panel, activity feed
   (incl. idle alerts), speeding-heatmap toggle, and toast notifications.
 - **GPS Data report** — Traccar-style telemetry table with timestamp, event
@@ -21,16 +22,16 @@ key required.
   idle count, fuel used), fleet comparison, and one-click CSV export.
 - **Route replay** — animated playback with play/pause, point stepping,
   timeline scrubbing, 0.5×–64× speed, follow mode, and keyboard shortcuts.
-- **Trip history** — draw a device's route for any time range.
-- **Geofences** — draw polygons on the map and receive enter/exit events.
+- **Trip history** — draw a device's route on Google Maps for any time range.
+- **Geofences** — draw polygons on Google Maps and receive enter/exit events.
 - **Events** — overspeed, idle / idle-end, geofence breaches,
   online/offline, persisted to SQLite and broadcast over WebSocket.
 - **Accounts and roles** — real login with Argon2-hashed passwords, HTTP-only
   sessions, first-run admin setup, and `admin` / `viewer` roles. Viewers get
   read-only access to dashboards and reports.
-- **Settings** — admin-configurable platform name, overspeed threshold,
-  idle threshold (5–180 min), and online timeout, applied to live tracker
-  packets without a restart.
+- **Settings** — admin-configurable platform name, Google Maps API key,
+  overspeed threshold, idle threshold (5–180 min), and online timeout,
+  applied to live tracker packets without a restart (maps need a page reload).
 - **Device registry** — admins pre-register a tracker's 15-digit IMEI with a
   vehicle name, rename it later, or delete the device with its positions and
   events. Names are shown across the dashboard, reports, replay, trip history,
@@ -169,6 +170,7 @@ src/
   geo.rs           point-in-polygon geofence checks
 docs/
   REPORTS.md       reporting rules, API, and CSV examples
+  MAPS.md          Google Maps API key setup
 CHANGELOG.md       release history
 ```
 
@@ -181,5 +183,6 @@ CHANGELOG.md       release history
 - Bind addresses and the database path can be overridden with the environment
   variables listed above.
 - Reporting rules and CSV examples: see `docs/REPORTS.md`.
-- Release history: see `CHANGELOG.md`. Current version: `0.4.0`
+- Google Maps key setup: see `docs/MAPS.md`.
+- Release history: see `CHANGELOG.md`. Current version: `0.5.0`
   (`Cargo.toml`).

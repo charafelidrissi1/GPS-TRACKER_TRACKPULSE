@@ -4,7 +4,6 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TrackPulse — Replay</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -181,51 +180,73 @@
   <button class="follow-btn on" id="follow">Following</button>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const API_BASE = "";
 
 // ---------------------------------------------------------------------------
-// Map
+// Google Map
 // ---------------------------------------------------------------------------
-const map = L.map('map', { zoomControl: false }).setView([52.52, 13.405], 10);
-
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-}).addTo(map);
-
-L.control.zoom({ position: 'bottomright' }).addTo(map);
-L.control.scale({ position: 'bottomleft', imperial: false }).addTo(map);
-
-const fullLine = L.polyline([], { color: '#93c5fd', weight: 4, opacity: 0.85 }).addTo(map);
-const traveledLine = L.polyline([], { color: '#2563eb', weight: 4, opacity: 0.95 }).addTo(map);
-
-const startIcon = L.divIcon({
-  className: '',
-  html: '<div class="route-end start">S</div>',
-  iconSize: [24, 24],
-  iconAnchor: [12, 12],
-});
-const endIcon = L.divIcon({
-  className: '',
-  html: '<div class="route-end end">E</div>',
-  iconSize: [24, 24],
-  iconAnchor: [12, 12],
-});
-
-function carIcon(heading) {
-  return L.divIcon({
-    className: '',
-    html: `<div class="car-marker"><div class="arrow" style="transform: rotate(${Number(heading) || 0}deg)"></div></div>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-  });
-}
-
+let map = null;
+let fullLine = null;
+let traveledLine = null;
 let startMarker = null;
 let endMarker = null;
 let carMarker = null;
+let mapReadyResolve = null;
+const mapReady = new Promise((resolve) => { mapReadyResolve = resolve; });
+
+function carArrowIcon(heading) {
+  return {
+    path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
+    scale: 6,
+    rotation: Number(heading) || 0,
+    fillColor: '#2563eb',
+    fillOpacity: 1,
+    strokeColor: '#fff',
+    strokeWeight: 2,
+  };
+}
+
+async function initGMap() {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/public`);
+    const data = await res.json().catch(() => ({}));
+    const key = (data.google_maps_api_key || '').trim();
+    if (!key) {
+      const note = document.getElementById('empty-note');
+      note.textContent = 'Google Maps API key is not set. An admin must add it in Settings → Maps.';
+      note.classList.add('visible');
+      mapReadyResolve(false);
+      return;
+    }
+    await new Promise((resolve, reject) => {
+      if (window.google && window.google.maps) return resolve();
+      window.__gmapReady = resolve;
+      const s = document.createElement('script');
+      s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&libraries=geometry&callback=__gmapReady`;
+      s.async = true; s.defer = true; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+    map = new google.maps.Map(document.getElementById('map'), {
+      center: { lat: 52.52, lng: 13.405 },
+      zoom: 10,
+      mapTypeControl: true,
+      streetViewControl: false,
+      fullscreenControl: true,
+    });
+    fullLine = new google.maps.Polyline({
+      path: [], strokeColor: '#93c5fd', strokeWeight: 4, strokeOpacity: 0.85, map,
+    });
+    traveledLine = new google.maps.Polyline({
+      path: [], strokeColor: '#2563eb', strokeWeight: 4, strokeOpacity: 0.95, map,
+    });
+    map.addListener('dragstart', () => setFollow(false));
+    mapReadyResolve(true);
+  } catch (e) {
+    console.error('map init', e);
+    mapReadyResolve(false);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // DOM
@@ -338,7 +359,6 @@ function setFollow(on) {
   followBtn.textContent = on ? 'Following' : 'Follow';
 }
 followBtn.addEventListener('click', () => setFollow(!state.follow));
-map.on('dragstart', () => setFollow(false));
 
 // ---------------------------------------------------------------------------
 // Load route
@@ -376,11 +396,11 @@ function clearRoute() {
   pause();
   state.points = [];
   state.lastTrailIdx = -1;
-  fullLine.setLatLngs([]);
-  traveledLine.setLatLngs([]);
-  if (startMarker) { map.removeLayer(startMarker); startMarker = null; }
-  if (endMarker) { map.removeLayer(endMarker); endMarker = null; }
-  if (carMarker) { map.removeLayer(carMarker); carMarker = null; }
+  if (fullLine) fullLine.setPath([]);
+  if (traveledLine) traveledLine.setPath([]);
+  if (startMarker) { startMarker.setMap(null); startMarker = null; }
+  if (endMarker) { endMarker.setMap(null); endMarker = null; }
+  if (carMarker) { carMarker.setMap(null); carMarker = null; }
   playback.classList.remove('visible');
   routeStats.classList.remove('visible');
   emptyNote.classList.remove('visible');
@@ -389,6 +409,11 @@ function clearRoute() {
 async function loadRoute() {
   const imei = imeiSel.value;
   if (!imei) return;
+  if (!map) {
+    emptyNote.textContent = 'Map is not ready yet (Google Maps still loading or API key missing).';
+    emptyNote.classList.add('visible');
+    return;
+  }
 
   const fromMs = new Date(fromInput.value + 'T00:00:00Z').getTime();
   const toMs = new Date(toInput.value + 'T23:59:59Z').getTime();
@@ -415,18 +440,27 @@ async function loadRoute() {
     state.cursorMs = state.startMs;
     state.lastTrailIdx = -1;
 
-    const latlngs = points.map(p => [p.latitude, p.longitude]);
-    fullLine.setLatLngs(latlngs);
-    traveledLine.setLatLngs([]);
+    const latlngs = points.map(p => ({ lat: p.latitude, lng: p.longitude }));
+    fullLine.setPath(latlngs);
+    traveledLine.setPath([]);
 
-    startMarker = L.marker(latlngs[0], { icon: startIcon, title: 'Start' }).addTo(map);
-    endMarker = L.marker(latlngs[latlngs.length - 1], { icon: endIcon, title: 'End' }).addTo(map);
-    carMarker = L.marker(latlngs[0], { icon: carIcon(points[0].angle) }).addTo(map);
+    startMarker = new google.maps.Marker({
+      position: latlngs[0], map, label: 'S', title: 'Start',
+    });
+    endMarker = new google.maps.Marker({
+      position: latlngs[latlngs.length - 1], map, label: 'E', title: 'End',
+    });
+    carMarker = new google.maps.Marker({
+      position: latlngs[0], map, icon: carArrowIcon(points[0].angle), title: 'Vehicle',
+    });
 
     if (latlngs.length === 1) {
-      map.setView(latlngs[0], 15);
+      map.setCenter(latlngs[0]);
+      map.setZoom(15);
     } else {
-      map.fitBounds(fullLine.getBounds(), { padding: [90, 90], maxZoom: 16 });
+      const bounds = new google.maps.LatLngBounds();
+      latlngs.forEach(p => bounds.extend(p));
+      map.fitBounds(bounds, 90);
     }
 
     const durationSec = Math.max(0, (state.endMs - state.startMs) / 1000);
@@ -492,16 +526,16 @@ function renderAt(ms) {
   const loc = locate(ms);
   if (!loc) return;
 
-  const latlng = [loc.lat, loc.lon];
-  carMarker.setLatLng(latlng);
-  carMarker.setIcon(carIcon(loc.point.angle));
+  const latlng = { lat: loc.lat, lng: loc.lon };
+  carMarker.setPosition(latlng);
+  carMarker.setIcon(carArrowIcon(loc.point.angle));
 
   // Update the traveled portion only when the segment changes.
   if (loc.idx !== state.lastTrailIdx) {
     state.lastTrailIdx = loc.idx;
-    const trail = state.points.slice(0, loc.idx + 1).map(p => [p.latitude, p.longitude]);
+    const trail = state.points.slice(0, loc.idx + 1).map(p => ({ lat: p.latitude, lng: p.longitude }));
     trail.push(latlng);
-    traveledLine.setLatLngs(trail);
+    traveledLine.setPath(trail);
   }
 
   tSpeed.textContent = `${loc.point.speed} km/h`;
@@ -514,7 +548,7 @@ function renderAt(ms) {
   totalEl.textContent = fmtClock(state.endMs - state.startMs);
   if (!state.seeking) seek.value = String(Math.round(((ms - state.startMs) / span) * 1000));
 
-  if (state.follow) map.panTo(latlng, { animate: false });
+  if (state.follow && map) map.panTo(latlng);
 }
 
 function updatePlayButton() {
@@ -618,8 +652,9 @@ imeiSel.addEventListener('change', loadRoute);
 loadBtn.addEventListener('click', loadRoute);
 
 (async function init() {
+  await initGMap();
   await loadDevices();
-  if (imeiSel.value) loadRoute();
+  if (imeiSel.value && map) loadRoute();
 })();
 </script>
 <script src="/auth.js"></script>

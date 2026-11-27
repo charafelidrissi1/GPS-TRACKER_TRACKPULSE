@@ -177,6 +177,20 @@
         </div>
       </section>
 
+      <section class="card">
+        <div class="card-head">
+          <h2>Maps</h2>
+          <p>Google Maps JavaScript API key used by every map page.</p>
+        </div>
+        <div class="card-body">
+          <div class="field">
+            <label for="gmaps-key">Google Maps API key</label>
+            <input class="solo" id="gmaps-key" type="text" maxlength="300" placeholder="AIza…" autocomplete="off" />
+            <span class="hint">Create a <b>browser key</b> in Google Cloud Console with <b>Maps JavaScript API</b> enabled and an HTTP-referrer restriction for your domain (e.g. <b>trackpulse.giggty.com/*</b>). Maps show a setup hint until a key is saved. The key is stored in SQLite and sent to browsers by design — restrict it, never commit a real key to git.</span>
+          </div>
+        </div>
+      </section>
+
       <div class="save-bar">
         <span class="save-note" id="save-note">Loading settings…</span>
         <button class="btn secondary" id="reset" type="button" disabled>Reset</button>
@@ -245,6 +259,7 @@ const platformName = document.getElementById('platform-name');
 const overspeed = document.getElementById('overspeed');
 const timeout = document.getElementById('timeout');
 const idleInput = document.getElementById('idle');
+const gmapsKey = document.getElementById('gmaps-key');
 const previewName = document.getElementById('preview-name');
 const saveButton = document.getElementById('save');
 const resetButton = document.getElementById('reset');
@@ -277,6 +292,7 @@ function current() {
     overspeed_kmh: Number(overspeed.value),
     online_timeout_seconds: Number(timeout.value) * 60,
     idle_threshold_minutes: Number(idleInput.value),
+    google_maps_api_key: gmapsKey.value.trim(),
   };
 }
 
@@ -286,7 +302,8 @@ function setDirty() {
   const dirty = value.platform_name !== saved.platform_name
     || value.overspeed_kmh !== saved.overspeed_kmh
     || value.online_timeout_seconds !== saved.online_timeout_seconds
-    || value.idle_threshold_minutes !== saved.idle_threshold_minutes;
+    || value.idle_threshold_minutes !== saved.idle_threshold_minutes
+    || value.google_maps_api_key !== (saved.google_maps_api_key || '');
   saveNote.textContent = dirty ? 'Unsaved changes' : 'All changes saved';
   saveNote.classList.toggle('dirty', dirty);
   saveButton.disabled = !dirty;
@@ -297,10 +314,12 @@ function setDirty() {
 function apply(settings) {
   saved = { ...settings };
   if (saved.idle_threshold_minutes == null) saved.idle_threshold_minutes = 15;
+  if (saved.google_maps_api_key == null) saved.google_maps_api_key = '';
   platformName.value = settings.platform_name;
   overspeed.value = settings.overspeed_kmh;
   timeout.value = Math.round(settings.online_timeout_seconds / 60);
   idleInput.value = saved.idle_threshold_minutes;
+  gmapsKey.value = saved.google_maps_api_key || '';
   previewName.textContent = settings.platform_name;
   saveNote.textContent = 'All changes saved';
   saveNote.classList.remove('dirty');
@@ -324,7 +343,7 @@ async function load() {
   }
 }
 
-[platformName, overspeed, timeout, idleInput].forEach((input) => {
+[platformName, overspeed, timeout, idleInput, gmapsKey].forEach((input) => {
   input.addEventListener('input', setDirty);
 });
 
@@ -351,6 +370,10 @@ saveButton.addEventListener('click', async () => {
   }
   if (!(body.idle_threshold_minutes >= 5 && body.idle_threshold_minutes <= 180)) {
     showError('Idle threshold must be between 5 and 180 minutes.');
+    return;
+  }
+  if (body.google_maps_api_key && !(body.google_maps_api_key.length >= 10 && body.google_maps_api_key.length <= 300)) {
+    showError('Google Maps API key looks invalid.');
     return;
   }
 

@@ -113,6 +113,10 @@ pub struct AppSettings {
     /// Minutes of continuous stationary (<=3 km/h) before an `idle` alert.
     #[serde(default = "default_idle_minutes")]
     pub idle_threshold_minutes: i64,
+    /// Google Maps JavaScript API key (browser key, domain-restricted).
+    /// Empty = maps show a setup hint. Never commit a real key.
+    #[serde(default)]
+    pub google_maps_api_key: String,
 }
 
 fn default_idle_minutes() -> i64 {
@@ -126,6 +130,7 @@ impl Default for AppSettings {
             overspeed_kmh: 80,
             online_timeout_seconds: 300,
             idle_threshold_minutes: default_idle_minutes(),
+            google_maps_api_key: String::new(),
         }
     }
 }
@@ -657,6 +662,12 @@ impl SqliteStorage {
                 settings.idle_threshold_minutes = value;
             }
         }
+        if let Some(value) = values.get("google_maps_api_key") {
+            let v = value.trim().to_string();
+            if v.len() <= 300 {
+                settings.google_maps_api_key = v;
+            }
+        }
 
         Ok(settings)
     }
@@ -672,6 +683,10 @@ impl SqliteStorage {
             (
                 "idle_threshold_minutes",
                 settings.idle_threshold_minutes.to_string(),
+            ),
+            (
+                "google_maps_api_key",
+                settings.google_maps_api_key.trim().to_string(),
             ),
         ];
 
@@ -1110,12 +1125,14 @@ mod tests {
         assert_eq!(settings.overspeed_kmh, 80);
         assert_eq!(settings.online_timeout_seconds, 300);
         assert_eq!(settings.idle_threshold_minutes, 15);
+        assert_eq!(settings.google_maps_api_key, "");
 
         let custom = AppSettings {
             platform_name: "Acme Fleet".to_string(),
             overspeed_kmh: 110,
             online_timeout_seconds: 900,
             idle_threshold_minutes: 20,
+            google_maps_api_key: "AIza-test-key".to_string(),
         };
         storage.update_settings(&custom).unwrap();
         let loaded = storage.get_settings().unwrap();
@@ -1123,6 +1140,7 @@ mod tests {
         assert_eq!(loaded.overspeed_kmh, 110);
         assert_eq!(loaded.online_timeout_seconds, 900);
         assert_eq!(loaded.idle_threshold_minutes, 20);
+        assert_eq!(loaded.google_maps_api_key, "AIza-test-key");
     }
 
     #[test]

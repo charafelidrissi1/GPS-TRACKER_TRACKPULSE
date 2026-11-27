@@ -4,7 +4,6 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TrackPulse — Fleet Reports</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -148,7 +147,6 @@
   </div>
 </main>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const API_BASE = "";
 const imeiSel = document.getElementById('imei');
@@ -166,7 +164,8 @@ let cache = { summary: null, trips: [], stops: [], speeding: [], idle: [], heatm
 let heatMeta = { kind: 'speeding', points_scanned: 0 };
 let deviceNames = {};
 let heatMap = null;
-let heatLayer = null;
+let heatCircles = [];
+let heatInfoWin = null;
 
 function isoDate(d){ return d.toISOString().split('T')[0]; }
 function setRange(days){ const to=new Date(); const from=new Date(Date.now()-days*86400000); fromInput.value=isoDate(from); toInput.value=isoDate(to); }
@@ -191,11 +190,28 @@ document.querySelectorAll('#tabs .tab').forEach(b=>{
   b.onclick = ()=>{ document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.remove('active')); b.classList.add('active'); activeTab=b.dataset.tab; renderTab(); };
 });
 
-function ensureHeatMap(){
+async function ensureHeatMap(){
   if(heatMap) return heatMap;
-  heatMap = L.map('heatmap-map').setView([52.52, 13.405], 10);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{ maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(heatMap);
-  heatLayer = L.layerGroup().addTo(heatMap);
+  const res = await fetch(`${API_BASE}/api/settings/public`);
+  const data = await res.json().catch(() => ({}));
+  const key = (data.google_maps_api_key || '').trim();
+  if(!key){
+    document.getElementById('heat-note').textContent = '· Google Maps API key not set — an admin must add it in Settings → Maps.';
+    return null;
+  }
+  await new Promise((resolve, reject) => {
+    if(window.google && window.google.maps) return resolve();
+    window.__gmapReady = resolve;
+    const s = document.createElement('script');
+    s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&libraries=geometry&callback=__gmapReady`;
+    s.async = true; s.defer = true; s.onerror = reject;
+    document.head.appendChild(s);
+  });
+  heatMap = new google.maps.Map(document.getElementById('heatmap-map'), {
+    center: { lat: 52.52, lng: 13.405 }, zoom: 10,
+    mapTypeControl: true, streetViewControl: false, fullscreenControl: true,
+  });
+  heatInfoWin = new google.maps.InfoWindow();
   return heatMap;
 }
 
@@ -309,7 +325,7 @@ function renderTab(){
     hideEmpty();
     cache.stops.forEach((s,i)=>{
       const tr=document.createElement('tr');
-      const gmap=`https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`;
+      const gmap=`https://www.google.com/maps/search/?api=1&query=${s.latitude},${s.longitude}`;
       tr.innerHTML=`<td class="num">${i+1}</td><td class="num">${Number(s.latitude).toFixed(6)}, ${Number(s.longitude).toFixed(6)}</td><td>${fmtTime(s.start_ms)}</td><td>${fmtTime(s.end_ms)}</td><td><b>${fmtDur(s.duration_secs)}</b></td><td class="num">${s.points}</td><td><a href="${gmap}" target="_blank" rel="noopener">Open map</a></td>`;
       tbody.appendChild(tr);
     });
@@ -328,7 +344,7 @@ function renderTab(){
     hideEmpty();
     cache.idle.forEach((s,i)=>{
       const tr=document.createElement('tr');
-      const gmap=`https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`;
+      const gmap=`https://www.google.com/maps/search/?api=1&query=${s.latitude},${s.longitude}`;
       tr.innerHTML=`<td class="num">${i+1}</td><td class="num">${Number(s.latitude).toFixed(6)}, ${Number(s.longitude).toFixed(6)}</td><td>${fmtTime(s.start_ms)}</td><td>${fmtTime(s.end_ms)}</td><td><b>${fmtDur(s.duration_secs)}</b></td><td class="num">${s.points}</td><td><a href="${gmap}" target="_blank" rel="noopener">Open map</a></td>`;
       tbody.appendChild(tr);
     });
@@ -340,7 +356,7 @@ function renderTab(){
     document.getElementById('heat-note').textContent = `· ${heatMeta.points_scanned} points scanned (${heatMeta.kind})`;
     cache.heatmap.slice(0,500).forEach((c,i)=>{
       const tr=document.createElement('tr');
-      const gmap=`https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lon}#map=15/${c.lat}/${c.lon}`;
+      const gmap=`https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`;
       tr.innerHTML=`<td class="num">${i+1}</td><td class="num">${Number(c.lat).toFixed(5)}, ${Number(c.lon).toFixed(5)}</td><td class="num"><b>${c.count}</b></td><td class="num">${c.max_speed_kmh} km/h</td><td class="num">${Number(c.avg_speed_kmh).toFixed(1)} km/h</td><td><a href="${gmap}" target="_blank" rel="noopener">Open map</a></td>`;
       tbody.appendChild(tr);
     });
@@ -378,25 +394,32 @@ function renderTab(){
 function showEmpty(t){ emptyEl.style.display='block'; emptyEl.textContent=t; }
 function hideEmpty(){ emptyEl.style.display='none'; }
 
-function renderHeatMap(){
-  const map = ensureHeatMap();
-  heatLayer.clearLayers();
+async function renderHeatMap(){
+  const map = await ensureHeatMap();
+  if(!map) return;
+  for(const c of heatCircles.splice(0)) c.setMap(null);
   const cells = cache.heatmap.slice(0,200);
   if(!cells.length){ return; }
   let maxCount = Math.max(...cells.map(c=>c.count), 1);
-  const bounds = [];
+  const bounds = new google.maps.LatLngBounds();
   for(const c of cells){
     const intensity = c.count / maxCount;
     const color = c.count >= 10 ? '#dc2626' : (c.count >= 3 ? '#f87171' : '#fca5a5');
-    const circle = L.circle([c.lat, c.lon], {
+    const circle = new google.maps.Circle({
+      center: { lat: c.lat, lng: c.lon },
       radius: 90 + intensity * 420,
-      color, weight: 1, fillColor: color, fillOpacity: 0.28 + intensity * 0.32,
-    }).bindPopup(`<b>${c.count} speeding points</b><br/>max ${c.max_speed_kmh} km/h · avg ${Number(c.avg_speed_kmh).toFixed(1)} km/h`);
-    circle.addTo(heatLayer);
-    bounds.push([c.lat, c.lon]);
+      strokeColor: color, strokeWeight: 1, fillColor: color, fillOpacity: 0.28 + intensity * 0.32,
+      map,
+    });
+    circle.addListener('click', (e) => {
+      heatInfoWin.setContent(`<b>${c.count} speeding points</b><br/>max ${c.max_speed_kmh} km/h · avg ${Number(c.avg_speed_kmh).toFixed(1)} km/h`);
+      heatInfoWin.setPosition(e.latLng);
+      heatInfoWin.open(map);
+    });
+    heatCircles.push(circle);
+    bounds.extend(circle.getCenter());
   }
-  if(bounds.length) map.fitBounds(bounds, { padding: [40, 40] });
-  setTimeout(()=>map.invalidateSize(), 60);
+  map.fitBounds(bounds, 40);
 }
 
 document.getElementById('export').onclick = ()=>{

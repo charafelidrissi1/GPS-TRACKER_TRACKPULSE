@@ -34,7 +34,7 @@
 //!   GET         /api/settings/public — public branding
 //!
 //! Pages:
-//!   GET  /map                       — Leaflet dashboard page
+//!   GET  /map                       — live fleet dashboard (Google Maps)
 //!   GET  /reports                   — GPS telemetry table (timestamp, speed, IO data)
 //!   GET  /replay                    — animated trip replay (Traccar-style)
 //!   GET  /devices                   — device registry (admin only)
