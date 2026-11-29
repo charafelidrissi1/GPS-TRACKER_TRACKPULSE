@@ -256,7 +256,9 @@ function initOsmMap() {
   osmMap = TPMaps.create(document.getElementById('map'), {
     center: [52.52, 13.405],
     zoom: 10,
+    zoomControl: false,
   });
+  try { L.control.zoom({ position: 'bottomright' }).addTo(osmMap); } catch (_) {}
   osmMap.on('dragstart', () => setFollow(false));
   osmMode = true;
   mapReadyResolve(true);
@@ -288,6 +290,8 @@ async function initGMap() {
       mapTypeControl: true,
       streetViewControl: false,
       fullscreenControl: true,
+      zoomControl: true,
+      zoomControlOptions: { position: google.maps.ControlPosition.RIGHT_BOTTOM },
     });
     if (window.TPTheme) {
       map.setOptions({ styles: TPTheme.mapStyle() });
