@@ -226,7 +226,7 @@ function carArrowIcon(heading) {
   // line while rotation swings the tail around it.
   return {
     path: 'M 0,-20 L 12,12 L 0,6 L -12,12 Z',
-    scale: 0.55,
+    scale: 1.1,
     rotation: Number(heading) || 0,
     anchor: new google.maps.Point(0, -20),
     fillColor: '#14b8a6',
@@ -688,7 +688,8 @@ async function loadRoute() {
       startMarker = L.circleMarker(latlngArr[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(osmMap).bindTooltip('Start');
       const last = latlngArr[latlngArr.length - 1];
       endMarker = L.circleMarker(last, { radius: 7, color: '#fff', weight: 2, fillColor: '#ef4444', fillOpacity: 1 }).addTo(osmMap).bindTooltip('End');
-      carMarker = L.marker(latlngArr[0], { icon: TPMaps.arrowIcon('#14b8a6', points[0].angle), title: 'Vehicle' }).addTo(osmMap);
+      carMarker = L.marker(latlngArr[0], { icon: TPMaps.arrowIcon('#14b8a6', points[0].angle, 68), title: 'Vehicle' }).addTo(osmMap);
+      carMarker.__tpSize = 68;
     } else {
       startMarker = new google.maps.Marker({
         position: latlngs[0], map, label: 'S', title: 'Start',

@@ -32,20 +32,23 @@
     return OSM_ATTR;
   }
 
-  function arrowSvg(color) {
+  function arrowSvg(color, size) {
+    size = size || 34;
     // Same cursor as the Google-Symbol arrow: pointing north, spun by GPS.
-    return '<svg width="34" height="34" viewBox="-24 -24 48 48">' +
+    return '<svg width="' + size + '" height="' + size + '" viewBox="-24 -24 48 48">' +
       '<path d="M 0,-20 L 12,12 L 0,6 L -12,12 Z" fill="' + color +
       '" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/></svg>';
   }
 
-  function arrowIcon(color, heading) {
+  function arrowIcon(color, heading, size) {
+    size = size || 34;
+    var half = size / 2;
     return window.L.divIcon({
       className: 'tp-arrow-wrap',
-      html: '<div class="tp-arrow" style="transform: rotate(' +
-        (Number(heading) || 0) + 'deg)">' + arrowSvg(color) + '</div>',
-      iconSize: [34, 34],
-      iconAnchor: [17, 17],
+      html: '<div class="tp-arrow" style="width:' + size + 'px;height:' + size + 'px;transform: rotate(' +
+        (Number(heading) || 0) + 'deg)">' + arrowSvg(color, size) + '</div>',
+      iconSize: [size, size],
+      iconAnchor: [half, half],
     });
   }
 
@@ -60,7 +63,7 @@
       }
     } catch (e) { /* fall through */ }
     try {
-      marker.setIcon(arrowIcon(marker.__tpColor || '#14b8a6', deg));
+      marker.setIcon(arrowIcon(marker.__tpColor || '#14b8a6', deg, marker.__tpSize || 34));
     } catch (e) { /* ignore */ }
   }
 
@@ -68,10 +71,11 @@
     return function (latlng, opts) {
       opts = opts || {};
       var m = window.L.marker(latlng, {
-        icon: arrowIcon(opts.color || color, opts.heading || 0),
+        icon: arrowIcon(opts.color || color, opts.heading || 0, opts.size || 34),
         title: opts.title || '',
       });
       m.__tpColor = opts.color || color;
+      m.__tpSize = opts.size || 34;
       return m;
     };
   }
