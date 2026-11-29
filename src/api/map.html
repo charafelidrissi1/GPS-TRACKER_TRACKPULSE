@@ -43,7 +43,8 @@
 
   /* ---------- Layout ---------- */
   #main { display: flex; height: calc(100vh - 58px); }
-  #map { flex: 1; height: 100%; position: relative; z-index: 1; }
+  #map-wrap { flex: 1; height: 100%; position: relative; z-index: 1; }
+  #map { position: absolute; inset: 0; }
 
   /* ---------- Map overlays ---------- */
   .map-overlay { position: absolute; z-index: 900; }
@@ -159,7 +160,8 @@
 </div>
 
 <div id="main">
-  <div id="map">
+  <div id="map-wrap">
+    <div id="map"></div>
     <div class="map-overlay" id="stats">
       <div class="stat-card"><div class="stat-label">Devices</div><div class="stat-value blue" id="stat-devices">0</div></div>
       <div class="stat-card"><div class="stat-label">Online</div><div class="stat-value green" id="stat-online">0</div></div>
