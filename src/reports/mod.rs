@@ -589,6 +589,7 @@ mod tests {
             device_battery_mv: None,
             vehicle_battery_mv: None,
             gsm_signal: None,
+            ignition: None,
         }
     }
 

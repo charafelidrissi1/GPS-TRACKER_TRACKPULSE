@@ -263,6 +263,7 @@ async fn handle_records(
             device_battery_mv: io.get(&67).copied(),
             vehicle_battery_mv: io.get(&66).copied(),
             gsm_signal: io.get(&21).copied(),
+            ignition: io.get(&239).copied(),
         };
 
         // Persist position (updates device heartbeat) and read the

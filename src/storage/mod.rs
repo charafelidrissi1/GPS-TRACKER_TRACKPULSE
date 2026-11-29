@@ -40,6 +40,9 @@ pub struct Position {
     /// AVL ID 21 — GSM signal level (1–5).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gsm_signal: Option<i64>,
+    /// AVL ID 239 — ignition (0 = off, 1 = on).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignition: Option<i64>,
 }
 
 /// A device with online/offline status.
@@ -262,6 +265,7 @@ impl SqliteStorage {
                 device_battery_mv INTEGER,
                 vehicle_battery_mv INTEGER,
                 gsm_signal INTEGER,
+                ignition INTEGER,
                 received_at TEXT NOT NULL DEFAULT (datetime('now')),
                 FOREIGN KEY (imei) REFERENCES devices(imei)
             );
@@ -331,6 +335,7 @@ impl SqliteStorage {
         ensure_column(conn, "positions", "device_battery_mv", "INTEGER")?;
         ensure_column(conn, "positions", "vehicle_battery_mv", "INTEGER")?;
         ensure_column(conn, "positions", "gsm_signal", "INTEGER")?;
+        ensure_column(conn, "positions", "ignition", "INTEGER")?;
         ensure_column(conn, "devices", "name", "TEXT")?;
 
         Ok(())
@@ -377,8 +382,8 @@ impl SqliteStorage {
             "
             INSERT INTO positions
                 (imei, timestamp_ms, latitude, longitude, altitude, speed, angle, satellites,
-                 odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
             ",
             params![
                 pos.imei,
@@ -394,6 +399,7 @@ impl SqliteStorage {
                 pos.device_battery_mv,
                 pos.vehicle_battery_mv,
                 pos.gsm_signal,
+                pos.ignition,
             ],
         )?;
 
@@ -412,7 +418,7 @@ impl SqliteStorage {
                    p.timestamp_ms, p.latitude, p.longitude,
                    p.altitude, p.speed, p.angle, p.satellites,
                    p.odometer_m, p.fuel_level, p.device_battery_mv,
-                   p.vehicle_battery_mv, p.gsm_signal
+                   p.vehicle_battery_mv, p.gsm_signal, p.ignition
             FROM devices d
             LEFT JOIN positions p ON p.id = (
                 SELECT id FROM positions
@@ -450,6 +456,7 @@ impl SqliteStorage {
                     device_battery_mv: row.get(13)?,
                     vehicle_battery_mv: row.get(14)?,
                     gsm_signal: row.get(15)?,
+                    ignition: row.get(16)?,
                 }),
                 None => None,
             };
@@ -887,7 +894,7 @@ impl SqliteStorage {
         let mut stmt = self.conn.prepare(
             "
             SELECT timestamp_ms, latitude, longitude, altitude, speed, angle, satellites,
-                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal
+                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition
             FROM positions
             WHERE imei = ?1
             ORDER BY timestamp_ms DESC
@@ -910,6 +917,7 @@ impl SqliteStorage {
                 device_battery_mv: row.get(9)?,
                 vehicle_battery_mv: row.get(10)?,
                 gsm_signal: row.get(11)?,
+                ignition: row.get(12)?,
             })
         })?;
 
@@ -932,7 +940,7 @@ impl SqliteStorage {
         let mut query = String::from(
             "
             SELECT timestamp_ms, latitude, longitude, altitude, speed, angle, satellites,
-                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal
+                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition
             FROM positions
             WHERE imei = ?1
             ",
@@ -971,6 +979,7 @@ impl SqliteStorage {
                 device_battery_mv: row.get(9)?,
                 vehicle_battery_mv: row.get(10)?,
                 gsm_signal: row.get(11)?,
+                ignition: row.get(12)?,
             })
         })?;
 
@@ -1010,7 +1019,7 @@ impl SqliteStorage {
         let mut stmt = self.conn.prepare(
             "
             SELECT timestamp_ms, latitude, longitude, altitude, speed, angle, satellites,
-                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal
+                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition
             FROM positions
             WHERE imei = ?1
             ORDER BY timestamp_ms DESC
@@ -1033,6 +1042,7 @@ impl SqliteStorage {
                     device_battery_mv: row.get(9)?,
                     vehicle_battery_mv: row.get(10)?,
                     gsm_signal: row.get(11)?,
+                    ignition: row.get(12)?,
                 })
             })
             .optional()?;
@@ -1271,6 +1281,7 @@ mod tests {
             device_battery_mv: None,
             vehicle_battery_mv: None,
             gsm_signal: None,
+            ignition: None,
         }
     }
 
@@ -1283,6 +1294,7 @@ mod tests {
         pos.device_battery_mv = Some(4_000);
         pos.vehicle_battery_mv = Some(14_250);
         pos.gsm_signal = Some(4);
+        pos.ignition = Some(1);
         storage.insert_position(&pos).unwrap();
 
         let positions = storage.get_positions("356913032041875", 10).unwrap();
@@ -1294,6 +1306,7 @@ mod tests {
         assert_eq!(positions[0].device_battery_mv, Some(4_000));
         assert_eq!(positions[0].vehicle_battery_mv, Some(14_250));
         assert_eq!(positions[0].gsm_signal, Some(4));
+        assert_eq!(positions[0].ignition, Some(1));
 
         let devices = storage.get_devices().unwrap();
         assert_eq!(devices.len(), 1);

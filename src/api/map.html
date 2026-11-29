@@ -57,19 +57,21 @@
   .stat-value.red { color: var(--alert); }
   /* Leaflet zoom lives bottom-right (like Google); stats offset keeps top-left clear. */
 
-  #detail { bottom: 24px; left: 14px; width: 330px; background: var(--panel); color: var(--text); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 28px rgba(15,23,42,0.16); padding: 0.9rem 1rem; display: none; }
-  #detail.visible { display: block; }
-  .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.65rem; }
-  .detail-title { min-width: 0; }
-  .detail-head .imei { display: block; font-weight: 800; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .detail-sub { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.66rem; color: var(--muted); margin-top: 1px; }
-  .follow-btn { border: none; border-radius: 999px; font-size: 0.7rem; font-weight: 700; padding: 0.3rem 0.7rem; cursor: pointer; background: #e2e8f0; color: #475569; transition: 0.15s; }
+  #vehicle-bar { bottom: 16px; left: 14px; right: 64px; background: var(--panel); color: var(--text); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 28px rgba(15,23,42,0.16); padding: 0.7rem 0.9rem; display: none; align-items: center; gap: 0.9rem; }
+  #vehicle-bar.visible { display: flex; }
+  .vbar-close { border: none; background: transparent; color: var(--muted); font-size: 1.1rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.4rem; border-radius: 8px; flex: 0 0 auto; }
+  .vbar-close:hover { background: var(--border); color: var(--text); }
+  .vbar-title { min-width: 0; flex: 0 0 auto; max-width: 200px; }
+  .vbar-title .vname { display: block; font-weight: 800; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vbar-title .vsub { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.66rem; color: var(--muted); margin-top: 1px; }
+  .vbar-fields { flex: 1; display: flex; gap: 0.9rem; min-width: 0; overflow-x: auto; }
+  .vbar-fields > div { min-width: 0; }
+  .vbar-fields .addr { flex: 2; min-width: 160px; }
+  .vbar-fields label { display: block; font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; margin-bottom: 2px; }
+  .vbar-fields span { font-size: 0.84rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .vbar-fields .addr span { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .follow-btn { border: none; border-radius: 999px; font-size: 0.7rem; font-weight: 700; padding: 0.3rem 0.7rem; cursor: pointer; background: #e2e8f0; color: #475569; transition: 0.15s; flex: 0 0 auto; }
   .follow-btn.on { background: rgba(16,185,129,0.15); color: #047857; }
-  .detail-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 0.6rem; }
-  .detail-grid label { display: block; font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; margin-bottom: 2px; }
-  .detail-grid span { font-size: 0.86rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .detail-coords { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .detail-time { font-size: 0.7rem; color: var(--muted); margin-top: 2px; }
 
   /* ---------- Sidebar ---------- */
   #sidebar { width: 372px; background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; z-index: 15; overflow: hidden; }
@@ -168,22 +170,22 @@
       <button id="heat-btn" style="border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:9px;padding:.45rem .7rem;font-size:.75rem;font-weight:700;cursor:pointer">Speed heatmap: off</button>
     </div>
 
-    <div class="map-overlay" id="detail">
-      <div class="detail-head">
-        <div class="detail-title">
-          <span class="imei" id="d-imei">—</span>
-          <span class="detail-sub" id="d-imei-sub"></span>
-        </div>
-        <button class="follow-btn on" id="follow-btn">Following</button>
+    <div class="map-overlay" id="vehicle-bar">
+      <button class="vbar-close" id="vbar-close" title="Close">×</button>
+      <div class="vbar-title">
+        <span class="vname" id="v-name">—</span>
+        <span class="vsub" id="v-imei">—</span>
       </div>
-      <div class="detail-grid">
-        <div><label>Speed</label><span id="d-speed">–</span></div>
-        <div><label>Heading</label><span id="d-heading">–</span></div>
-        <div><label>Altitude</label><span id="d-alt">–</span></div>
-        <div><label>Sats</label><span id="d-sats">–</span></div>
+      <div class="vbar-fields">
+        <div class="addr"><label>Address</label><span id="v-addr" title="">–</span></div>
+        <div><label>Fix time</label><span id="v-time">–</span></div>
+        <div><label>Odometer</label><span id="v-odo">–</span></div>
+        <div><label>Speed</label><span id="v-speed">–</span></div>
+        <div><label>Fuel</label><span id="v-fuel">–</span></div>
+        <div><label>Power</label><span id="v-volt">–</span></div>
+        <div><label>Ignition</label><span id="v-ign">–</span></div>
       </div>
-      <div class="detail-coords" id="d-coords">–</div>
-      <div class="detail-time" id="d-time">–</div>
+      <button class="follow-btn on" id="follow-btn">Following</button>
     </div>
   </div>
 
@@ -209,7 +211,6 @@
 <script>
 const API_BASE = "";
 let map = null;
-let infoWin = null;
 let mapReadyResolve = null;
 const mapReady = new Promise((resolve) => { mapReadyResolve = resolve; });
 
@@ -238,7 +239,6 @@ function initOsmMap() {
     zoomControl: false,
   });
   try { L.control.zoom({ position: 'bottomright' }).addTo(osmMap); } catch (_) {}
-  osmInfo = L.popup({ closeButton: true });
   osmMode = true;
   osmMap.on('dragstart', () => setFollow(false));
   loadDevices();
@@ -274,7 +274,6 @@ async function initGMap() {
       zoomControl: true,
       zoomControlOptions: { position: google.maps.ControlPosition.RIGHT_BOTTOM },
     });
-    infoWin = new google.maps.InfoWindow();
     if (window.TPTheme) {
       map.setOptions({ styles: TPTheme.mapStyle() });
       window.addEventListener('tp:theme', () => {
@@ -299,7 +298,6 @@ async function initGMap() {
 // ---------------------------------------------------------------------------
 const markers = {};      // imei -> { marker, path, polyline, animToken }
 let osmMap = null;        // Leaflet map when provider=osm (free tiles)
-let osmInfo = null;      // shared Leaflet popup
 let osmMode = false;      // true once the OSM map is active
 let devicesData = {};    // imei -> device object
 let activityItems = [];  // newest first
@@ -317,15 +315,16 @@ const els = {
   devCount: document.getElementById('dev-count'),
   actCount: document.getElementById('act-count'),
   search: document.getElementById('search'),
-  detail: document.getElementById('detail'),
-  dImei: document.getElementById('d-imei'),
-  dImeiSub: document.getElementById('d-imei-sub'),
-  dSpeed: document.getElementById('d-speed'),
-  dHeading: document.getElementById('d-heading'),
-  dAlt: document.getElementById('d-alt'),
-  dSats: document.getElementById('d-sats'),
-  dCoords: document.getElementById('d-coords'),
-  dTime: document.getElementById('d-time'),
+  vbar: document.getElementById('vehicle-bar'),
+  vName: document.getElementById('v-name'),
+  vImei: document.getElementById('v-imei'),
+  vAddr: document.getElementById('v-addr'),
+  vTime: document.getElementById('v-time'),
+  vOdo: document.getElementById('v-odo'),
+  vSpeed: document.getElementById('v-speed'),
+  vFuel: document.getElementById('v-fuel'),
+  vVolt: document.getElementById('v-volt'),
+  vIgn: document.getElementById('v-ign'),
   followBtn: document.getElementById('follow-btn'),
   statDevices: document.getElementById('stat-devices'),
   statOnline: document.getElementById('stat-online'),
@@ -391,20 +390,6 @@ function markerIcon(online, selected, heading) {
     strokeColor: '#fff',
     strokeWeight: 2,
   };
-}
-
-function popupHtml(pos) {
-  const label = deviceLabel(pos.imei);
-  const sub = label !== pos.imei
-    ? `<span style="color:#64748b">${escapeHtml(pos.imei)}</span><br/>`
-    : '';
-  return `<div style="font-size:0.8rem;line-height:1.5">
-    <b>${escapeHtml(label)}</b><br/>
-    ${sub}
-    ${new Date(pos.timestamp_ms).toLocaleString()}<br/>
-    Speed: <b>${pos.speed} km/h</b> • Heading: ${compass(pos.angle)}<br/>
-    Alt: ${pos.altitude} m • Sats: ${pos.satellites}
-  </div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -480,16 +465,16 @@ async function loadDevices() {
       }
     }
 
-    // Keep an open detail panel in sync with renames or deletions.
+    // Keep an open vehicle bar in sync with renames or deletions.
     if (selectedImei) {
       if (next[selectedImei]) {
         const label = next[selectedImei].name || selectedImei;
-        els.dImei.textContent = label;
-        els.dImeiSub.textContent = label !== selectedImei ? selectedImei : '';
-        els.dImeiSub.style.display = label !== selectedImei ? '' : 'none';
+        els.vName.textContent = label;
+        els.vImei.textContent = label !== selectedImei ? selectedImei : '';
+        els.vImei.style.display = label !== selectedImei ? '' : 'none';
       } else {
         selectedImei = null;
-        els.detail.classList.remove('visible');
+        els.vbar.classList.remove('visible');
       }
     }
 
@@ -520,7 +505,6 @@ function ensureOsmMarker(imei, pos, online, move = true) {
       title: deviceLabel(imei),
     }).addTo(osmMap);
     marker.on('click', () => {
-      osmInfo.setLatLng(marker.getLatLng()).setContent(popupHtml(pos)).openOn(osmMap);
       selectDevice(imei);
     });
     entry = markers[imei] = { marker, path: [], polyline: null, animToken: 0, osm: true };
@@ -581,16 +565,6 @@ function mSetCenterZoom(latlng, zoom) {
   map.setZoom(zoom);
 }
 
-function mOpenPopup(entry, pos) {
-  if (entry.osm) {
-    const ll = entry.marker.getLatLng();
-    osmInfo.setLatLng(ll).setContent(popupHtml(pos)).openOn(osmMap);
-  } else {
-    infoWin.setContent(popupHtml(pos));
-    infoWin.open(map, entry.marker);
-  }
-}
-
 /// Create a map marker for a device position if it doesn't exist yet.
 /// `move` is false while a live animation is in progress.
 function ensureMarker(imei, pos, online, move = true) {
@@ -607,8 +581,6 @@ function ensureMarker(imei, pos, online, move = true) {
       icon: markerIcon(online, imei === selectedImei, pos.angle),
     });
     marker.addListener('click', () => {
-      infoWin.setContent(popupHtml(pos));
-      infoWin.open(map, marker);
       selectDevice(imei);
     });
     entry = markers[imei] = { marker, path: [], polyline: null, animToken: 0 };
@@ -706,21 +678,18 @@ function selectDevice(imei) {
   selectedImei = imei;
   const d = devicesData[imei];
   const label = deviceLabel(imei);
-  els.detail.classList.add('visible');
-  els.dImei.textContent = label;
-  els.dImeiSub.textContent = label !== imei ? imei : '';
-  els.dImeiSub.style.display = label !== imei ? '' : 'none';
+  els.vbar.classList.add('visible');
+  els.vName.textContent = label;
+  els.vImei.textContent = label !== imei ? imei : '';
+  els.vImei.style.display = label !== imei ? '' : 'none';
 
   if (d && d.latest) {
-    updateDetail(d.latest);
+    updateVehicleBar(d.latest);
     if (osmMode ? osmMap : map) {
       const entry = ensureMarker(imei, d.latest, d.online);
       setFollow(true);
       const pos = mPos(entry);
-      if (pos) {
-        mSetCenterZoom(pos, 15);
-        mOpenPopup(entry, d.latest);
-      }
+      if (pos) mSetCenterZoom(pos, 15);
     }
   } else {
     showToast(label !== imei ? `${label} (${imei}) has not reported a position yet` : `${imei} has not reported a position yet`);
@@ -728,13 +697,76 @@ function selectDevice(imei) {
   renderDeviceList();
 }
 
-function updateDetail(pos) {
-  els.dSpeed.textContent = pos.speed + ' km/h';
-  els.dHeading.textContent = compass(pos.angle) + ' ' + pos.angle + '°';
-  els.dAlt.textContent = pos.altitude + ' m';
-  els.dSats.textContent = pos.satellites;
-  els.dCoords.textContent = `${pos.latitude.toFixed(6)}, ${pos.longitude.toFixed(6)}`;
-  els.dTime.textContent = 'Updated ' + timeAgo(pos.timestamp_ms);
+function deselectDevice() {
+  selectedImei = null;
+  els.vbar.classList.remove('visible');
+  renderDeviceList();
+}
+document.getElementById('vbar-close').addEventListener('click', deselectDevice);
+
+function fmtOdo(m) {
+  if (m === null || m === undefined) return '–';
+  return `${(m / 1000).toFixed(1)} km`;
+}
+
+function fmtVolt(pos) {
+  const mv = pos.vehicle_battery_mv ?? pos.device_battery_mv;
+  if (mv === null || mv === undefined) return '–';
+  return `${(mv / 1000).toFixed(2)} V`;
+}
+
+function fmtIgn(pos) {
+  if (pos.ignition === 1) return 'ON';
+  if (pos.ignition === 0) return 'OFF';
+  return '–';
+}
+
+// Reverse-geocoded address cache (rounded coords -> label). Falls back to
+// lat/lon while loading or offline so the bar never stays empty.
+// Lookups are throttled (Nominatim usage policy): cached 100m cells are
+// reused instantly, fresh lookups at most once per 15s.
+const addrCache = {};
+let addrFor = '';
+let addrLastAt = 0;
+function setAddrText(label) {
+  els.vAddr.textContent = label;
+  els.vAddr.title = label;
+}
+async function updateAddress(pos) {
+  const key4 = `${pos.latitude.toFixed(4)},${pos.longitude.toFixed(4)}`;
+  const key3 = `${pos.latitude.toFixed(3)},${pos.longitude.toFixed(3)}`;
+  const hit = addrCache[key4] || addrCache[key3];
+  if (hit) {
+    setAddrText(hit);
+    return;
+  }
+  const coords = `${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`;
+  setAddrText(coords);
+  const now = Date.now();
+  if (now - addrLastAt < 15000) return;
+  addrLastAt = now;
+  const mine = `${pos.imei}@${key4}`;
+  addrFor = mine;
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.latitude}&lon=${pos.longitude}&zoom=16`);
+    const data = await res.json();
+    const label = (data && data.display_name) ? data.display_name : '';
+    if (label) {
+      addrCache[key4] = label;
+      addrCache[key3] = label;
+    }
+    if (addrFor === mine && pos.imei === selectedImei) setAddrText(label || coords);
+  } catch (_) { /* keep coords fallback */ }
+}
+
+function updateVehicleBar(pos) {
+  els.vTime.textContent = new Date(pos.timestamp_ms).toLocaleString();
+  els.vOdo.textContent = fmtOdo(pos.odometer_m);
+  els.vSpeed.textContent = `${pos.speed} km/h`;
+  els.vFuel.textContent = (pos.fuel_level === null || pos.fuel_level === undefined) ? '–' : `${pos.fuel_level} L`;
+  els.vVolt.textContent = fmtVolt(pos);
+  els.vIgn.textContent = fmtIgn(pos);
+  updateAddress(pos);
 }
 
 function setFollow(on) {
@@ -816,7 +848,7 @@ function handlePosition(pos) {
   listDirty = true;
 
   if (imei === selectedImei) {
-    updateDetail(pos);
+    updateVehicleBar(pos);
     if (followMode) mPanTo(latlng);
   }
 
