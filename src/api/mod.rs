@@ -49,7 +49,7 @@ pub mod reports;
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     routing::{get, post, delete, patch},
     Extension, Router,
     response::{Html, IntoResponse, Json, Redirect, Response},
@@ -424,53 +424,71 @@ async fn list_events(
     Json(EventList { events }).into_response()
 }
 
-async fn map_page() -> Html<&'static str> {
-    Html(include_str!("map.html"))
+async fn map_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("map.html")),
+    )
 }
 
 async fn theme_js() -> impl IntoResponse {
     (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("theme.js"),
     )
 }
 
 async fn tp_maps_js() -> impl IntoResponse {
     (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("tp-maps.js"),
     )
 }
 
 async fn leaflet_js() -> impl IntoResponse {
     (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("leaflet.js"),
     )
 }
 
 async fn leaflet_css() -> impl IntoResponse {
     (
-        [(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        [
+            (axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("leaflet.css"),
     )
 }
 
 async fn logo_svg() -> impl IntoResponse {
     (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "image/svg+xml; charset=utf-8",
-        )],
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "image/svg+xml; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("logo.svg"),
     )
 }
@@ -478,51 +496,81 @@ async fn logo_svg() -> impl IntoResponse {
 /// Browser tab icon (same mark; modern browsers render SVG favicons).
 async fn favicon() -> impl IntoResponse {
     (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "image/svg+xml",
-        )],
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "image/svg+xml",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("logo.svg"),
     )
 }
 
-async fn tracks_page() -> Html<&'static str> {
-    Html(include_str!("tracks.html"))
+async fn tracks_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("tracks.html")),
+    )
 }
 
-async fn reports_page() -> Html<&'static str> {
-    Html(include_str!("reports.html"))
+async fn reports_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("reports.html")),
+    )
 }
 
-async fn replay_page() -> Html<&'static str> {
-    Html(include_str!("replay.html"))
+async fn replay_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("replay.html")),
+    )
 }
 
-async fn geofences_page() -> Html<&'static str> {
-    Html(include_str!("geofences.html"))
+async fn geofences_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("geofences.html")),
+    )
 }
 
-async fn events_page() -> Html<&'static str> {
-    Html(include_str!("events.html"))
+async fn events_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("events.html")),
+    )
 }
 
 async fn devices_page(Extension(user): Extension<CurrentUser>) -> Response {
     if !user.is_admin() {
         return Redirect::to("/map").into_response();
     }
-    Html(include_str!("devices.html")).into_response()
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("devices.html")),
+    )
+        .into_response()
 }
 
 async fn users_page(Extension(user): Extension<CurrentUser>) -> Response {
     if !user.is_admin() {
         return Redirect::to("/map").into_response();
     }
-    Html(include_str!("users.html")).into_response()
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("users.html")),
+    )
+        .into_response()
 }
 
 async fn settings_page(Extension(user): Extension<CurrentUser>) -> Response {
     if !user.is_admin() {
         return Redirect::to("/map").into_response();
     }
-    Html(include_str!("settings.html")).into_response()
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("settings.html")),
+    )
+        .into_response()
 }

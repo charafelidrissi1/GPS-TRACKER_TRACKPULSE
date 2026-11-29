@@ -237,17 +237,26 @@ pub async fn require_auth(
 // Pages and assets
 // ---------------------------------------------------------------------------
 
-pub async fn login_page() -> Html<&'static str> {
-    Html(include_str!("login.html"))
+pub async fn login_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("login.html")),
+    )
 }
 
-pub async fn setup_page() -> Html<&'static str> {
-    Html(include_str!("setup.html"))
+pub async fn setup_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("setup.html")),
+    )
 }
 
 pub async fn auth_js() -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("auth.js"),
     )
 }
