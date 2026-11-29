@@ -550,15 +550,6 @@ function routeDistanceKm(points) {
   return km;
 }
 
-function pickAutoSpeed(durationSec) {
-  const options = [0.5, 1, 2, 4, 8, 16, 32, 64];
-  // Aim for a replay of roughly 30–120 seconds.
-  for (const s of options) {
-    if (durationSec / s <= 90) return s;
-  }
-  return 64;
-}
-
 function setFollow(on) {
   state.follow = on;
   followBtn.classList.toggle('on', on);
@@ -717,9 +708,8 @@ async function loadRoute() {
     }
 
     const durationSec = Math.max(0, (state.endMs - state.startMs) / 1000);
-    const autoSpeed = pickAutoSpeed(durationSec);
-    speedSel.value = String(autoSpeed);
-    state.speed = autoSpeed;
+    speedSel.value = '1';
+    state.speed = 1;
 
     const distanceKm = routeDistanceKm(points);
     routeStats.innerHTML = `<b>${points.length}</b> points · <b>${distanceKm.toFixed(2)} km</b> · <b>${fmtClock(durationSec * 1000)}</b> duration`;
