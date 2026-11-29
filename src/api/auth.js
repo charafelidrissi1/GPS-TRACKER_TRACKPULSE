@@ -39,6 +39,14 @@
   .tp-modal-error.show { display: block; }
   .tp-toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(10px); background: #0f172a; color: #fff; padding: .6rem 1rem; border-radius: 10px; font-size: .82rem; font-weight: 600; box-shadow: 0 10px 30px rgba(15,23,42,.3); opacity: 0; pointer-events: none; transition: all .22s; z-index: 4000; max-width: 90vw; }
   .tp-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .tp-burger { display: none; align-items: center; justify-content: center; width: 40px; height: 40px; flex: 0 0 auto; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 10px; color: #fff; font-size: 1.15rem; line-height: 1; cursor: pointer; }
+  .tp-burger:hover { background: rgba(255,255,255,.16); }
+  @media (max-width: 900px) {
+    .tp-burger { display: inline-flex; }
+    .topbar { gap: .6rem; padding: 0 .8rem; }
+    body.tp-nav-open .nav { display: flex; position: fixed; top: 62px; left: 8px; right: 8px; flex-direction: column; align-items: stretch; gap: 2px; background: #0f172a; border: 1px solid rgba(148,163,184,.25); border-radius: 14px; padding: 8px; margin: 0; z-index: 1200; box-shadow: 0 18px 50px rgba(2,6,23,.5); }
+    body.tp-nav-open .nav a { padding: .65rem .9rem; font-size: .9rem; text-align: left; }
+  }
   @media (max-width: 720px) { .tp-name, .tp-role { display: none; } .tp-user-btn { padding-right: .32rem; } }
   `;
 
@@ -277,6 +285,39 @@
       legacy.textContent = platformName;
     }
   }
+
+  function wireBurger() {
+    const topbar = document.querySelector('.topbar');
+    const nav = document.querySelector('.topbar .nav');
+    if (!topbar || !nav || document.querySelector('.tp-burger')) return;
+    const btn = document.createElement('button');
+    btn.className = 'tp-burger';
+    btn.type = 'button';
+    btn.setAttribute('aria-label', 'Open navigation');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.textContent = '☰';
+    nav.before(btn);
+    const close = () => {
+      document.body.classList.remove('tp-nav-open');
+      btn.setAttribute('aria-expanded', 'false');
+    };
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const open = document.body.classList.toggle('tp-nav-open');
+      btn.setAttribute('aria-expanded', String(open));
+    });
+    nav.addEventListener('click', (event) => {
+      if (event.target.closest('a')) close();
+    });
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest('.topbar')) close();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') close();
+    });
+  }
+
+  wireBurger();
 
   (async function init() {
     let user = null;

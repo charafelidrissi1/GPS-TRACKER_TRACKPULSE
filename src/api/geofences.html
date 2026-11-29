@@ -34,7 +34,7 @@
   .brand-logo { width: 24px; height: 24px; flex: 0 0 auto; }
   .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 0.9rem; }
   @media (max-width: 900px) { .nav { display: none; } }
-  #main { display: flex; height: calc(100vh - 58px); }
+  #main { display: flex; height: calc(100vh - 58px); height: calc(100dvh - 58px); }
   #map { flex: 1; height: 100%; z-index: 1; }
   #sidebar { width: 400px; background: #fff; border-left: 1px solid #e5e7eb; display: flex; flex-direction: column; z-index: 15; overflow: hidden; }
   #sidebar header { padding: 0.75rem 1rem; border-bottom: 1px solid #e5e7eb; background: #fff; color: #111827; }
@@ -57,8 +57,16 @@
   #draw-hint { padding: 0.5rem 1rem; font-size: 0.75rem; color: #6b7280; border-top: 1px solid #f3f4f6; background: #fff; }
   #map-hint { display: none; position: absolute; z-index: 20; top: 12px; left: 12px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 0.7rem 0.9rem; font-size: 0.8rem; max-width: 420px; }
   #map-hint a { color: #1d4ed8; font-weight: 700; }
-  #map-wrap { flex: 1; position: relative; }
+  #map-wrap { flex: 1; position: relative; min-height: 0; }
   #map { position: absolute; inset: 0; }
+  @media (max-width: 900px) {
+    #main { flex-direction: column; }
+    #map-wrap { flex: none; height: 42%; min-height: 240px; }
+    #sidebar { width: 100%; border-left: none; border-top: 1px solid #e5e7eb; flex: 1 1 auto; min-height: 0; }
+    #map-hint { right: 12px; max-width: none; }
+    .controls { padding: 0.6rem 0.75rem; }
+  }
+  @media (max-width: 720px) { .brand-name { display: none; } }
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>

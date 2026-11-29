@@ -68,7 +68,14 @@
   #heatmap-map { height: 420px; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; margin-bottom: 10px; display: none; }
   .legend { display: flex; gap: 10px; align-items: center; font-size: 0.72rem; color: var(--muted); margin-bottom: 10px; flex-wrap: wrap; }
   .legend .sw { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-  @media (max-width: 900px) { .nav { display: none; } .summary { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 900px) { .nav { display: none; } .summary { grid-template-columns: repeat(2, 1fr); } #heatmap-map { height: 300px; } }
+  @media (max-width: 640px) {
+    main { padding: 14px 12px 40px; }
+    .filters { gap: 8px; padding: 10px 12px; }
+    .field select, .field input { min-width: 0; }
+    .field { flex: 1 1 140px; }
+  }
+  @media (max-width: 720px) { .brand-name { display: none; } }
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>

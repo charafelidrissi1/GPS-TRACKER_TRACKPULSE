@@ -103,11 +103,17 @@
   .empty-note { display: none; margin-top: 10px; padding: 9px 10px; border-radius: 8px; background: #fef2f2; color: #b91c1c; font-size: 0.74rem; line-height: 1.4; }
   .empty-note.visible { display: block; }
 
-  @media (max-width: 1000px) {
+  @media (max-width: 900px) {
     .nav { display: none; }
     .telemetry { display: none; }
-    .playback { width: calc(100% - 24px); bottom: 10px; gap: 9px; }
-    .load-panel { width: calc(100% - 28px); max-width: 306px; }
+    .playback { width: calc(100% - 24px); bottom: 10px; gap: 9px; flex-wrap: wrap; max-height: 34%; overflow-y: auto; }
+    .timeline { flex: 1 1 150px; }
+    .load-panel { width: calc(100% - 28px); max-width: 306px; max-height: calc(100vh - 160px); max-height: calc(100dvh - 160px); overflow-y: auto; }
+    .hint-pill { display: none; }
+  }
+  @media (max-width: 720px) {
+    .brand-name { display: none; }
+    #main { height: calc(100vh - 58px); height: calc(100dvh - 58px); }
   }
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>

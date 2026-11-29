@@ -34,10 +34,17 @@
   .brand-logo { width: 24px; height: 24px; flex: 0 0 auto; }
   .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 0.9rem; }
   @media (max-width: 900px) { .nav { display: none; } }
-  #main { display: flex; height: calc(100vh - 58px); }
+  #main { display: flex; height: calc(100vh - 58px); height: calc(100dvh - 58px); }
   #map-wrap { flex: 1; height: 100%; position: relative; z-index: 1; }
   #map { position: absolute; inset: 0; }
   #sidebar { width: 380px; background: #fff; border-left: 1px solid #e5e7eb; display: flex; flex-direction: column; z-index: 15; overflow: hidden; }
+  @media (max-width: 900px) {
+    #main { flex-direction: column; }
+    #map-wrap { flex: none; height: 42%; min-height: 240px; }
+    #sidebar { width: 100%; border-left: none; border-top: 1px solid #e5e7eb; flex: 1 1 auto; min-height: 0; }
+    #map-hint { right: 12px; }
+  }
+  @media (max-width: 720px) { .brand-name { display: none; } }
   #sidebar header { padding: 0.75rem 1rem; border-bottom: 1px solid #e5e7eb; background: #fff; color: #111827; }
   #sidebar h2 { font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; margin-bottom: 0.5rem; }
   .controls { padding: 0.75rem 1rem; border-bottom: 1px solid #f3f4f6; background: #f9fafb; }

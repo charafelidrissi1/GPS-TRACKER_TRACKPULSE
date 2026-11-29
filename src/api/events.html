@@ -34,6 +34,12 @@
   .brand-logo { width: 24px; height: 24px; flex: 0 0 auto; }
   .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 0.9rem; }
   @media (max-width: 900px) { .nav { display: none; } }
+  @media (max-width: 720px) { .brand-name { display: none; } }
+  @media (max-width: 640px) {
+    main { margin: 1rem auto; padding: 0 0.6rem; }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    table { min-width: 560px; }
+  }
   main { max-width: 980px; margin: 1.5rem auto; padding: 0 1rem; }
   .controls { display: flex; gap: 0.75rem; align-items: flex-end; margin-bottom: 1rem; flex-wrap: wrap; }
   .controls label { font-size: 0.75rem; color: #6b7280; font-weight: 600; text-transform: uppercase; }
@@ -52,6 +58,8 @@
   .badge.online { background: #dcfce7; color: #166534; }
   .badge.offline { background: #e5e7eb; color: #374151; }
   .badge.geofence { background: #dbeafe; color: #1e40af; }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
   .imei-sub { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.68rem; color: #94a3b8; }
   .empty { text-align: center; padding: 2rem; color: #6b7280; }
 </style>
@@ -79,6 +87,7 @@
     <select id="limit"><option value="50">50</option><option value="100">100</option><option value="500">500</option></select>
     <button id="load">Refresh</button>
   </div>
+  <div class="table-wrap">
   <table>
     <thead>
       <tr>
@@ -90,6 +99,7 @@
     </thead>
     <tbody id="tbody"></tbody>
   </table>
+  </div>
   <div id="empty" class="empty">Loading events…</div>
 </main>
 
