@@ -62,6 +62,9 @@
   .route-stats { margin-top: 10px; padding-top: 10px; border-top: 1px solid #f1f5f9; font-size: 0.72rem; color: var(--muted); line-height: 1.5; display: none; }
   .route-stats.visible { display: block; }
   .route-stats b { color: var(--text); }
+  .speed-legend { margin-top: 8px; }
+  .speed-legend-bar { height: 8px; border-radius: 4px; }
+  .speed-legend-labels { display: flex; justify-content: space-between; font-size: 0.66rem; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 
   /* ---------- Playback bar ---------- */
   .playback { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 900; width: min(1120px, calc(100% - 110px)); background: rgba(255,255,255,0.97); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 10px 32px rgba(15,23,42,.18); padding: 11px 16px; display: none; align-items: center; gap: 13px; }
@@ -151,6 +154,10 @@
     </div>
     <button class="btn" id="load">Load Route</button>
     <div class="route-stats" id="route-stats"></div>
+    <div class="speed-legend" id="speed-legend" style="display:none">
+      <div class="speed-legend-bar" id="speed-legend-bar"></div>
+      <div class="speed-legend-labels"><span id="speed-legend-min">0 km/h</span><span>speed</span><span id="speed-legend-max">0 km/h</span></div>
+    </div>
     <div class="empty-note" id="empty-note"></div>
   </div>
 </div>
@@ -202,8 +209,7 @@ const API_BASE = "";
 // Google Map
 // ---------------------------------------------------------------------------
 let map = null;
-let fullLine = null;
-let traveledLine = null;
+let segGroups = []; // Traccar-style speed-colored route segments
 let startMarker = null;
 let endMarker = null;
 let carMarker = null;
@@ -225,6 +231,87 @@ function carArrowIcon(heading) {
     strokeColor: '#fff',
     strokeWeight: 2,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Traccar-style speed coloring (Turbo colormap, per-segment color from the
+// segment endpoint's speed, normalized to the track's own min/max speed).
+// ---------------------------------------------------------------------------
+const TURBO = {
+  r: [0.13572138, 4.6153926, -42.66032258, 132.13108234, -152.94239396, 59.28637943],
+  g: [0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604],
+  b: [0.1066733, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973],
+};
+
+function turboChannel(t, coeffs) {
+  let v = 0;
+  for (let i = 0; i < coeffs.length; i++) v += coeffs[i] * Math.pow(t, i);
+  return Math.max(0, Math.min(1, v));
+}
+
+function turboRgb(t) {
+  t = Math.max(0, Math.min(1, t));
+  return [
+    Math.round(255 * turboChannel(t, TURBO.r)),
+    Math.round(255 * turboChannel(t, TURBO.g)),
+    Math.round(255 * turboChannel(t, TURBO.b)),
+  ];
+}
+
+function rgbStr(c) {
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+// Same buckets for adjacent segments are merged into one polyline so a
+// 5000-point track stays fast. 24 steps keeps the gradient smooth.
+const COLOR_STEPS = 24;
+
+function bucketColor(speed, minS, maxS) {
+  if (!(maxS > minS)) return rgbStr(turboRgb(0));
+  const t = Math.max(0, Math.min(1, (speed - minS) / (maxS - minS)));
+  const q = Math.round(t * (COLOR_STEPS - 1)) / (COLOR_STEPS - 1);
+  return rgbStr(turboRgb(q));
+}
+
+// Split the track into consecutive same-color runs. Like Traccar's
+// MapRoutePath, each segment takes the color of its endpoint's speed.
+function buildSegGroups(points) {
+  const groups = [];
+  if (points.length < 2) return { groups, minS: 0, maxS: 0 };
+  let minS = Infinity, maxS = -Infinity;
+  for (const p of points) {
+    if (p.speed < minS) minS = p.speed;
+    if (p.speed > maxS) maxS = p.speed;
+  }
+  let cur = null;
+  for (let i = 0; i < points.length - 1; i++) {
+    const color = bucketColor(points[i + 1].speed, minS, maxS);
+    const a = { lat: points[i].latitude, lng: points[i].longitude };
+    const b = { lat: points[i + 1].latitude, lng: points[i + 1].longitude };
+    if (cur && cur.color === color) {
+      cur.pts.push(b);
+      cur.endIdx = i + 1;
+    } else {
+      cur = { color, pts: [a, b], startIdx: i, endIdx: i + 1, travState: 'empty', fullLayer: null, travLayer: null };
+      groups.push(cur);
+    }
+  }
+  return { groups, minS, maxS };
+}
+
+function updateSpeedLegend(minS, maxS) {
+  const legend = document.getElementById('speed-legend');
+  if (!legend) return;
+  document.getElementById('speed-legend-min').textContent = `${minS} km/h`;
+  document.getElementById('speed-legend-max').textContent = `${maxS} km/h`;
+  const stops = [];
+  for (let i = 0; i <= 8; i++) {
+    const c = turboRgb(i / 8);
+    stops.push(`rgb(${c[0]},${c[1]},${c[2]})`);
+  }
+  document.getElementById('speed-legend-bar').style.background =
+    `linear-gradient(90deg, ${stops.join(',')})`;
+  legend.style.display = 'block';
 }
 
 let osmMap = null;
@@ -299,12 +386,7 @@ async function initGMap() {
         try { map.setOptions({ styles: TPTheme.mapStyle() }); } catch (_) {}
       });
     }
-    fullLine = new google.maps.Polyline({
-      path: [], strokeColor: '#93c5fd', strokeWeight: 4, strokeOpacity: 0.85, map,
-    });
-    traveledLine = new google.maps.Polyline({
-      path: [], strokeColor: '#2563eb', strokeWeight: 4, strokeOpacity: 0.95, map,
-    });
+    // Route segment layers are built per-load in loadRoute().
     map.addListener('dragstart', () => setFollow(false));
     mapReadyResolve(true);
   } catch (e) {
@@ -462,19 +544,27 @@ function clearRoute() {
   state.points = [];
   state.lastTrailIdx = -1;
   if (osmMode) {
-    for (const l of [fullLine, traveledLine]) if (l) osmMap.removeLayer(l);
+    for (const g of segGroups) {
+      if (g.fullLayer) osmMap.removeLayer(g.fullLayer);
+      if (g.travLayer) osmMap.removeLayer(g.travLayer);
+    }
     for (const m of [startMarker, endMarker, carMarker]) if (m) osmMap.removeLayer(m);
-    fullLine = traveledLine = startMarker = endMarker = carMarker = null;
+    startMarker = endMarker = carMarker = null;
   } else {
-    if (fullLine) fullLine.setPath([]);
-    if (traveledLine) traveledLine.setPath([]);
+    for (const g of segGroups) {
+      if (g.fullLayer) g.fullLayer.setMap(null);
+      if (g.travLayer) g.travLayer.setMap(null);
+    }
     if (startMarker) { startMarker.setMap(null); startMarker = null; }
     if (endMarker) { endMarker.setMap(null); endMarker = null; }
     if (carMarker) { carMarker.setMap(null); carMarker = null; }
   }
+  segGroups = [];
   playback.classList.remove('visible');
   routeStats.classList.remove('visible');
   emptyNote.classList.remove('visible');
+  const legend = document.getElementById('speed-legend');
+  if (legend) legend.style.display = 'none';
 }
 
 async function loadRoute() {
@@ -515,13 +605,21 @@ async function loadRoute() {
 
     const latlngs = points.map(p => ({ lat: p.latitude, lng: p.longitude }));
     const latlngArr = latlngs.map(p => [p.lat, p.lng]);
+    const { groups, minS, maxS } = buildSegGroups(points);
+    segGroups = groups;
     if (osmMode) {
-      fullLine = L.polyline(latlngArr, { color: '#93c5fd', weight: 4, opacity: 0.85 }).addTo(osmMap);
-      traveledLine = L.polyline([], { color: '#2563eb', weight: 4, opacity: 0.95 }).addTo(osmMap);
+      for (const g of segGroups) {
+        g.osmPts = g.pts.map(p => [p.lat, p.lng]);
+        g.fullLayer = L.polyline(g.osmPts, { color: g.color, weight: 4, opacity: 0.35 }).addTo(osmMap);
+        g.travLayer = L.polyline([], { color: g.color, weight: 4, opacity: 0.95 }).addTo(osmMap);
+      }
     } else {
-      fullLine.setPath(latlngs);
-      traveledLine.setPath([]);
+      for (const g of segGroups) {
+        g.fullLayer = new google.maps.Polyline({ path: g.pts, strokeColor: g.color, strokeWeight: 4, strokeOpacity: 0.35, map });
+        g.travLayer = new google.maps.Polyline({ path: [], strokeColor: g.color, strokeWeight: 4, strokeOpacity: 0.95, map });
+      }
     }
+    updateSpeedLegend(minS, maxS);
 
     if (osmMode) {
       startMarker = L.circleMarker(latlngArr[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(osmMap).bindTooltip('Start');
@@ -626,13 +724,26 @@ function renderAt(ms) {
     carMarker.setIcon(carArrowIcon(loc.point.angle));
   }
 
-  // Update the traveled portion only when the segment changes.
-  if (loc.idx !== state.lastTrailIdx) {
+  // Reveal the traveled portion of each speed-colored segment.
+  // Only the active segment is rewritten every frame; completed ones are set once.
+  if (segGroups.length) {
+    for (const g of segGroups) {
+      const want = loc.idx >= g.endIdx ? 'full' : (loc.idx >= g.startIdx ? 'part' : 'empty');
+      if (want === g.travState && want !== 'part') continue;
+      if (want === 'full') {
+        if (osmMode) g.travLayer.setLatLngs(g.osmPts);
+        else g.travLayer.setPath(g.pts);
+      } else if (want === 'part') {
+        const n = loc.idx - g.startIdx + 1;
+        if (osmMode) g.travLayer.setLatLngs(g.osmPts.slice(0, n).concat([[latlng.lat, latlng.lng]]));
+        else g.travLayer.setPath(g.pts.slice(0, n).concat([latlng]));
+      } else if (g.travState !== 'empty') {
+        if (osmMode) g.travLayer.setLatLngs([]);
+        else g.travLayer.setPath([]);
+      }
+      g.travState = want;
+    }
     state.lastTrailIdx = loc.idx;
-    const trail = state.points.slice(0, loc.idx + 1).map(p => ({ lat: p.latitude, lng: p.longitude }));
-    trail.push(latlng);
-    if (osmMode) traveledLine.setLatLngs(trail.map(p => [p.lat, p.lng]));
-    else traveledLine.setPath(trail);
   }
 
   tSpeed.textContent = `${loc.point.speed} km/h`;
