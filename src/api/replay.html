@@ -65,6 +65,8 @@
   .speed-legend { margin-top: 8px; }
   .speed-legend-bar { height: 8px; border-radius: 4px; }
   .speed-legend-labels { display: flex; justify-content: space-between; font-size: 0.66rem; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .route-arrow-wrap { background: none; border: none; }
+  .route-arrow { width: 20px; height: 20px; }
 
   /* ---------- Playback bar ---------- */
   .playback { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 900; width: min(1120px, calc(100% - 110px)); background: rgba(255,255,255,0.97); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 10px 32px rgba(15,23,42,.18); padding: 11px 16px; display: none; align-items: center; gap: 13px; }
@@ -210,6 +212,7 @@ const API_BASE = "";
 // ---------------------------------------------------------------------------
 let map = null;
 let segGroups = []; // Traccar-style speed-colored route segments
+let routeArrows = []; // Traccar-style directional speed arrows along the route
 let startMarker = null;
 let endMarker = null;
 let carMarker = null;
@@ -312,6 +315,62 @@ function updateSpeedLegend(minS, maxS) {
   document.getElementById('speed-legend-bar').style.background =
     `linear-gradient(90deg, ${stops.join(',')})`;
   legend.style.display = 'block';
+}
+
+// Traccar-style directional arrows (like MapRoutePoints): small heading-
+// rotated triangles sampled along the route, each colored by its own speed.
+const MAX_ARROWS = 150;
+
+function routeArrowIcon(color, heading) {
+  return L.divIcon({
+    className: 'route-arrow-wrap',
+    html: `<div class="route-arrow" style="transform: rotate(${(Number(heading) || 0)}deg)">` +
+      `<svg width="20" height="20" viewBox="-24 -24 48 48">` +
+      `<path d="M 0,-20 L 12,12 L 0,6 L -12,12 Z" fill="${color}" ` +
+      `stroke="#ffffff" stroke-width="3.5" stroke-linejoin="round"/></svg></div>`,
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  });
+}
+
+function routeArrowGoogleIcon(color, heading) {
+  return {
+    path: 'M 0,-20 L 12,12 L 0,6 L -12,12 Z',
+    scale: 0.45,
+    rotation: Number(heading) || 0,
+    anchor: new google.maps.Point(0, -20),
+    fillColor: color,
+    fillOpacity: 1,
+    strokeColor: '#fff',
+    strokeWeight: 2,
+  };
+}
+
+function buildRouteArrows(points, minS, maxS) {
+  routeArrows = [];
+  const n = points.length;
+  if (n < 2) return;
+  const step = Math.max(1, Math.floor(n / MAX_ARROWS));
+  for (let i = 0; i < n; i += step) {
+    const p = points[i];
+    const color = bucketColor(p.speed, minS, maxS);
+    if (osmMode) {
+      routeArrows.push(L.marker([p.latitude, p.longitude], {
+        icon: routeArrowIcon(color, p.angle),
+        title: `${p.speed} km/h`,
+        interactive: false,
+        keyboard: false,
+      }).addTo(osmMap));
+    } else {
+      routeArrows.push(new google.maps.Marker({
+        position: { lat: p.latitude, lng: p.longitude },
+        map,
+        title: `${p.speed} km/h`,
+        clickable: false,
+        icon: routeArrowGoogleIcon(color, p.angle),
+      }));
+    }
+  }
 }
 
 let osmMap = null;
@@ -548,6 +607,7 @@ function clearRoute() {
       if (g.fullLayer) osmMap.removeLayer(g.fullLayer);
       if (g.travLayer) osmMap.removeLayer(g.travLayer);
     }
+    for (const m of routeArrows) osmMap.removeLayer(m);
     for (const m of [startMarker, endMarker, carMarker]) if (m) osmMap.removeLayer(m);
     startMarker = endMarker = carMarker = null;
   } else {
@@ -555,11 +615,13 @@ function clearRoute() {
       if (g.fullLayer) g.fullLayer.setMap(null);
       if (g.travLayer) g.travLayer.setMap(null);
     }
+    for (const m of routeArrows) m.setMap(null);
     if (startMarker) { startMarker.setMap(null); startMarker = null; }
     if (endMarker) { endMarker.setMap(null); endMarker = null; }
     if (carMarker) { carMarker.setMap(null); carMarker = null; }
   }
   segGroups = [];
+  routeArrows = [];
   playback.classList.remove('visible');
   routeStats.classList.remove('visible');
   emptyNote.classList.remove('visible');
@@ -620,6 +682,7 @@ async function loadRoute() {
       }
     }
     updateSpeedLegend(minS, maxS);
+    buildRouteArrows(points, minS, maxS);
 
     if (osmMode) {
       startMarker = L.circleMarker(latlngArr[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(osmMap).bindTooltip('Start');
