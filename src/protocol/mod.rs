@@ -203,9 +203,9 @@ pub fn build_login_ack(ok: bool) -> Vec<u8> {
 }
 
 /// Build the data acknowledgment sent after receiving AVL records.
-/// Returns the number of records as a single byte (Teltonika expects this).
+/// Teltonika expects a 4-byte big-endian record count (login ACK stays 1 byte).
 pub fn build_data_ack(num_records: u8) -> Vec<u8> {
-    vec![num_records]
+    (num_records as u32).to_be_bytes().to_vec()
 }
 
 /// Parse a single AVL packet from the front of `buf`.
@@ -1285,6 +1285,6 @@ mod tests {
     fn login_ack_bytes() {
         assert_eq!(build_login_ack(true), vec![0x01]);
         assert_eq!(build_login_ack(false), vec![0x00]);
-        assert_eq!(build_data_ack(3), vec![0x03]);
+        assert_eq!(build_data_ack(3), vec![0x00, 0x00, 0x00, 0x03]);
     }
 }
