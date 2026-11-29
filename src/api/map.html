@@ -700,6 +700,13 @@ function selectDevice(imei) {
 function deselectDevice() {
   selectedImei = null;
   els.vbar.classList.remove('visible');
+  // Refresh icons so the previously selected marker loses its amber tint.
+  for (const imei of Object.keys(markers)) {
+    const d = devicesData[imei];
+    if (d && d.latest && (osmMode ? osmMap : map)) {
+      try { ensureMarker(imei, d.latest, d.online); } catch (_) {}
+    }
+  }
   renderDeviceList();
 }
 document.getElementById('vbar-close').addEventListener('click', deselectDevice);
