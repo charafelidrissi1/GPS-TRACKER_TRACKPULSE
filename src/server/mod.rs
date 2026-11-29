@@ -266,13 +266,19 @@ async fn handle_records(
         };
 
         // Persist position (updates device heartbeat) and read the
-        // current thresholds from platform settings.
-        let (overspeed_kmh, idle_minutes) = {
+        // current thresholds from platform settings. Invalid no-fix (0,0)
+        // and exact retransmits are skipped: they are ACKed but neither
+        // stored nor broadcast, so maps don't jump or stutter.
+        let (overspeed_kmh, idle_minutes, stored) = {
             let guard = storage.lock().unwrap();
-            let _ = guard.insert_position(&pos);
+            let stored = guard.insert_position(&pos).unwrap_or(false);
             let s = guard.get_settings().unwrap_or_default();
-            (s.overspeed_kmh, s.idle_threshold_minutes)
+            (s.overspeed_kmh, s.idle_threshold_minutes, stored)
         };
+
+        if !stored {
+            continue;
+        }
 
         println!(
             "[{}] position lat={:.6} lon={:.6} speed={}kmh sats={}",

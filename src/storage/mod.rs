@@ -337,7 +337,11 @@ impl SqliteStorage {
     }
 
     /// Insert a parsed position, upserting the device record (heartbeat).
-    pub fn insert_position(&self, pos: &Position) -> rusqlite::Result<()> {
+    /// Stores the position unless it is an invalid no-fix (0,0) retransmit-safe:
+    /// returns `true` when a new row was written, `false` when the fix was
+    /// skipped (invalid coordinates or an exact duplicate of a stored row).
+    /// The device heartbeat (`last_seen`) is always refreshed.
+    pub fn insert_position(&self, pos: &Position) -> rusqlite::Result<bool> {
         self.conn.execute(
             "
             INSERT INTO devices (imei, first_seen, last_seen)
@@ -346,6 +350,28 @@ impl SqliteStorage {
             ",
             params![pos.imei],
         )?;
+
+        // No GPS fix (tracker sends 0,0 when it has no fix): keep the device
+        // heartbeat above, but don't store or broadcast a bogus point at
+        // Null Island — it draws ocean-crossing jumps on every map.
+        if pos.latitude == 0.0 && pos.longitude == 0.0 {
+            return Ok(false);
+        }
+
+        // De-duplicate tracker retransmits (same fix sent twice when a data
+        // ACK was lost): resends are byte-identical, so a matching row means
+        // this record is already stored.
+        let dup: i64 = self.conn.query_row(
+            "
+            SELECT COUNT(*) FROM positions
+            WHERE imei = ?1 AND timestamp_ms = ?2 AND latitude = ?3 AND longitude = ?4
+            ",
+            params![pos.imei, pos.timestamp_ms, pos.latitude, pos.longitude],
+            |row| row.get(0),
+        )?;
+        if dup > 0 {
+            return Ok(false);
+        }
 
         self.conn.execute(
             "
@@ -371,7 +397,7 @@ impl SqliteStorage {
             ],
         )?;
 
-        Ok(())
+        Ok(true)
     }
 
     /// Return all devices with online/offline status and their latest position.
