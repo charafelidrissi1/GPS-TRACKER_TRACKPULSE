@@ -79,22 +79,22 @@
 
   function addAdminLinks(user) {
     if (user.role !== 'admin') return;
-    const links = [['/devices', 'Devices'], ['/settings', 'Settings'], ['/users', 'Users']];
+    const links = [['/devices', 'nav.devices', 'Devices'], ['/settings', 'nav.settings', 'Settings'], ['/users', 'nav.users', 'Users']];
     const nav = document.querySelector('.nav');
     if (nav) {
       // Add only links that are not already in the static nav (no duplicates).
-      for (const [href, label] of links) {
+      for (const [href, key, label] of links) {
         if (!nav.querySelector(`a[href="${href}"]`)) {
-          nav.insertAdjacentHTML('beforeend', `<a href="${href}">${label}</a>`);
+          nav.insertAdjacentHTML('beforeend', `<a href="${href}" data-i18n="${key}">${label}</a>`);
         }
       }
       return;
     }
     const header = document.querySelector('body > header');
     if (header) {
-      for (const [href, label] of links) {
+      for (const [href, key, label] of links) {
         if (!header.querySelector(`a[href="${href}"]`)) {
-          header.insertAdjacentHTML('beforeend', `<a href="${href}">${label}</a>`);
+          header.insertAdjacentHTML('beforeend', `<a href="${href}" data-i18n="${key}">${label}</a>`);
         }
       }
     }
@@ -102,32 +102,39 @@
 
   function buildMenu(user) {
     const roleLabel = user.role === 'admin' ? 'Administrator' : 'Viewer';
+    const roleKey = user.role === 'admin' ? 'menu.admin' : 'menu.viewer';
     const initial = escapeHtml((user.username || '?').slice(0, 1));
     const adminItems = user.role === 'admin'
-      ? '<a href="/devices">Devices</a><a href="/settings">Settings</a><a href="/users">Users</a>'
+      ? '<a href="/devices" data-i18n="nav.devices">Devices</a><a href="/settings" data-i18n="nav.settings">Settings</a><a href="/users" data-i18n="nav.users">Users</a>'
       : '';
     return `
       <div class="tp-user">
         <button class="tp-user-btn" id="tp-user-btn" type="button" aria-haspopup="true" aria-expanded="false">
           <span class="tp-avatar">${initial}</span>
           <span class="tp-name">${escapeHtml(user.username)}</span>
-          <span class="tp-role">${roleLabel}</span>
+          <span class="tp-role" data-i18n="${roleKey}">${roleLabel}</span>
         </button>
         <div class="tp-user-menu" id="tp-user-menu" role="menu">
           <div class="tp-menu-head">
             <div class="name">${escapeHtml(user.username)}</div>
-            <div class="role">${roleLabel}</div>
+            <div class="role" data-i18n="${roleKey}">${roleLabel}</div>
           </div>
           ${adminItems}
-          <button id="tp-change-pass" type="button">Change password</button>
+          <button id="tp-change-pass" type="button" data-i18n="menu.changepass">Change password</button>
           <div class="tp-theme-row" role="group" aria-label="Color theme">
-            <span class="tp-theme-label">Theme</span>
+            <span class="tp-theme-label" data-i18n="menu.theme">Theme</span>
             <button type="button" data-tp-theme="auto" title="Auto (device)">A</button>
             <button type="button" data-tp-theme="light" title="Light">L</button>
             <button type="button" data-tp-theme="dark" title="Dark">D</button>
             <button type="button" data-tp-theme="ocean" title="Ocean">O</button>
           </div>
-          <button id="tp-logout" class="danger" type="button">Sign out</button>
+          <div class="tp-theme-row" role="group" aria-label="Language">
+            <span class="tp-theme-label" data-i18n="menu.language">Language</span>
+            <button type="button" data-tp-lang="en" title="English">EN</button>
+            <button type="button" data-tp-lang="fr" title="Français">FR</button>
+            <button type="button" data-tp-lang="ar" title="العربية">ع</button>
+          </div>
+          <button id="tp-logout" class="danger" type="button" data-i18n="menu.signout">Sign out</button>
         </div>
       </div>`;
   }
@@ -204,6 +211,29 @@
     });
     paintThemeBtns();
     if (window.TPTheme) window.TPTheme.onChange(paintThemeBtns);
+
+    // Per-browser language override (stored locally; server default applies
+    // when unset). Applies instantly and notifies pages via `tp:lang`.
+    var langBtns = Array.prototype.slice.call(
+      menu.querySelectorAll('[data-tp-lang]')
+    );
+    var paintLangBtns = function () {
+      var cur = 'en';
+      try {
+        cur = window.TPLang ? window.TPLang.current() : 'en';
+      } catch (_) { /* ignore */ }
+      langBtns.forEach(function (b) {
+        b.classList.toggle('sel', (b.getAttribute('data-tp-lang') || 'en') === cur);
+      });
+    };
+    langBtns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (window.TPLang) window.TPLang.set(b.getAttribute('data-tp-lang'));
+        paintLangBtns();
+      });
+    });
+    paintLangBtns();
+    if (window.TPLang) window.TPLang.onChange(paintLangBtns);
 
     const backdrop = document.getElementById('tp-pass-backdrop');
     const openModal = () => {
@@ -341,6 +371,9 @@
 
     document.body.insertAdjacentHTML('beforeend', buildPasswordModal());
     wireMenu();
+
+    // Translate freshly injected nodes with the current language.
+    try { if (window.TPLang) window.TPLang.apply(); } catch (_) { /* ignore */ }
 
     try {
       const res = await fetch('/api/settings/public');

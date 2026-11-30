@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Live Fleet Dashboard</title>
+<title data-i18n="map.title">TrackPulse — Live Fleet Dashboard</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -178,6 +178,8 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 <link rel="stylesheet" href="/leaflet.css">
 <script src="/leaflet.js"></script>
 <script src="/tp-maps.js"></script>
@@ -187,16 +189,16 @@
   <button class="menu-btn" id="menu-btn" aria-label="Menu" aria-expanded="false">☰</button>
   <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav" id="main-nav">
-    <a href="/map.html" class="active">Dashboard</a>
-    <a href="/reports">Fleet Reports</a>
-    <a href="/replay">Replay</a>
-    <a href="/tracks.html">Trip History</a>
-    <a href="/geofences.html">Geofences</a>
-    <a href="/events.html">Events</a>
+    <a href="/map.html" class="active" data-i18n="nav.dashboard">Dashboard</a>
+    <a href="/reports" data-i18n="nav.reports">Fleet Reports</a>
+    <a href="/replay" data-i18n="nav.replay">Replay</a>
+    <a href="/tracks.html" data-i18n="nav.tracks">Trip History</a>
+    <a href="/geofences.html" data-i18n="nav.geofences">Geofences</a>
+    <a href="/events.html" data-i18n="nav.events">Events</a>
   </div>
   <div class="topbar-right">
     <span class="clock" id="clock">--:--:--</span>
-    <span class="ws-pill" id="ws-pill"><span class="ws-dot"></span><span id="ws-text">Connecting…</span></span>
+    <span class="ws-pill" id="ws-pill"><span class="ws-dot"></span><span id="ws-text" data-i18n="map.ws_connecting">Connecting…</span></span>
   </div>
 </div>
 <div class="nav-scrim" id="nav-scrim"></div>
@@ -205,51 +207,51 @@
   <div id="map-wrap">
     <div id="map"></div>
     <div class="map-overlay" id="heatctl" style="top:12px;right:10px;display:flex;gap:6px">
-      <button id="heat-btn">Speed heatmap: off</button>
+      <button id="heat-btn" data-i18n="map.heat_off">Speed heatmap: off</button>
       </div>
     <div class="map-overlay" id="locate-wrap" style="bottom:86px;right:10px;display:flex;flex-direction:column;gap:8px">
-      <button id="fit-btn" title="Show all vehicles" style="width:38px;height:38px;border-radius:12px;border:1px solid rgba(226,232,240,.95);background:rgba(255,255,255,.96);box-shadow:0 6px 18px rgba(15,23,42,.14);font-size:1.05rem;cursor:pointer;line-height:1">⤢</button>
+      <button id="fit-btn" data-i18n-title="map.fit_title" title="Show all vehicles" style="width:38px;height:38px;border-radius:12px;border:1px solid rgba(226,232,240,.95);background:rgba(255,255,255,.96);box-shadow:0 6px 18px rgba(15,23,42,.14);font-size:1.05rem;cursor:pointer;line-height:1">⤢</button>
     </div>
 
     <div class="map-overlay" id="vehicle-bar">
-      <button class="vbar-close" id="vbar-close" title="Close">×</button>
+      <button class="vbar-close" id="vbar-close" data-i18n-title="map.vclose" data-i18n-aria="map.vclose" title="Close" aria-label="Close">×</button>
       <div class="vbar-title">
         <span class="vname" id="v-name">—</span>
         <span class="vsub" id="v-imei">—</span>
       </div>
       <div class="vbar-fields">
-        <div class="addr"><label>Address</label><span id="v-addr" title="">–</span></div>
-        <div><label>Fix time</label><span id="v-time">–</span></div>
-        <div><label>Odometer</label><span id="v-odo">–</span></div>
-        <div><label>Speed</label><span id="v-speed">–</span></div>
-        <div><label>Fuel</label><span id="v-fuel">–</span></div>
-        <div><label>Power</label><span id="v-volt">–</span></div>
-        <div><label>Ignition</label><span id="v-ign">–</span></div>
-        <div><label>RPM</label><span id="v-rpm" title="Engine RPM (ESP32 CAN)">–</span></div>
-        <div><label>Coolant</label><span id="v-clt" title="Coolant temp (ESP32 CAN)">–</span></div>
-        <div><label>Throttle</label><span id="v-tps" title="Throttle position (ESP32 CAN)">–</span></div>
-        <div><label>H-Brake</label><span id="v-hb" title="Parking brake (ESP32 CAN)">–</span></div>
-        <div><label>Brake</label><span id="v-brk" title="Foot brake (ESP32 CAN)">–</span></div>
-        <div><label>Doors</label><span id="v-doors" title="Doors (ESP32 CAN)">–</span></div>
-        <div><label>Lights</label><span id="v-lights" title="Lights / indicators (ESP32 CAN)">–</span></div>
+        <div class="addr"><label data-i18n="map.addr">Address</label><span id="v-addr" title="">–</span></div>
+        <div><label data-i18n="map.fixtime">Fix time</label><span id="v-time">–</span></div>
+        <div><label data-i18n="map.odo">Odometer</label><span id="v-odo">–</span></div>
+        <div><label data-i18n="map.speed">Speed</label><span id="v-speed">–</span></div>
+        <div><label data-i18n="map.fuel">Fuel</label><span id="v-fuel">–</span></div>
+        <div><label data-i18n="map.power">Power</label><span id="v-volt">–</span></div>
+        <div><label data-i18n="map.ign">Ignition</label><span id="v-ign">–</span></div>
+        <div><label data-i18n="map.rpm">RPM</label><span id="v-rpm" data-i18n-title="map.can.rpm_t" title="Engine RPM (ESP32 CAN)">–</span></div>
+        <div><label data-i18n="map.clt">Coolant</label><span id="v-clt" data-i18n-title="map.can.clt_t" title="Coolant temp (ESP32 CAN)">–</span></div>
+        <div><label data-i18n="map.tps">Throttle</label><span id="v-tps" data-i18n-title="map.can.tps_t" title="Throttle position (ESP32 CAN)">–</span></div>
+        <div><label data-i18n="map.hb">H-Brake</label><span id="v-hb" data-i18n-title="map.can.hb_t" title="Parking brake (ESP32 CAN)">–</span></div>
+        <div><label data-i18n="map.brk">Brake</label><span id="v-brk" data-i18n-title="map.can.brk_t" title="Foot brake (ESP32 CAN)">–</span></div>
+        <div><label data-i18n="map.doors">Doors</label><span id="v-doors" data-i18n-title="map.can.doors_t" title="Doors (ESP32 CAN)">–</span></div>
+        <div><label data-i18n="map.lights">Lights</label><span id="v-lights" data-i18n-title="map.can.lights_t" title="Lights / indicators (ESP32 CAN)">–</span></div>
       </div>
-      <button class="follow-btn on" id="follow-btn">Following</button>
+      <button class="follow-btn on" id="follow-btn" data-i18n="map.following">Following</button>
     </div>
     </div>
 
   <div id="fleet-panel">
     <div class="tabs">
-      <div class="tab active" data-tab="devices">Devices <span class="count" id="dev-count">0</span></div>
-      <div class="tab" data-tab="activity">Activity <span class="count" id="act-count">0</span></div>
+      <div class="tab active" data-tab="devices"><span data-i18n="map.tab_devices">Devices</span> <span class="count" id="dev-count">0</span></div>
+      <div class="tab" data-tab="activity"><span data-i18n="map.tab_activity">Activity</span> <span class="count" id="act-count">0</span></div>
     </div>
 
     <div class="panel active" id="panel-devices">
-      <div class="search-wrap"><input id="search" type="search" name="device-search" autocomplete="off" autocapitalize="off" spellcheck="false" readonly onfocus="this.removeAttribute('readonly')" placeholder="Search IMEI…" /></div>
-      <div id="device-list"><div class="empty-state">Loading devices…</div></div>
+      <div class="search-wrap"><input id="search" type="search" name="device-search" autocomplete="off" autocapitalize="off" spellcheck="false" readonly onfocus="this.removeAttribute('readonly')" placeholder="Search IMEI…" data-i18n-ph="map.search" /></div>
+      <div id="device-list"><div class="empty-state" data-i18n="map.loading_devices">Loading devices…</div></div>
     </div>
 
     <div class="panel" id="panel-activity">
-      <div id="activity-list"><div class="empty-state">Loading activity…</div></div>
+      <div id="activity-list"><div class="empty-state" data-i18n="map.loading_activity">Loading activity…</div></div>
     </div>
   </div>
 </div>
@@ -277,7 +279,7 @@ async function initMap() {
 
 function initOsmMap() {
   if (!window.L || !window.TPMaps) {
-    showToast('Free maps failed to load (/leaflet.js). Check your connection and reload.');
+    showToast(TPLang.t('map.err_freemaps'));
     mapReadyResolve(false);
     return;
   }
@@ -301,7 +303,7 @@ async function initGMap() {
     const data = await res.json().catch(() => ({}));
     const key = (data.google_maps_api_key || '').trim();
     if (!key) {
-      showToast('Google Maps API key is not set — an admin must add it in Settings → Maps');
+      showToast(TPLang.t('map.err_nokey'));
       mapReadyResolve(false);
       return;
     }
@@ -400,15 +402,16 @@ function deviceLabel(imei) {
 }
 
 function timeAgo(dateOrMs) {
+  const T = (k, v) => window.TPLang ? window.TPLang.t(k, v) : k;
   const d = typeof dateOrMs === 'number' ? new Date(dateOrMs) : dateOrMs;
   const s = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
-  if (s < 5) return 'just now';
-  if (s < 60) return `${s}s ago`;
+  if (s < 5) return T('map.just_now');
+  if (s < 60) return T('map.s_ago', { n: s });
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
+  if (m < 60) return T('map.m_ago', { n: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
+  if (h < 24) return T('map.h_ago', { n: h });
+  return T('map.d_ago', { n: Math.floor(h / 24) });
 }
 
 function parseUtc(s) {
@@ -699,7 +702,7 @@ function renderDeviceList() {
   els.devCount.textContent = Object.keys(devicesData).length;
 
   if (!list.length) {
-    els.deviceList.innerHTML = '<div class="empty-state">No devices yet.<br/>Connect a tracker to port 8082.</div>';
+    els.deviceList.innerHTML = `<div class="empty-state">${TPLang.t('map.no_devices')}</div>`;
     return;
   }
 
@@ -709,7 +712,7 @@ function renderDeviceList() {
     const speed = p ? p.speed : null;
     const speedClass = speed === null ? 'zero' : (speed > 80 ? 'fast' : (speed === 0 ? 'zero' : ''));
     const neverSeen = !p || !d.last_seen || d.last_seen.startsWith('1970-01-01');
-    const lastSeen = neverSeen ? 'Never connected' : timeAgo(parseUtc(d.last_seen));
+    const lastSeen = neverSeen ? TPLang.t('map.never') : timeAgo(parseUtc(d.last_seen));
     const label = d.name ? d.name : d.imei;
 
     const card = document.createElement('div');
@@ -722,8 +725,8 @@ function renderDeviceList() {
       </div>
       ${d.name ? `<div class="dev-sub">${escapeHtml(d.imei)}</div>` : ''}
       <div class="dev-bottom">
-        <span class="${d.online ? 'online-text' : 'offline-text'}">${d.online ? '● Online' : '○ Offline'}</span>
-        <span>${lastSeen}${p ? ' • ' + p.satellites + ' sats' : ''}</span>
+        <span class="${d.online ? 'online-text' : 'offline-text'}">${d.online ? '● ' + TPLang.t('map.online') : '○ ' + TPLang.t('map.offline')}</span>
+        <span>${lastSeen}${p ? ' • ' + p.satellites + ' ' + TPLang.t('map.sats_unit') : ''}</span>
       </div>
     `;
     card.addEventListener('click', () => selectDevice(d.imei));
@@ -757,7 +760,7 @@ function selectDevice(imei) {
       if (pos) mSetCenterZoom(pos, 15);
     }
   } else {
-    showToast(label !== imei ? `${label} (${imei}) has not reported a position yet` : `${imei} has not reported a position yet`);
+    showToast(label !== imei ? TPLang.t('map.no_position_named', { label, imei }) : TPLang.t('map.no_position_anon', { imei }));
   }
   renderDeviceList();
 }
@@ -803,27 +806,27 @@ function fmtDoors(pos) {
   const d = pos && pos.can && pos.can.doors;
   if (!d) return '–';
   const open = [];
-  if (d.drv) open.push('Drv');
-  if (d.pas) open.push('Pas');
-  if (d.slider) open.push('Sld');
-  if (d.rear) open.push('Rear');
-  return open.length ? open.join('/') : 'Shut';
+  if (d.drv) open.push(TPLang.t('map.d_drv'));
+  if (d.pas) open.push(TPLang.t('map.d_pas'));
+  if (d.slider) open.push(TPLang.t('map.d_sld'));
+  if (d.rear) open.push(TPLang.t('map.d_rear'));
+  return open.length ? open.join('/') : TPLang.t('map.doors_shut');
 }
 
 function fmtLights(pos) {
   const c = pos && pos.can;
   if (!c) return '–';
   const t = [];
-  if (c.hazard) t.push('HAZ');
+  if (c.hazard) t.push(TPLang.t('map.li_haz'));
   else {
     if (c.turn_left) t.push('L');
     if (c.turn_right) t.push('R');
   }
-  if (c.high_beam) t.push('High');
-  else if (c.low_beam) t.push('Low');
-  if (c.fog_rear) t.push('Fog');
+  if (c.high_beam) t.push(TPLang.t('map.li_high'));
+  else if (c.low_beam) t.push(TPLang.t('map.li_low'));
+  if (c.fog_rear) t.push(TPLang.t('map.li_fog'));
   if (c.eco_mode) t.push('ECO');
-  return t.length ? t.join(' ') : 'Off';
+  return t.length ? t.join(' ') : TPLang.t('map.li_off');
 }
 
 // Reverse-geocoded address cache (rounded coords -> label). Falls back to
@@ -869,10 +872,10 @@ function updateVehicleBar(pos) {
   // Odometer: AVL first, ESP32 CAN fallback.
   if (pos.odometer_m !== null && pos.odometer_m !== undefined) {
     els.vOdo.textContent = fmtOdo(pos.odometer_m);
-    els.vOdo.title = 'Odometer (Teltonika AVL)';
+    els.vOdo.title = TPLang.t('map.can.odo_src_avl');
   } else if (pos.odo_can_km !== null && pos.odo_can_km !== undefined) {
     els.vOdo.textContent = `${pos.odo_can_km.toFixed(1)} km`;
-    els.vOdo.title = 'Odometer (ESP32 CAN fallback)';
+    els.vOdo.title = TPLang.t('map.can.odo_src_can');
   } else {
     els.vOdo.textContent = '–';
     els.vOdo.title = '';
@@ -883,10 +886,10 @@ function updateVehicleBar(pos) {
     ? pos.can.fuel_can_raw : null;
   if (pos.fuel_level !== null && pos.fuel_level !== undefined) {
     els.vFuel.textContent = `${pos.fuel_level} L`;
-    els.vFuel.title = 'Fuel (Teltonika AVL)';
+    els.vFuel.title = TPLang.t('map.can.fuel_src_avl');
   } else if (fuelCan !== null) {
     els.vFuel.textContent = `${fuelCan}`;
-    els.vFuel.title = 'Fuel (ESP32 CAN, raw units — scale unproven, see SIGNALS.md)';
+    els.vFuel.title = TPLang.t('map.can.fuel_src_can');
   } else {
     els.vFuel.textContent = '–';
     els.vFuel.title = '';
@@ -905,7 +908,7 @@ function updateVehicleBar(pos) {
 
 function setFollow(on) {
   followMode = on;
-  els.followBtn.textContent = on ? 'Following' : 'Follow';
+  els.followBtn.textContent = on ? TPLang.t('map.following') : TPLang.t('map.follow');
   els.followBtn.classList.toggle('on', on);
 }
 els.followBtn.addEventListener('click', () => setFollow(!followMode));
@@ -1037,7 +1040,7 @@ function activityHtml(evt) {
 function renderActivity() {
   els.actCount.textContent = activityItems.length;
   if (!activityItems.length) {
-    els.activityList.innerHTML = '<div class="empty-state">No activity yet.<br/>Alerts and device events will appear here.</div>';
+    els.activityList.innerHTML = `<div class="empty-state">${TPLang.t('map.no_activity')}</div>`;
     return;
   }
   els.activityList.innerHTML = '';
@@ -1078,13 +1081,13 @@ function connectWS() {
 
   ws.onopen = () => {
     els.wsPill.classList.add('connected');
-    els.wsText.textContent = 'Live';
-    showToast('Live stream connected');
+    els.wsText.textContent = TPLang.t('map.ws_live');
+    showToast(TPLang.t('map.live_ok'));
   };
 
   ws.onclose = () => {
     els.wsPill.classList.remove('connected');
-    els.wsText.textContent = 'Reconnecting…';
+    els.wsText.textContent = TPLang.t('map.ws_recon');
     setTimeout(connectWS, 2000);
   };
 
@@ -1117,14 +1120,14 @@ let heatOn = false;
 const heatBtn = document.getElementById('heat-btn');
 async function toggleHeat() {
   const activeMap = osmMode ? osmMap : map;
-  if (!activeMap) { showToast('Map is still loading…'); return; }
+  if (!activeMap) { showToast(TPLang.t('map.err_nomap')); return; }
   if (heatOn && heatCircles.length) {
     heatCircles.forEach(c => { if (c.setMap) c.setMap(null); else activeMap.removeLayer(c); });
     heatCircles = []; heatOn = false;
-    heatBtn.textContent = 'Speed heatmap: off';
+    heatBtn.textContent = TPLang.t('map.heat_off');
     return;
   }
-  heatBtn.textContent = 'Loading…';
+  heatBtn.textContent = TPLang.t('map.loading');
   try {
     const to = Date.now();
     const from = to - 7 * 86400000;
@@ -1136,7 +1139,7 @@ async function toggleHeat() {
     for (const c of cells.slice(0, 200)) {
       const intensity = c.count / maxCount;
       const radius = 80 + intensity * 320;
-      const html = `<b>${c.count} speeding points</b><br/>max ${c.max_speed_kmh} km/h · avg ${Number(c.avg_speed_kmh).toFixed(0)} km/h`;
+      const html = `<b>${TPLang.t('map.heat_pts', {n: c.count})}</b><br/>${TPLang.t('map.heat_maxavg', {mx: c.max_speed_kmh, av: Number(c.avg_speed_kmh).toFixed(0)})}`;
       if (osmMode) {
         const circle = L.circle([c.lat, c.lon], {
           radius,
@@ -1166,16 +1169,16 @@ async function toggleHeat() {
       }
     }
     heatOn = true;
-    heatBtn.textContent = `Speed heatmap: on (${cells.length} hotspots)`;
-    if (!cells.length) showToast('No speeding hotspots in the last 7 days');
+    heatBtn.textContent = TPLang.t('map.heat_on_n', { n: cells.length });
+    if (!cells.length) showToast(TPLang.t('map.err_noheat'));
     else if (heatCircles.length) {
       if (osmMode) activeMap.fitBounds(bounds, { padding: [60, 60] });
       else activeMap.fitBounds(bounds, 60);
     }
   } catch (e) {
     console.error(e);
-    heatBtn.textContent = 'Speed heatmap: off';
-    showToast('Could not load heatmap');
+    heatBtn.textContent = TPLang.t('map.heat_off');
+    showToast(TPLang.t('map.err_heatfail'));
   }
 }
 heatBtn.addEventListener('click', toggleHeat);
@@ -1195,6 +1198,15 @@ loadActivity();
 setInterval(loadStats, 15000);
 setInterval(loadDevices, 15000);
 setInterval(() => { if (selectedImei) renderDeviceList(); }, 10000);
+window.addEventListener('tp:lang', () => {
+  renderDeviceList();
+  renderActivity();
+  setFollow(followMode);
+  heatBtn.textContent = heatOn ? TPLang.t('map.heat_on') : TPLang.t('map.heat_off');
+  if (selectedImei && devicesData[selectedImei] && devicesData[selectedImei].latest) {
+    updateVehicleBar(devicesData[selectedImei].latest);
+  }
+});
 </script>
 <script src="/auth.js"></script>
 </body>

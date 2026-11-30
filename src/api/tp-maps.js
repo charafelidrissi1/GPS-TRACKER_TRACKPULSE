@@ -80,13 +80,20 @@
     };
   }
 
+  function satLabel(isSat) {
+    try {
+      if (window.TPLang) return isSat ? window.TPLang.t('cmn.sat_sat') : window.TPLang.t('cmn.map_sat');
+    } catch (e) { /* ignore */ }
+    return isSat ? 'Sat' : 'Map';
+  }
+
   function addSatToggle(map, layers) {
     var Ctl = window.L.Control.extend({
       options: { position: 'topright' },
       onAdd: function () {
         var div = window.L.DomUtil.create('div', 'tp-sat-toggle');
-        div.innerHTML = '<button type="button" data-tp-sat="map" class="on">Map</button>' +
-          '<button type="button" data-tp-sat="sat">Sat</button>';
+        div.innerHTML = '<button type="button" data-tp-sat="map" class="on">' + satLabel(false) + '</button>' +
+          '<button type="button" data-tp-sat="sat">' + satLabel(true) + '</button>';
         var btns = div.querySelectorAll('button');
         function paint() {
           var cur = map.__tpSat ? 'sat' : 'map';
@@ -113,6 +120,15 @@
           })(btns[i]);
         }
         paint();
+        if (window.TPLang && typeof window.TPLang.onChange === 'function') {
+          window.TPLang.onChange(function () {
+            for (var j = 0; j < btns.length; j++) {
+              var isSat = btns[j].getAttribute('data-tp-sat') === 'sat';
+              btns[j].textContent = satLabel(isSat);
+            }
+            paint();
+          });
+        }
         return div;
       },
     });

@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Sign in</title>
+<title data-i18n="login.title">TrackPulse — Sign in</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -122,43 +122,45 @@
   <div class="card">
     <aside class="brand-panel">
       <a class="brand" href="/" style="color:#fff;text-decoration:none"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo" style="width:26px;height:26px"><span id="brand-name" class="brand-name">TrackPulse</span></a>
-      <h1>Fleet visibility,<br>without the noise.</h1>
-      <p>Live positions, trip replay, geofences and telemetry — all in one clean dashboard.</p>
+      <h1><span data-i18n="login.tag1">Fleet visibility,</span><br><span data-i18n="login.tag2">without the noise.</span></h1>
+      <p data-i18n="login.tag3">Live positions, trip replay, geofences and telemetry — all in one clean dashboard.</p>
       <ul class="feature-list">
-        <li>Live tracking over WebSocket</li>
-        <li>Teltonika AVL telemetry</li>
-        <li>Google Maps dashboards + reports</li>
+        <li data-i18n="login.f1">Live tracking over WebSocket</li>
+        <li data-i18n="login.f2">Teltonika AVL telemetry</li>
+        <li data-i18n="login.f3">Google Maps dashboards + reports</li>
       </ul>
       <div class="brand-foot">Self-hosted · Rust + SQLite</div>
     </aside>
 
     <main class="form-panel">
       <div class="form-wrap">
-        <h2>Welcome back</h2>
-        <p class="sub">Sign in to your fleet dashboard.</p>
+        <h2 data-i18n="login.welcome">Welcome back</h2>
+        <p class="sub" data-i18n="login.sub">Sign in to your fleet dashboard.</p>
         <div class="error" id="error"></div>
 
         <form id="login-form" autocomplete="on">
           <div class="field">
-            <label for="username">Username</label>
+            <label for="username" data-i18n="auth.username">Username</label>
             <input id="username" name="username" type="text" autocomplete="username" autofocus required />
           </div>
           <div class="field">
-            <label for="password">Password</label>
+            <label for="password" data-i18n="auth.password">Password</label>
             <div class="pass-wrap">
               <input id="password" name="password" type="password" autocomplete="current-password" required />
-              <button class="pass-toggle" id="toggle" type="button">Show</button>
+              <button class="pass-toggle" id="toggle" type="button" data-i18n="auth.show">Show</button>
             </div>
           </div>
-          <button class="submit" id="submit" type="submit">Sign in</button>
+          <button class="submit" id="submit" type="submit" data-i18n="login.signin">Sign in</button>
         </form>
 
-        <div class="secure">Protected by <b>Argon2</b> password hashing and HTTP-only sessions.</div>
+        <div class="secure"><span data-i18n="auth.protected_by">Protected by</span> <b>Argon2</b> <span data-i18n="login.prot2">password hashing and HTTP-only sessions.</span></div>
       </div>
     </main>
   </div>
 
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 <script>
   const API = "";
   const form = document.getElementById('login-form');
@@ -176,7 +178,7 @@
   toggle.addEventListener('click', () => {
     const hidden = password.type === 'password';
     password.type = hidden ? 'text' : 'password';
-    toggle.textContent = hidden ? 'Hide' : 'Show';
+    toggle.textContent = hidden ? TPLang.t('auth.hide') : TPLang.t('auth.show');
     password.focus();
   });
 
@@ -184,12 +186,12 @@
     event.preventDefault();
     errorEl.classList.remove('show');
     if (!username.value.trim() || !password.value) {
-      showError('Enter your username and password.');
+      showError(TPLang.t('login.err_empty'));
       return;
     }
 
     submit.disabled = true;
-    submit.textContent = 'Signing in…';
+    submit.textContent = TPLang.t('login.submit_busy');
     try {
       const res = await fetch(`${API}/api/auth/login`, {
         method: 'POST',
@@ -198,15 +200,15 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showError(data.error || 'Sign in failed. Please try again.');
+        showError(data.error || TPLang.t('login.err_failed'));
         return;
       }
       window.location.href = '/map';
     } catch (_) {
-      showError('Could not reach the server. Check your connection.');
+      showError(TPLang.t('login.err_reach'));
     } finally {
       submit.disabled = false;
-      submit.textContent = 'Sign in';
+      submit.textContent = TPLang.t('login.signin');
     }
   });
 
@@ -217,10 +219,14 @@
       const data = await res.json();
       if (data.platform_name) {
         document.getElementById('brand-name').textContent = data.platform_name;
-        document.title = `${data.platform_name} — Sign in`;
+        document.title = `${data.platform_name} — ${TPLang.t('login.signin')}`;
       }
     } catch (_) { /* ignore */ }
   })();
+  window.addEventListener('tp:lang', () => {
+    submit.textContent = submit.disabled ? TPLang.t('login.submit_busy') : TPLang.t('login.signin');
+    toggle.textContent = password.type === 'password' ? TPLang.t('auth.show') : TPLang.t('auth.hide');
+  });
 </script>
 </body>
 </html>

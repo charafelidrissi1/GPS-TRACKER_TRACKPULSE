@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Devices</title>
+<title data-i18n="dev.title">TrackPulse — Devices</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -116,20 +116,22 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 </head>
 <body>
 <div class="topbar">
   <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav">
-    <a href="/map.html">Dashboard</a>
-    <a href="/reports">Fleet Reports</a>
-    <a href="/replay">Replay</a>
-    <a href="/tracks.html">Trip History</a>
-    <a href="/geofences.html">Geofences</a>
-    <a href="/events.html">Events</a>
-    <a href="/devices" class="active">Devices</a>
-    <a href="/settings">Settings</a>
-    <a href="/users">Users</a>
+    <a href="/map.html" data-i18n="nav.dashboard">Dashboard</a>
+    <a href="/reports" data-i18n="nav.reports">Fleet Reports</a>
+    <a href="/replay" data-i18n="nav.replay">Replay</a>
+    <a href="/tracks.html" data-i18n="nav.tracks">Trip History</a>
+    <a href="/geofences.html" data-i18n="nav.geofences">Geofences</a>
+    <a href="/events.html" data-i18n="nav.events">Events</a>
+    <a href="/devices" class="active" data-i18n="nav.devices">Devices</a>
+    <a href="/settings" data-i18n="nav.settings">Settings</a>
+    <a href="/users" data-i18n="nav.users">Users</a>
   </div>
   <div class="topbar-right"></div>
 </div>
@@ -137,25 +139,24 @@
 <main>
   <div class="page-head">
     <div>
-      <h1>Devices</h1>
-      <div class="sub">Register trackers and name the vehicles they belong to</div>
+      <h1 data-i18n="dev.h1">Devices</h1>
+      <div class="sub" data-i18n="dev.sub">Register trackers and name the vehicles they belong to</div>
     </div>
     <div class="spacer"></div>
-    <button class="btn" id="new-device">+ Add device</button>
+    <button class="btn" id="new-device" data-i18n="dev.add">+ Add device</button>
   </div>
 
   <div class="summary">
-    <div class="stat"><div class="label">Total devices</div><div class="value blue" id="stat-total">–</div></div>
-    <div class="stat"><div class="label">Online</div><div class="value green" id="stat-online">–</div></div>
-    <div class="stat"><div class="label">Offline</div><div class="value amber" id="stat-offline">–</div></div>
-    <div class="stat"><div class="label">Awaiting first packet</div><div class="value" id="stat-pending">–</div></div>
+    <div class="stat"><div class="label" data-i18n="dev.stat_total">Total devices</div><div class="value blue" id="stat-total">–</div></div>
+    <div class="stat"><div class="label" data-i18n="dev.stat_online">Online</div><div class="value green" id="stat-online">–</div></div>
+    <div class="stat"><div class="label" data-i18n="dev.stat_offline">Offline</div><div class="value amber" id="stat-offline">–</div></div>
+    <div class="stat"><div class="label" data-i18n="dev.stat_pending">Awaiting first packet</div><div class="value" id="stat-pending">–</div></div>
   </div>
 
   <div class="hint-banner">
     <span class="ic">i</span>
     <div>
-      <b>Pre-register a tracker.</b> Add the 15-digit IMEI printed on the Teltonika device and a vehicle name.
-      The device appears as offline until it sends its first packet to the TCP port; the name is kept when it connects.
+      <b data-i18n="dev.banner">Pre-register a tracker.</b> <span data-i18n="dev.banner_d">Add the 15-digit IMEI printed on the Teltonika device and a vehicle name. The device appears as offline until it sends its first packet to the TCP port; the name is kept when it connects.</span>
     </div>
   </div>
 
@@ -163,16 +164,16 @@
     <table>
       <thead>
         <tr>
-          <th>Vehicle</th>
-          <th>IMEI</th>
-          <th>Status</th>
-          <th>Last seen</th>
-          <th>Latest position</th>
-          <th style="text-align:right">Actions</th>
+          <th data-i18n="dev.th_vehicle">Vehicle</th>
+          <th data-i18n="dev.th_imei">IMEI</th>
+          <th data-i18n="dev.th_status">Status</th>
+          <th data-i18n="dev.th_last">Last seen</th>
+          <th data-i18n="dev.th_latest">Latest position</th>
+          <th style="text-align:right" data-i18n="dev.th_actions">Actions</th>
         </tr>
       </thead>
       <tbody id="devices-body">
-        <tr><td colspan="6"><div class="empty-state">Loading devices…</div></td></tr>
+        <tr><td colspan="6"><div class="empty-state" data-i18n="dev.loading">Loading devices…</div></td></tr>
       </tbody>
     </table>
   </div>
@@ -180,23 +181,23 @@
 
 <div class="modal-backdrop" id="modal-backdrop">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <h3 id="modal-title">Add device</h3>
-    <p class="sub" id="modal-sub">Register an IMEI so it is recognised before it connects.</p>
+    <h3 id="modal-title" data-i18n="dev.modal_add">Add device</h3>
+    <p class="sub" id="modal-sub" data-i18n="dev.modal_add_d">Register an IMEI so it is recognised before it connects.</p>
     <div class="modal-error" id="modal-error"></div>
     <form id="modal-form" autocomplete="off">
       <div class="field" id="imei-field">
-        <label for="m-imei">IMEI</label>
-        <input id="m-imei" type="text" inputmode="numeric" maxlength="15" placeholder="15 digits, e.g. 356913032041875" />
-        <span class="hint">Exactly 15 digits. Find it on the tracker label or in its configuration.</span>
+        <label for="m-imei" data-i18n="dev.f_imei">IMEI</label>
+        <input id="m-imei" type="text" inputmode="numeric" maxlength="15" data-i18n-ph="dev.f_imei_ph" placeholder="15 digits, e.g. 356913032041875" />
+        <span class="hint" data-i18n="dev.f_imei_hint">Exactly 15 digits. Find it on the tracker label or in its configuration.</span>
       </div>
       <div class="field">
-        <label for="m-name">Vehicle name</label>
-        <input id="m-name" type="text" maxlength="60" placeholder="e.g. Delivery van 01" />
-        <span class="hint">Shown on the dashboard, reports, replay and events.</span>
+        <label for="m-name" data-i18n="dev.f_name">Vehicle name</label>
+        <input id="m-name" type="text" maxlength="60" data-i18n-ph="dev.f_name_ph" placeholder="e.g. Delivery van 01" />
+        <span class="hint" data-i18n="dev.f_name_hint">Shown on the dashboard, reports, replay and events.</span>
       </div>
       <div class="modal-actions">
-        <button class="btn secondary" type="button" id="modal-cancel">Cancel</button>
-        <button class="btn" type="submit" id="modal-save">Add device</button>
+        <button class="btn secondary" type="button" id="modal-cancel" data-i18n="dev.modal_cancel">Cancel</button>
+        <button class="btn" type="submit" id="modal-save" data-i18n="dev.modal_save_add">Add device</button>
       </div>
     </form>
   </div>
@@ -229,7 +230,8 @@ function formatDate(value) {
   if (!value || value.startsWith('1970-01-01')) return '—';
   const date = new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, {
+  const loc = (window.TPLang && TPLang.dateLocale) ? TPLang.dateLocale() : undefined;
+  return date.toLocaleString(loc, {
     year: 'numeric', month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit',
   });
@@ -241,7 +243,7 @@ function formatCoords(latest) {
 }
 
 function labelFor(device) {
-  return device.name && device.name.trim() ? device.name : 'Unnamed device';
+  return device.name && device.name.trim() ? device.name : TPLang.t('dev.unamed');
 }
 
 function showModalError(message) {
@@ -256,16 +258,16 @@ function openModal(nextMode, device) {
   modalForm.reset();
 
   if (mode === 'create') {
-    modalTitle.textContent = 'Add device';
-    modalSub.textContent = 'Register an IMEI so it is recognised before it connects.';
-    modalSave.textContent = 'Add device';
+    modalTitle.textContent = TPLang.t('dev.modal_add');
+    modalSub.textContent = TPLang.t('dev.modal_add_d');
+    modalSave.textContent = TPLang.t('dev.modal_save_add');
     imeiField.style.display = '';
     imeiInput.disabled = false;
     nameInput.value = '';
   } else {
-    modalTitle.textContent = 'Rename vehicle';
-    modalSub.textContent = `Update the name shown for ${device.imei}.`;
-    modalSave.textContent = 'Save name';
+    modalTitle.textContent = TPLang.t('dev.modal_rename');
+    modalSub.textContent = TPLang.t('dev.modal_rename_d', { imei: device.imei });
+    modalSave.textContent = TPLang.t('dev.modal_save_name');
     imeiField.style.display = 'none';
     nameInput.value = device.name || '';
   }
@@ -306,15 +308,15 @@ function render() {
   document.getElementById('stat-pending').textContent = pending.length;
 
   if (!devices.length) {
-    devicesBody.innerHTML = '<tr><td colspan="6"><div class="empty-state">No devices registered yet.<br/>Use <b>Add device</b> to register your first tracker.</div></td></tr>';
+    devicesBody.innerHTML = `<tr><td colspan="6"><div class="empty-state">${TPLang.t('dev.empty')}<br/>${TPLang.t('dev.empty_cta')}</div></td></tr>`;
     return;
   }
 
   devicesBody.innerHTML = devices.map((device) => {
     const name = labelFor(device);
     const initial = escapeHtml((device.name || '?').slice(0, 1));
-    const pendingTag = !device.latest ? '<span class="pending-tag">Pending</span>' : '';
-    const lastSeen = device.latest ? formatDate(device.last_seen) : 'Never connected';
+    const pendingTag = !device.latest ? `<span class="pending-tag">${TPLang.t('dev.pending')}</span>` : '';
+    const lastSeen = device.latest ? formatDate(device.last_seen) : TPLang.t('dev.never');
     const coords = formatCoords(device.latest);
 
     return `
@@ -328,15 +330,15 @@ function render() {
         <td><span class="imei">${escapeHtml(device.imei)}</span></td>
         <td>
           <span class="status-pill ${device.online ? 'active' : 'offline'}">
-            <span class="dot"></span>${device.online ? 'Online' : 'Offline'}
+            <span class="dot"></span>${device.online ? TPLang.t('dev.online') : TPLang.t('dev.offline')}
           </span>
         </td>
         <td><span class="muted">${lastSeen}</span></td>
         <td><span class="muted">${coords}</span></td>
         <td>
           <div class="actions">
-            <button class="btn secondary small" data-action="rename" data-imei="${escapeHtml(device.imei)}">Rename</button>
-            <button class="btn danger small" data-action="delete" data-imei="${escapeHtml(device.imei)}">Delete</button>
+            <button class="btn secondary small" data-action="rename" data-imei="${escapeHtml(device.imei)}">${TPLang.t('dev.rename')}</button>
+            <button class="btn danger small" data-action="delete" data-imei="${escapeHtml(device.imei)}">${TPLang.t('dev.delete')}</button>
           </div>
         </td>
       </tr>`;
@@ -356,12 +358,12 @@ devicesBody.addEventListener('click', async (event) => {
   }
 
   const name = labelFor(device);
-  if (!window.confirm(`Delete "${name}" (${device.imei})?\n\nThis also permanently removes its positions and events.`)) return;
+  if (!window.confirm(TPLang.t('dev.confirm_delete', { name, imei: device.imei }))) return;
 
   try {
     button.disabled = true;
     await api(`/api/devices/${encodeURIComponent(device.imei)}`, { method: 'DELETE' });
-    if (window.tpToast) window.tpToast(`Deleted ${name}`);
+    if (window.tpToast) window.tpToast(TPLang.t('dev.toast_deleted', { name }));
     await load();
   } catch (err) {
     if (window.tpToast) window.tpToast(err.message);
@@ -384,15 +386,15 @@ modalForm.addEventListener('submit', async (event) => {
   modalError.classList.remove('show');
 
   const name = nameInput.value.trim();
-  if (!name) return showModalError('Enter a vehicle name.');
-  if (name.length > 60) return showModalError('Vehicle name must be at most 60 characters.');
+  if (!name) return showModalError(TPLang.t('dev.err_name'));
+  if (name.length > 60) return showModalError(TPLang.t('dev.err_name_len'));
 
   modalSave.disabled = true;
   try {
     if (mode === 'create') {
       const imei = imeiInput.value.trim();
       if (!/^\d{15}$/.test(imei)) {
-        showModalError('IMEI must be exactly 15 digits.');
+        showModalError(TPLang.t('dev.err_imei'));
         return;
       }
       await api('/api/devices', {
@@ -400,14 +402,14 @@ modalForm.addEventListener('submit', async (event) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imei, name }),
       });
-      if (window.tpToast) window.tpToast(`Added ${name}`);
+      if (window.tpToast) window.tpToast(TPLang.t('dev.toast_added', { name }));
     } else {
       await api(`/api/devices/${encodeURIComponent(renameTarget.imei)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
       });
-      if (window.tpToast) window.tpToast(`Renamed to ${name}`);
+      if (window.tpToast) window.tpToast(TPLang.t('dev.toast_renamed', { name }));
     }
     closeModal();
     await load();
@@ -419,6 +421,7 @@ modalForm.addEventListener('submit', async (event) => {
 });
 
 load();
+window.addEventListener('tp:lang', () => { render(); });
 </script>
 </body>
 </html>

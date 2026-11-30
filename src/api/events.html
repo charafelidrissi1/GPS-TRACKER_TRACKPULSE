@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Events & Alerts</title>
+<title data-i18n="ev.title">TrackPulse — Events &amp; Alerts</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -65,42 +65,44 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 </head>
 <body>
 <div class="topbar">
   <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav">
-    <a href="/map.html">Dashboard</a>
-    <a href="/reports">Fleet Reports</a>
-    <a href="/replay">Replay</a>
-    <a href="/tracks.html">Trip History</a>
-    <a href="/geofences.html">Geofences</a>
-    <a href="/events.html" class="active">Events</a>
+    <a href="/map.html" data-i18n="nav.dashboard">Dashboard</a>
+    <a href="/reports" data-i18n="nav.reports">Fleet Reports</a>
+    <a href="/replay" data-i18n="nav.replay">Replay</a>
+    <a href="/tracks.html" data-i18n="nav.tracks">Trip History</a>
+    <a href="/geofences.html" data-i18n="nav.geofences">Geofences</a>
+    <a href="/events.html" class="active" data-i18n="nav.events">Events</a>
   </div>
   <div class="topbar-right"></div>
 </div>
 <main>
   <div class="controls">
-    <label>Device</label>
-    <select id="imei"><option value="">All devices</option></select>
-    <label>Limit</label>
+    <label data-i18n="ev.device">Device</label>
+    <select id="imei"><option value="" data-i18n="ev.all">All devices</option></select>
+    <label data-i18n="ev.limit">Limit</label>
     <select id="limit"><option value="50">50</option><option value="100">100</option><option value="500">500</option></select>
-    <button id="load">Refresh</button>
+    <button id="load" data-i18n="ev.refresh">Refresh</button>
   </div>
   <div class="table-wrap">
   <table>
     <thead>
       <tr>
-        <th>Time</th>
-        <th>Device</th>
-        <th>Type</th>
-        <th>Message</th>
+        <th data-i18n="ev.th_time">Time</th>
+        <th data-i18n="ev.th_device">Device</th>
+        <th data-i18n="ev.th_type">Type</th>
+        <th data-i18n="ev.th_msg">Message</th>
       </tr>
     </thead>
     <tbody id="tbody"></tbody>
   </table>
   </div>
-  <div id="empty" class="empty">Loading events…</div>
+  <div id="empty" class="empty" data-i18n="ev.loading">Loading events…</div>
 </main>
 
 <script>
@@ -122,7 +124,7 @@ async function loadDevices() {
   try {
     const res = await fetch(`${API_BASE}/api/devices`);
     const data = await res.json();
-    imeiSel.innerHTML = '<option value="">All devices</option>';
+    imeiSel.innerHTML = `<option value="">${TPLang.t('ev.all')}</option>`;
     for (const d of data.devices) {
       deviceNames[d.imei] = d.name || '';
       const opt = document.createElement('option');
@@ -155,7 +157,7 @@ async function loadEvents() {
     ? `${API_BASE}/api/events?imei=${encodeURIComponent(imei)}&limit=${limit}`
     : `${API_BASE}/api/events?limit=${limit}`;
 
-  loadBtn.textContent = 'Loading…';
+  loadBtn.textContent = TPLang.t('cmn.loading');
   loadBtn.disabled = true;
 
   try {
@@ -168,7 +170,8 @@ async function loadEvents() {
 
     if (!events.length) {
       emptyEl.style.display = 'block';
-      emptyEl.textContent = 'No events found.';
+      emptyEl.dataset.key = 'ev.empty';
+      emptyEl.textContent = TPLang.t('ev.empty');
       return;
     }
 
@@ -189,9 +192,10 @@ async function loadEvents() {
   } catch (e) {
     console.error(e);
     emptyEl.style.display = 'block';
-    emptyEl.textContent = 'Failed to load events.';
+    emptyEl.dataset.key = 'ev.failed';
+    emptyEl.textContent = TPLang.t('ev.failed');
   } finally {
-    loadBtn.textContent = 'Refresh';
+    loadBtn.textContent = TPLang.t('ev.refresh');
     loadBtn.disabled = false;
   }
 }
@@ -199,6 +203,10 @@ async function loadEvents() {
 loadBtn.addEventListener('click', loadEvents);
 imeiSel.addEventListener('change', loadEvents);
 limitSel.addEventListener('change', loadEvents);
+window.addEventListener('tp:lang', () => {
+  loadBtn.textContent = loadBtn.disabled ? TPLang.t('cmn.loading') : TPLang.t('ev.refresh');
+  if (emptyEl.dataset.key && emptyEl.style.display !== 'none') emptyEl.textContent = TPLang.t(emptyEl.dataset.key);
+});
 
 loadDevices().then(loadEvents);
 </script>

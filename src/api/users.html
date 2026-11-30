@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Users</title>
+<title data-i18n="usr.title">TrackPulse — Users</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -115,20 +115,22 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 </head>
 <body>
 <div class="topbar">
   <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav">
-    <a href="/map.html">Dashboard</a>
-    <a href="/reports">Fleet Reports</a>
-    <a href="/replay">Replay</a>
-    <a href="/tracks.html">Trip History</a>
-    <a href="/geofences.html">Geofences</a>
-    <a href="/events.html">Events</a>
-    <a href="/devices">Devices</a>
-    <a href="/settings">Settings</a>
-    <a href="/users" class="active">Users</a>
+    <a href="/map.html" data-i18n="nav.dashboard">Dashboard</a>
+    <a href="/reports" data-i18n="nav.reports">Fleet Reports</a>
+    <a href="/replay" data-i18n="nav.replay">Replay</a>
+    <a href="/tracks.html" data-i18n="nav.tracks">Trip History</a>
+    <a href="/geofences.html" data-i18n="nav.geofences">Geofences</a>
+    <a href="/events.html" data-i18n="nav.events">Events</a>
+    <a href="/devices" data-i18n="nav.devices">Devices</a>
+    <a href="/settings" data-i18n="nav.settings">Settings</a>
+    <a href="/users" class="active" data-i18n="nav.users">Users</a>
   </div>
   <div class="topbar-right"></div>
 </div>
@@ -136,35 +138,35 @@
 <main>
   <div class="page-head">
     <div>
-      <h1>Users</h1>
-      <div class="sub">Accounts that can sign in. Viewers only see their assigned devices.</div>
+      <h1 data-i18n="usr.h1">Users</h1>
+      <div class="sub" data-i18n="usr.sub">Accounts that can sign in. Viewers only see their assigned devices.</div>
     </div>
     <div class="spacer"></div>
-    <button class="btn" id="new-user">+ New user</button>
+    <button class="btn" id="new-user" data-i18n="usr.new">+ New user</button>
   </div>
 
   <div class="summary">
-    <div class="stat"><div class="label">Total users</div><div class="value blue" id="stat-total">–</div></div>
-    <div class="stat"><div class="label">Administrators</div><div class="value" id="stat-admins">–</div></div>
-    <div class="stat"><div class="label">Viewers</div><div class="value amber" id="stat-viewers">–</div></div>
-    <div class="stat"><div class="label">Active</div><div class="value green" id="stat-active">–</div></div>
+    <div class="stat"><div class="label" data-i18n="usr.stat_total">Total users</div><div class="value blue" id="stat-total">–</div></div>
+    <div class="stat"><div class="label" data-i18n="usr.stat_admins">Administrators</div><div class="value" id="stat-admins">–</div></div>
+    <div class="stat"><div class="label" data-i18n="usr.stat_viewers">Viewers</div><div class="value amber" id="stat-viewers">–</div></div>
+    <div class="stat"><div class="label" data-i18n="usr.stat_active">Active</div><div class="value green" id="stat-active">–</div></div>
   </div>
 
   <div class="table-wrap">
     <table>
       <thead>
         <tr>
-          <th>User</th>
-          <th>Role</th>
-          <th>Devices</th>
-          <th>Status</th>
-          <th>Created</th>
-          <th>Last sign-in</th>
-          <th style="text-align:right">Actions</th>
+          <th data-i18n="usr.th_user">User</th>
+          <th data-i18n="usr.th_role">Role</th>
+          <th data-i18n="usr.th_devices">Devices</th>
+          <th data-i18n="usr.th_status">Status</th>
+          <th data-i18n="usr.th_created">Created</th>
+          <th data-i18n="usr.th_last">Last sign-in</th>
+          <th style="text-align:right" data-i18n="usr.th_actions">Actions</th>
         </tr>
       </thead>
       <tbody id="users-body">
-        <tr><td colspan="7"><div class="empty-state">Loading users…</div></td></tr>
+        <tr><td colspan="7"><div class="empty-state" data-i18n="usr.loading">Loading users…</div></td></tr>
       </tbody>
     </table>
   </div>
@@ -172,41 +174,41 @@
 
 <div class="modal-backdrop" id="devices-backdrop">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="devices-title" style="max-width:520px">
-    <h3 id="devices-title">Assign devices</h3>
-    <p class="sub" id="devices-sub">Viewers only see devices assigned to them. New devices must be assigned explicitly.</p>
+    <h3 id="devices-title" data-i18n="usr.assign_title">Assign devices</h3>
+    <p class="sub" id="devices-sub" data-i18n="usr.assign_sub">Viewers only see devices assigned to them. New devices must be assigned explicitly.</p>
     <div class="modal-error" id="devices-error"></div>
     <div id="devices-list" style="max-height:320px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:12px"></div>
     <div class="modal-actions">
-      <button class="btn secondary" type="button" id="devices-cancel">Cancel</button>
-      <button class="btn" type="button" id="devices-save">Save assignments</button>
+      <button class="btn secondary" type="button" id="devices-cancel" data-i18n="usr.assign_cancel">Cancel</button>
+      <button class="btn" type="button" id="devices-save" data-i18n="usr.assign_save">Save assignments</button>
     </div>
   </div>
 </div>
 
 <div class="modal-backdrop" id="modal-backdrop">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <h3 id="modal-title">New user</h3>
-    <p class="sub" id="modal-sub">Create an account and choose what it can do.</p>
+    <h3 id="modal-title" data-i18n="usr.modal_new">New user</h3>
+    <p class="sub" id="modal-sub" data-i18n="usr.modal_new_d">Create an account and choose what it can do.</p>
     <div class="modal-error" id="modal-error"></div>
     <form id="modal-form" autocomplete="off">
       <div class="field" id="username-field">
-        <label for="m-username">Username</label>
-        <input id="m-username" type="text" autocomplete="off" placeholder="e.g. jane.doe" />
+        <label for="m-username" data-i18n="usr.f_user">Username</label>
+        <input id="m-username" type="text" autocomplete="off" data-i18n-ph="usr.f_user_ph" placeholder="e.g. jane.doe" />
       </div>
       <div class="field">
-        <label for="m-password" id="password-label">Password</label>
-        <input id="m-password" type="password" autocomplete="new-password" placeholder="At least 8 characters" />
+        <label for="m-password" id="password-label" data-i18n="usr.f_pw">Password</label>
+        <input id="m-password" type="password" autocomplete="new-password" data-i18n-ph="usr.f_pw_ph" placeholder="At least 8 characters" />
       </div>
       <div class="field" id="role-field">
-        <label for="m-role">Role</label>
+        <label for="m-role" data-i18n="usr.f_role">Role</label>
         <select id="m-role">
-          <option value="viewer">Viewer — read-only access</option>
-          <option value="admin">Administrator — full access</option>
+          <option value="viewer" data-i18n="usr.role_viewer_full">Viewer — read-only access</option>
+          <option value="admin" data-i18n="usr.role_admin_full">Administrator — full access</option>
         </select>
       </div>
       <div class="modal-actions">
-        <button class="btn secondary" type="button" id="modal-cancel">Cancel</button>
-        <button class="btn" type="submit" id="modal-save">Create user</button>
+        <button class="btn secondary" type="button" id="modal-cancel" data-i18n="usr.modal_cancel">Cancel</button>
+        <button class="btn" type="submit" id="modal-save" data-i18n="usr.modal_save_new">Create user</button>
       </div>
     </form>
   </div>
@@ -244,7 +246,8 @@ function formatDate(value) {
   if (!value) return '—';
   const date = new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, {
+  const loc = (window.TPLang && TPLang.dateLocale) ? TPLang.dateLocale() : undefined;
+  return date.toLocaleString(loc, {
     year: 'numeric', month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit',
   });
@@ -263,19 +266,19 @@ function openModal(nextMode, user) {
   document.getElementById('m-username').disabled = false;
 
   if (mode === 'create') {
-    modalTitle.textContent = 'New user';
-    modalSub.textContent = 'Create an account and choose what it can do.';
-    modalSave.textContent = 'Create user';
+    modalTitle.textContent = TPLang.t('usr.modal_new');
+    modalSub.textContent = TPLang.t('usr.modal_new_d');
+    modalSave.textContent = TPLang.t('usr.modal_save_new');
     usernameField.style.display = '';
     roleField.style.display = '';
-    passwordLabel.textContent = 'Password';
+    passwordLabel.textContent = TPLang.t('usr.f_pw');
   } else {
-    modalTitle.textContent = `Reset password`;
-    modalSub.textContent = `Set a new password for ${user.username}. Existing sessions will be signed out.`;
-    modalSave.textContent = 'Update password';
+    modalTitle.textContent = TPLang.t('usr.modal_reset');
+    modalSub.textContent = TPLang.t('usr.modal_reset_d', {name: user.username});
+    modalSave.textContent = TPLang.t('usr.modal_pw');
     usernameField.style.display = 'none';
     roleField.style.display = 'none';
-    passwordLabel.textContent = 'New password';
+    passwordLabel.textContent = TPLang.t('usr.f_pw_new');
   }
 
   backdrop.classList.add('open');
@@ -338,18 +341,18 @@ function render() {
     const isMe = me && me.id === user.id;
     const initial = escapeHtml((user.username || '?').slice(0, 1));
     const roleOptions = ['admin', 'viewer'].map((role) =>
-      `<option value="${role}"${user.role === role ? ' selected' : ''}>${role === 'admin' ? 'Administrator' : 'Viewer'}</option>`
+      `<option value="${role}"${user.role === role ? ' selected' : ''}>${role === 'admin' ? TPLang.t('usr.role_admin_full') : TPLang.t('usr.role_viewer_full')}</option>`
     ).join('');
 
     const actions = [];
-    actions.push(`<button class="btn secondary small" data-action="password" data-id="${user.id}">Reset password</button>`);
+    actions.push(`<button class="btn secondary small" data-action="password" data-id="${user.id}">${TPLang.t('usr.resetpw')}</button>`);
     if (!isMe) {
       actions.push(
         user.active
-          ? `<button class="btn secondary small" data-action="disable" data-id="${user.id}">Disable</button>`
-          : `<button class="btn secondary small" data-action="enable" data-id="${user.id}">Enable</button>`
+          ? `<button class="btn secondary small" data-action="disable" data-id="${user.id}">${TPLang.t('usr.disable')}</button>`
+          : `<button class="btn secondary small" data-action="enable" data-id="${user.id}">${TPLang.t('usr.enable')}</button>`
       );
-      actions.push(`<button class="btn danger small" data-action="delete" data-id="${user.id}">Delete</button>`);
+      actions.push(`<button class="btn danger small" data-action="delete" data-id="${user.id}">${TPLang.t('usr.delete')}</button>`);
     }
 
     return `
@@ -358,24 +361,24 @@ function render() {
           <div class="user-cell">
             <div class="avatar">${initial}</div>
             <div>
-              <div class="user-name">${escapeHtml(user.username)}${isMe ? '<span class="you-tag">You</span>' : ''}</div>
+              <div class="user-name">${escapeHtml(user.username)}${isMe ? `<span class="you-tag">${TPLang.t('usr.you')}</span>` : ''}</div>
             </div>
           </div>
         </td>
         <td>
-          <select class="role-select" data-action="role" data-id="${user.id}" ${isMe ? 'disabled title="You cannot change your own role"' : ''}>
+          <select class="role-select" data-action="role" data-id="${user.id}" ${isMe ? `disabled title="${TPLang.t('usr.you_title')}"` : ''}>
             ${roleOptions}
           </select>
         </td>
         <td>
           ${user.role === 'admin'
-            ? '<span class="muted">All devices</span>'
-            : `<span class="muted">${assignCounts[user.id] ?? 0} assigned</span>
-               <button class="btn secondary small" data-action="devices" data-id="${user.id}" style="margin-left:8px">Manage</button>`}
+            ? `<span class="muted">${TPLang.t('usr.all_devices')}</span>`
+            : `<span class="muted">${TPLang.t('usr.n_assigned', {n: assignCounts[user.id] ?? 0})}</span>
+               <button class="btn secondary small" data-action="devices" data-id="${user.id}" style="margin-left:8px">${TPLang.t('usr.manage')}</button>`}
         </td>
         <td>
           <span class="status-pill ${user.active ? 'active' : 'disabled'}">
-            <span class="dot"></span>${user.active ? 'Active' : 'Disabled'}
+            <span class="dot"></span>${user.active ? TPLang.t('usr.active') : TPLang.t('usr.disabled')}
           </span>
         </td>
         <td><span class="muted">${formatDate(user.created_at)}</span></td>
@@ -405,19 +408,19 @@ usersBody.addEventListener('click', async (event) => {
   try {
     button.disabled = true;
     if (action === 'delete') {
-      if (!window.confirm(`Delete user "${user.username}"? This cannot be undone.`)) {
+      if (!window.confirm(TPLang.t('usr.confirm_delete', {name: user.username}))) {
         button.disabled = false;
         return;
       }
       await api(`/api/users/${id}`, { method: 'DELETE' });
-      if (window.tpToast) window.tpToast(`Deleted ${user.username}`);
+      if (window.tpToast) window.tpToast(TPLang.t('usr.toast_deleted', {name: user.username}));
     } else if (action === 'disable' || action === 'enable') {
       await api(`/api/users/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ active: action === 'enable' }),
       });
-      if (window.tpToast) window.tpToast(action === 'enable' ? `${user.username} enabled` : `${user.username} disabled`);
+      if (window.tpToast) window.tpToast(action === 'enable' ? TPLang.t('usr.toast_enabled', {name: user.username}) : TPLang.t('usr.toast_disabled', {name: user.username}));
     }
     await load();
   } catch (err) {
@@ -440,7 +443,7 @@ usersBody.addEventListener('change', async (event) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role: select.value }),
     });
-    if (window.tpToast) window.tpToast(`${user.username} is now ${select.value === 'admin' ? 'an administrator' : 'a viewer'}`);
+    if (window.tpToast) window.tpToast(select.value === 'admin' ? TPLang.t('usr.now_admin', {name: user.username}) : TPLang.t('usr.now_viewer', {name: user.username}));
     await load();
   } catch (err) {
     if (window.tpToast) window.tpToast(err.message);
@@ -459,22 +462,24 @@ devicesBackdrop.addEventListener('click', (event) => {
 });
 
 function deviceLabel(d) {
-  return (d.name ? d.name + ' — ' + d.imei : d.imei) + (d.online ? '  (online)' : '  (offline)');
+  return (d.name ? d.name + ' — ' + d.imei : d.imei) + (d.online ? '  (' + TPLang.t('usr.st_online') + ')' : '  (' + TPLang.t('usr.st_offline') + ')');
 }
 
 async function openDevicesModal(user) {
   assignTarget = user;
   assignChecked = new Set();
   devicesError.classList.remove('show');
-  document.getElementById('devices-title').textContent = `Devices for ${user.username}`;
-  devicesListEl.innerHTML = '<div class="empty-state">Loading…</div>';
+  document.getElementById('devices-title').textContent = TPLang.t('usr.assign_for', {name: user.username});
+  devicesListEl.innerHTML = `<div class="empty-state">${TPLang.t('usr.assign_loading')}</div>`;
+  devicesListEl.dataset.state = 'loading';
   devicesBackdrop.classList.add('open');
   try {
     const [devData, asg] = await Promise.all([api('/api/devices'), api(`/api/users/${user.id}/devices`)]);
     allDevices = devData.devices || [];
     assignChecked = new Set(asg.devices || []);
     if (!allDevices.length) {
-      devicesListEl.innerHTML = '<div class="empty-state">No devices yet. Connect a tracker or pre-register one on the Devices page.</div>';
+      devicesListEl.innerHTML = `<div class="empty-state">${TPLang.t('usr.assign_empty')}</div>`;
+      devicesListEl.dataset.state = 'empty';
       return;
     }
     devicesListEl.innerHTML = allDevices.map((d) => `
@@ -512,7 +517,7 @@ devicesSave.addEventListener('click', async () => {
     }
     assignCounts[assignTarget.id] = want.size;
     devicesBackdrop.classList.remove('open');
-    if (window.tpToast) window.tpToast(`Devices updated for ${assignTarget.username}`);
+    if (window.tpToast) window.tpToast(TPLang.t('usr.toast_assigned', {name: assignTarget.username}));
     render();
   } catch (err) {
     devicesError.textContent = err.message;
@@ -537,7 +542,7 @@ modalForm.addEventListener('submit', async (event) => {
 
   const password = document.getElementById('m-password').value;
   if (password.length < 8) {
-    showModalError('Password must be at least 8 characters.');
+    showModalError(TPLang.t('usr.err_pw'));
     return;
   }
 
@@ -547,7 +552,7 @@ modalForm.addEventListener('submit', async (event) => {
       const username = document.getElementById('m-username').value.trim();
       const role = document.getElementById('m-role').value;
       if (!username) {
-        showModalError('Enter a username.');
+        showModalError(TPLang.t('usr.err_name'));
         return;
       }
       await api('/api/users', {
@@ -555,14 +560,14 @@ modalForm.addEventListener('submit', async (event) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password, role }),
       });
-      if (window.tpToast) window.tpToast(`Created ${username}`);
+      if (window.tpToast) window.tpToast(TPLang.t('usr.toast_created', {name: username}));
     } else {
       await api(`/api/users/${passwordTarget.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
       });
-      if (window.tpToast) window.tpToast(`Password updated for ${passwordTarget.username}`);
+      if (window.tpToast) window.tpToast(TPLang.t('usr.toast_pw', {name: passwordTarget.username}));
     }
     closeModal();
     await load();
@@ -574,6 +579,15 @@ modalForm.addEventListener('submit', async (event) => {
 });
 
 load();
+window.addEventListener('tp:lang', () => {
+  render();
+  if (assignTarget && devicesBackdrop.classList.contains('open')) {
+    document.getElementById('devices-title').textContent = TPLang.t('usr.assign_for', {name: assignTarget.username});
+    const st = devicesListEl.dataset.state;
+    if (st === 'loading') devicesListEl.innerHTML = `<div class="empty-state">${TPLang.t('usr.assign_loading')}</div>`;
+    else if (st === 'empty') devicesListEl.innerHTML = `<div class="empty-state">${TPLang.t('usr.assign_empty')}</div>`;
+  }
+});
 </script>
 </body>
 </html>

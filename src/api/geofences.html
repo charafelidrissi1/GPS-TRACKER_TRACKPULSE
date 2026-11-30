@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Geofences</title>
+<title data-i18n="geo.title">TrackPulse — Geofences</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -70,6 +70,8 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 <link rel="stylesheet" href="/leaflet.css">
 <script src="/leaflet.js"></script>
 <script src="/tp-maps.js"></script>
@@ -78,30 +80,30 @@
 <div class="topbar">
   <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav">
-    <a href="/map.html">Dashboard</a>
-    <a href="/reports">Fleet Reports</a>
-    <a href="/replay">Replay</a>
-    <a href="/tracks.html">Trip History</a>
-    <a href="/geofences.html" class="active">Geofences</a>
-    <a href="/events.html">Events</a>
+    <a href="/map.html" data-i18n="nav.dashboard">Dashboard</a>
+    <a href="/reports" data-i18n="nav.reports">Fleet Reports</a>
+    <a href="/replay" data-i18n="nav.replay">Replay</a>
+    <a href="/tracks.html" data-i18n="nav.tracks">Trip History</a>
+    <a href="/geofences.html" class="active" data-i18n="nav.geofences">Geofences</a>
+    <a href="/events.html" data-i18n="nav.events">Events</a>
   </div>
   <div class="topbar-right"></div>
 </div>
 <div id="main">
   <div id="map-wrap"><div id="map"></div><div id="map-hint"></div></div>
   <div id="sidebar">
-    <header><h2>Geofences</h2></header>
+    <header><h2 data-i18n="geo.h2">Geofences</h2></header>
     <div class="controls">
-      <label>Zone name</label>
-      <input type="text" id="gf-name" placeholder="e.g. Depot Zone A" />
-      <p style="font-size:0.7rem;color:#6b7280;margin-bottom:0.5rem" id="draw-help">Draw a polygon with the map toolbar, then click Save.</p>
-      <button id="draw-btn" style="display:none">Draw: off</button>
-      <button id="save-btn" disabled>Save Geofence</button>
-      <button id="clear-btn" class="secondary">Clear Drawing</button>
+      <label data-i18n="geo.zone">Zone name</label>
+      <input type="text" id="gf-name" data-i18n-ph="geo.zone_ph" placeholder="e.g. Depot Zone A" />
+      <p style="font-size:0.7rem;color:#6b7280;margin-bottom:0.5rem" id="draw-help" data-i18n="geo.draw_help">Draw a polygon with the map toolbar, then click Save.</p>
+      <button id="draw-btn" style="display:none" data-i18n="geo.draw_off">Draw: off</button>
+      <button id="save-btn" disabled data-i18n="geo.save">Save Geofence</button>
+      <button id="clear-btn" class="secondary" data-i18n="geo.clear">Clear Drawing</button>
     </div>
-    <div id="draw-hint">Use the polygon tool on the map to draw zones. Breach events appear on the Events page.</div>
+    <div id="draw-hint" data-i18n="geo.hint">Use the polygon tool on the map to draw zones. Breach events appear on the Events page.</div>
     <div id="geofence-list"></div>
-    <div id="empty">No geofences defined.</div>
+    <div id="empty" data-i18n="geo.empty">No geofences defined.</div>
   </div>
 </div>
 
@@ -164,7 +166,7 @@ function initOsmMap() {
   if (!window.L || !window.TPMaps) {
     const hint = document.getElementById('map-hint');
     hint.style.display = 'block';
-    hint.innerHTML = 'Free maps failed to load (/leaflet.js). Check your connection and reload.';
+    hint.innerHTML = TPLang.t('map.err_freemaps');
     return;
   }
   osmMap = TPMaps.create(document.getElementById('map'), {
@@ -173,7 +175,7 @@ function initOsmMap() {
   osmInfo = L.popup({ closeButton: true });
   osmMode = true;
   drawBtn.style.display = '';
-  drawHelp.textContent = 'Tap Draw, then tap the map to add corners (3+). Tap Save to store the zone.';
+  drawHelp.textContent = TPLang.t('geo.draw_tap');
   osmMap.on('click', (e) => {
     if (!drawing) return;
     draftRing.push(e.latlng);
@@ -216,7 +218,7 @@ async function initGMap() {
     if (!key) {
       const hint = document.getElementById('map-hint');
       hint.style.display = 'block';
-      hint.innerHTML = 'Google Maps API key is not set. An admin must add it in <a href="/settings">Settings → Maps</a>.';
+      hint.innerHTML = TPLang.t('geo.err_nokey_html', {link: '<a href="/settings">' + TPLang.t('geo.gmaps_link') + '</a>'});
       return;
     }
     await new Promise((resolve, reject) => {
@@ -303,12 +305,12 @@ function renderGeofences(geofences) {
 
     const zoomBtn = document.createElement('button');
     zoomBtn.className = 'zoom';
-    zoomBtn.textContent = 'Zoom';
+    zoomBtn.textContent = TPLang.t('geo.zoom');
     zoomBtn.addEventListener('click', () => zoomToGeofence(gf.geojson));
 
     const delBtn = document.createElement('button');
     delBtn.className = 'del';
-    delBtn.textContent = 'Delete';
+    delBtn.textContent = TPLang.t('geo.del');
     delBtn.addEventListener('click', () => deleteGeofence(gf.id));
 
     actions.appendChild(zoomBtn);
@@ -350,17 +352,18 @@ function renderGeofences(geofences) {
 
 async function saveGeofence() {
   const name = nameInput.value.trim();
-  if (!name) { alert('Enter a zone name'); return; }
+  if (!name) { alert(TPLang.t('geo.enter_name')); return; }
   let geojson = null;
   if (osmMode) {
-    if (draftRing.length < 3) { alert('Tap the map to add at least 3 corners first (enable Draw first)'); return; }
+    if (draftRing.length < 3) { alert(TPLang.t('geo.need_corners')); return; }
     geojson = ringToGeoJSON(draftRing);
   } else {
-    if (!drawnPolygon) { alert('Draw a polygon on the map first'); return; }
+    if (!drawnPolygon) { alert(TPLang.t('geo.need_draw')); return; }
     geojson = polygonPathToGeoJSON(drawnPolygon);
   }
-  saveBtn.textContent = 'Saving…';
+  saveBtn.textContent = TPLang.t('geo.saving');
   saveBtn.disabled = true;
+  saveBtn.dataset.busy = '1';
 
   try {
     const res = await fetch(`${API_BASE}/api/geofences`, {
@@ -377,23 +380,25 @@ async function saveGeofence() {
       drawnPolygon.setMap(null);
       drawnPolygon = null;
     }
-    saveBtn.textContent = 'Save Geofence';
+    saveBtn.textContent = TPLang.t('geo.save');
     loadGeofences();
   } catch (e) {
-    alert('Failed to save geofence: ' + e.message);
-    saveBtn.textContent = 'Save Geofence';
+    alert(TPLang.t('geo.fail_save') + ': ' + e.message);
+    saveBtn.textContent = TPLang.t('geo.save');
     saveBtn.disabled = false;
+  } finally {
+    delete saveBtn.dataset.busy;
   }
 }
 
 async function deleteGeofence(id) {
-  if (!confirm('Delete this geofence?')) return;
+  if (!confirm(TPLang.t('geo.confirm_del'))) return;
   try {
     const res = await fetch(`${API_BASE}/api/geofences/${id}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Delete failed');
     loadGeofences();
   } catch (e) {
-    alert('Failed to delete: ' + e.message);
+    alert(TPLang.t('geo.fail_del') + ': ' + e.message);
   }
 }
 
@@ -421,7 +426,7 @@ function zoomToGeofence(geojson) {
 
 function setDrawing(on) {
   drawing = on;
-  drawBtn.textContent = on ? 'Draw: on' : 'Draw: off';
+  drawBtn.textContent = on ? TPLang.t('geo.draw_on') : TPLang.t('geo.draw_off');
   if (!on) {
     // Keep the draft so the user can still save after toggling off.
   } else {
@@ -444,6 +449,13 @@ clearBtn.addEventListener('click', () => {
 });
 
 initMap();
+
+window.addEventListener('tp:lang', () => {
+  drawHelp.textContent = TPLang.t('geo.draw_help');
+  setDrawing(drawing);
+  if (!saveBtn.dataset.busy) saveBtn.textContent = TPLang.t('geo.save');
+  loadGeofences();
+});
 </script>
 <script src="/auth.js"></script>
 </body>

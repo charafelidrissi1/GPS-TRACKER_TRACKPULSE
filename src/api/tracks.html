@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Trip History</title>
+<title data-i18n="trk.title">TrackPulse — Trip History</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -64,6 +64,8 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 <link rel="stylesheet" href="/leaflet.css">
 <script src="/leaflet.js"></script>
 <script src="/tp-maps.js"></script>
@@ -72,32 +74,32 @@
 <div class="topbar">
   <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav">
-    <a href="/map.html">Dashboard</a>
-    <a href="/reports">Fleet Reports</a>
-    <a href="/replay">Replay</a>
-    <a href="/tracks.html" class="active">Trip History</a>
-    <a href="/geofences.html">Geofences</a>
-    <a href="/events.html">Events</a>
+    <a href="/map.html" data-i18n="nav.dashboard">Dashboard</a>
+    <a href="/reports" data-i18n="nav.reports">Fleet Reports</a>
+    <a href="/replay" data-i18n="nav.replay">Replay</a>
+    <a href="/tracks.html" class="active" data-i18n="nav.tracks">Trip History</a>
+    <a href="/geofences.html" data-i18n="nav.geofences">Geofences</a>
+    <a href="/events.html" data-i18n="nav.events">Events</a>
   </div>
   <div class="topbar-right"></div>
 </div>
 <div id="main">
   <div id="map-wrap"><div id="map"></div><div id="map-hint"></div></div>
   <div id="sidebar">
-    <header><h2>Trip History</h2></header>
+    <header><h2 data-i18n="trk.h2">Trip History</h2></header>
     <div class="controls">
-      <label>Device IMEI</label>
+      <label data-i18n="trk.device">Device IMEI</label>
       <select id="imei"></select>
-      <label>From (YYYY-MM-DD)</label>
+      <label data-i18n="trk.from">From (YYYY-MM-DD)</label>
       <input type="date" id="from" />
-      <label>To (YYYY-MM-DD)</label>
+      <label data-i18n="trk.to">To (YYYY-MM-DD)</label>
       <input type="date" id="to" />
-      <label>Limit points</label>
+      <label data-i18n="trk.limit">Limit points</label>
       <input type="number" id="limit" value="500" />
-      <button id="load">Load Track</button>
+      <button id="load" data-i18n="trk.load">Load Track</button>
     </div>
     <div id="tracks-list"></div>
-    <div id="empty">Select a device and load a track.</div>
+    <div id="empty" data-i18n="trk.empty">Select a device and load a track.</div>
   </div>
 </div>
 
@@ -127,7 +129,7 @@ function initOsmMap() {
   if (!window.L || !window.TPMaps) {
     const hint = document.getElementById('map-hint');
     hint.style.display = 'block';
-    hint.innerHTML = 'Free maps failed to load (/leaflet.js). Check your connection and reload.';
+    hint.innerHTML = TPLang.t('map.err_freemaps');
     return;
   }
   osmMap = TPMaps.create(document.getElementById('map'), {
@@ -146,7 +148,7 @@ async function initGMap() {
     if (!key) {
       const hint = document.getElementById('map-hint');
       hint.style.display = 'block';
-      hint.innerHTML = 'Google Maps API key is not set. An admin must add it in <a href="/settings">Settings → Maps</a>.';
+      hint.innerHTML = TPLang.t('trk.err_nokey_html', {link: '<a href="/settings">' + TPLang.t('trk.gmaps_link') + '</a>'});
       return;
     }
     await new Promise((resolve, reject) => {
@@ -235,7 +237,7 @@ async function loadTrack() {
   if (!imei) return;
 
   clearTrack();
-  loadBtn.textContent = 'Loading…';
+  loadBtn.textContent = TPLang.t('map.loading');
   loadBtn.disabled = true;
 
   try {
@@ -246,7 +248,8 @@ async function loadTrack() {
 
     if (!points.length) {
       emptyEl.style.display = 'block';
-      emptyEl.textContent = 'No positions found for this range.';
+      emptyEl.dataset.key = 'trk.empty_none';
+      emptyEl.textContent = TPLang.t('trk.empty_none');
       return;
     }
 
@@ -263,7 +266,7 @@ async function loadTrack() {
       else bounds.extend(pos);
 
       const tip = `${formatTime(p.timestamp_ms)} — ${p.speed} km/h`;
-      const popupHtml = `<div style="font-size:0.8rem"><b>${formatTime(p.timestamp_ms)}</b><br/>Speed: ${p.speed} km/h • Alt: ${p.altitude}m • Sats: ${p.satellites}</div>`;
+      const popupHtml = `<div style="font-size:0.8rem"><b>${formatTime(p.timestamp_ms)}</b><br/>${TPLang.t('trk.pop_speed')}: ${p.speed} km/h • ${TPLang.t('trk.pop_alt')}: ${p.altitude}m • ${TPLang.t('trk.pop_sats')}: ${p.satellites}</div>`;
       let m;
       if (osmMode) {
         if (isLast) {
@@ -320,7 +323,7 @@ async function loadTrack() {
       div.innerHTML = `
         <div class="track-time">${formatTime(p.timestamp_ms)}</div>
         <div class="track-meta">
-          ${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)} • ${p.speed} km/h • ${p.satellites} sats
+          ${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)} • ${p.speed} km/h • ${p.satellites} ${TPLang.t('map.sats_unit')}
         </div>
       `;
       tracksList.appendChild(div);
@@ -344,15 +347,21 @@ async function loadTrack() {
   } catch (e) {
     console.error(e);
     emptyEl.style.display = 'block';
-    emptyEl.textContent = 'Error loading track.';
+    emptyEl.dataset.key = 'trk.err_load';
+    emptyEl.textContent = TPLang.t('trk.err_load');
   } finally {
-    loadBtn.textContent = 'Load Track';
+    loadBtn.textContent = TPLang.t('trk.load');
     loadBtn.disabled = false;
   }
 }
 
 loadBtn.addEventListener('click', loadTrack);
 imeiSel.addEventListener('change', loadTrack);
+window.addEventListener('tp:lang', () => {
+  loadBtn.textContent = loadBtn.disabled ? TPLang.t('map.loading') : TPLang.t('trk.load');
+  if (emptyEl.dataset.key && emptyEl.style.display !== 'none') emptyEl.textContent = TPLang.t(emptyEl.dataset.key);
+  else if (emptyEl.style.display === 'none' && document.getElementById('tracks-list').children.length) loadTrack();
+});
 
 initMap();
 </script>

@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — First-run setup</title>
+<title data-i18n="setup.title">TrackPulse — First-run setup</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -122,50 +122,52 @@
   <div class="card">
     <aside class="brand-panel">
       <a class="brand" href="/" style="color:#fff;text-decoration:none"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo" style="width:26px;height:26px"><span id="brand-name" class="brand-name">TrackPulse</span></a>
-      <div class="step-badge">First-run setup</div>
-      <h1>Let's secure<br>your platform.</h1>
-      <p>Create the administrator account. It has full access to devices, users and platform settings.</p>
+      <div class="step-badge" data-i18n="setup.h1">First-run setup</div>
+      <h1><span data-i18n="setup.lead1">Let's secure</span><br><span data-i18n="setup.lead2">your platform.</span></h1>
+      <p data-i18n="setup.desc">Create the administrator account. It has full access to devices, users and platform settings.</p>
       <ul class="feature-list">
-        <li>No default credentials</li>
-        <li>Argon2 password hashing</li>
-        <li>Admin &amp; viewer roles</li>
+        <li data-i18n="setup.f1">No default credentials</li>
+        <li data-i18n="setup.f2">Argon2 password hashing</li>
+        <li data-i18n="setup.f3">Admin &amp; viewer roles</li>
       </ul>
       <div class="brand-foot">Self-hosted · Rust + SQLite</div>
     </aside>
 
     <main class="form-panel">
       <div class="form-wrap">
-        <h2>Create admin account</h2>
-        <p class="sub">This account is created once and can manage everything.</p>
+        <h2 data-i18n="setup.create">Create admin account</h2>
+        <p class="sub" data-i18n="setup.once">This account is created once and can manage everything.</p>
         <div class="error" id="error"></div>
 
         <form id="setup-form" autocomplete="off">
           <div class="field">
-            <label for="username">Username</label>
+            <label for="username" data-i18n="auth.username">Username</label>
             <input id="username" name="username" type="text" autocomplete="username" placeholder="e.g. admin" autofocus required />
-            <span class="hint">3–32 characters: letters, numbers, dot, dash, underscore.</span>
+            <span class="hint" data-i18n="setup.uname_hint">3–32 characters: letters, numbers, dot, dash, underscore.</span>
           </div>
           <div class="field">
-            <label for="password">Password</label>
+            <label for="password" data-i18n="auth.password">Password</label>
             <div class="pass-wrap">
               <input id="password" name="password" type="password" autocomplete="new-password" required />
-              <button class="pass-toggle" id="toggle" type="button">Show</button>
+              <button class="pass-toggle" id="toggle" type="button" data-i18n="auth.show">Show</button>
             </div>
-            <span class="hint">At least 8 characters.</span>
+            <span class="hint" data-i18n="setup.pw_hint">At least 8 characters.</span>
           </div>
           <div class="field">
-            <label for="confirm">Confirm password</label>
+            <label for="confirm" data-i18n="setup.confirm">Confirm password</label>
             <input id="confirm" name="confirm" type="password" autocomplete="new-password" required />
           </div>
-          <button class="submit" id="submit" type="submit">Create account &amp; continue</button>
+          <button class="submit" id="submit" type="submit" data-i18n="setup.submit">Create account &amp; continue</button>
         </form>
 
-        <div class="secure">Your password is hashed with <b>Argon2</b> and never stored in plain text.</div>
+        <div class="secure"><span data-i18n="setup.sec1">Your password is hashed with</span> <b>Argon2</b> <span data-i18n="setup.sec2">and never stored in plain text.</span></div>
       </div>
     </main>
   </div>
 
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 <script>
   const form = document.getElementById('setup-form');
   const username = document.getElementById('username');
@@ -183,7 +185,7 @@
   toggle.addEventListener('click', () => {
     const hidden = password.type === 'password';
     password.type = hidden ? 'text' : 'password';
-    toggle.textContent = hidden ? 'Hide' : 'Show';
+    toggle.textContent = hidden ? TPLang.t('auth.hide') : TPLang.t('auth.show');
     password.focus();
   });
 
@@ -193,20 +195,20 @@
 
     const name = username.value.trim();
     if (!name || !password.value) {
-      showError('Choose a username and password.');
+      showError(TPLang.t('setup.err_empty'));
       return;
     }
     if (password.value.length < 8) {
-      showError('Password must be at least 8 characters.');
+      showError(TPLang.t('setup.err_short'));
       return;
     }
     if (password.value !== confirm.value) {
-      showError('The passwords do not match.');
+      showError(TPLang.t('setup.err_mismatch'));
       return;
     }
 
     submit.disabled = true;
-    submit.textContent = 'Creating account…';
+    submit.textContent = TPLang.t('setup.submit_busy');
     try {
       const res = await fetch('/api/auth/setup', {
         method: 'POST',
@@ -215,15 +217,15 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showError(data.error || 'Setup failed. Please try again.');
+        showError(data.error || TPLang.t('setup.err_failed'));
         return;
       }
       window.location.href = '/map';
     } catch (_) {
-      showError('Could not reach the server. Check your connection.');
+      showError(TPLang.t('login.err_reach'));
     } finally {
       submit.disabled = false;
-      submit.textContent = 'Create account & continue';
+      submit.textContent = TPLang.t('setup.submit');
     }
   });
 
@@ -244,11 +246,15 @@
         const data = await brandRes.json();
         if (data.platform_name) {
           document.getElementById('brand-name').textContent = data.platform_name;
-          document.title = `${data.platform_name} — First-run setup`;
+          document.title = `${data.platform_name} — ${TPLang.t('setup.h1')}`;
         }
       }
     } catch (_) { /* ignore */ }
   })();
+  window.addEventListener('tp:lang', () => {
+    submit.textContent = submit.disabled ? TPLang.t('setup.submit_busy') : TPLang.t('setup.submit');
+    toggle.textContent = password.type === 'password' ? TPLang.t('auth.show') : TPLang.t('auth.hide');
+  });
 </script>
 </body>
 </html>

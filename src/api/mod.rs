@@ -178,6 +178,7 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", get(auth::setup_page))
         .route("/auth.js", get(auth::auth_js))
         .route("/theme.js", get(theme_js))
+        .route("/lang.js", get(lang_js))
         .route("/tp-maps.js", get(tp_maps_js))
         .route("/leaflet.js", get(leaflet_js))
         .route("/leaflet.css", get(leaflet_css))
@@ -450,6 +451,19 @@ async fn theme_js() -> impl IntoResponse {
             (header::CACHE_CONTROL, "no-store"),
         ],
         include_str!("theme.js"),
+    )
+}
+
+async fn lang_js() -> impl IntoResponse {
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        include_str!("lang.js"),
     )
 }
 

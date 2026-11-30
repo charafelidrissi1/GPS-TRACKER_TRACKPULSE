@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Settings</title>
+<title data-i18n="set.title">TrackPulse — Settings</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -119,20 +119,22 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 </head>
 <body>
 <div class="topbar">
   <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav">
-    <a href="/map.html">Dashboard</a>
-    <a href="/reports">Fleet Reports</a>
-    <a href="/replay">Replay</a>
-    <a href="/tracks.html">Trip History</a>
-    <a href="/geofences.html">Geofences</a>
-    <a href="/events.html">Events</a>
-    <a href="/devices">Devices</a>
-    <a href="/settings" class="active">Settings</a>
-    <a href="/users">Users</a>
+    <a href="/map.html" data-i18n="nav.dashboard">Dashboard</a>
+    <a href="/reports" data-i18n="nav.reports">Fleet Reports</a>
+    <a href="/replay" data-i18n="nav.replay">Replay</a>
+    <a href="/tracks.html" data-i18n="nav.tracks">Trip History</a>
+    <a href="/geofences.html" data-i18n="nav.geofences">Geofences</a>
+    <a href="/events.html" data-i18n="nav.events">Events</a>
+    <a href="/devices" data-i18n="nav.devices">Devices</a>
+    <a href="/settings" class="active" data-i18n="nav.settings">Settings</a>
+    <a href="/users" data-i18n="nav.users">Users</a>
   </div>
   <div class="topbar-right"></div>
 </div>
@@ -140,8 +142,8 @@
 <main>
   <div class="page-head">
     <div>
-      <h1>Settings</h1>
-      <div class="sub">Platform branding and monitoring thresholds</div>
+      <h1 data-i18n="set.h1">Settings</h1>
+      <div class="sub" data-i18n="set.sub">Platform branding and monitoring thresholds</div>
     </div>
     <div class="spacer"></div>
   </div>
@@ -152,50 +154,50 @@
     <div>
       <section class="card">
         <div class="card-head">
-          <h2>Branding</h2>
-          <p>The name shown in the top bar, page titles and sign-in screen.</p>
+          <h2 data-i18n="set.branding">Branding</h2>
+          <p data-i18n="set.branding_d">The name shown in the top bar, page titles and sign-in screen.</p>
         </div>
         <div class="card-body">
           <div class="field">
-            <label for="platform-name">Platform name</label>
+            <label for="platform-name" data-i18n="set.platname">Platform name</label>
             <input class="solo" id="platform-name" type="text" maxlength="60" placeholder="TrackPulse" />
-            <span class="hint">1–60 characters. Applies everywhere after saving.</span>
+            <span class="hint" data-i18n="set.platname_hint">1–60 characters. Applies everywhere after saving.</span>
           </div>
         </div>
       </section>
 
       <section class="card">
         <div class="card-head">
-          <h2>Monitoring</h2>
-          <p>Thresholds used when trackers report new positions.</p>
+          <h2 data-i18n="set.monitoring">Monitoring</h2>
+          <p data-i18n="set.monitoring_d">Thresholds used when trackers report new positions.</p>
         </div>
         <div class="card-body">
           <div class="row">
             <div class="field">
-              <label for="overspeed">Overspeed threshold</label>
+              <label for="overspeed" data-i18n="set.overspeed">Overspeed threshold</label>
               <div class="control">
                 <input id="overspeed" type="number" min="1" max="300" step="1" />
                 <span class="unit">km/h</span>
               </div>
-              <span class="hint">A new <b>overspeed</b> event is recorded when a position exceeds this speed.</span>
+              <span class="hint" data-i18n-html="set.overspeed_hint">A new <b>overspeed</b> event is recorded when a position exceeds this speed.</span>
             </div>
             <div class="field">
-              <label for="timeout">Online timeout</label>
+              <label for="timeout" data-i18n="set.timeout">Online timeout</label>
               <div class="control">
                 <input id="timeout" type="number" min="1" max="1440" step="1" />
-                <span class="unit">min</span>
+                <span class="unit" data-i18n="set.min">min</span>
               </div>
-              <span class="hint">A device is shown as <b>online</b> for this long after its last position.</span>
+              <span class="hint" data-i18n-html="set.timeout_hint">A device is shown as <b>online</b> for this long after its last position.</span>
             </div>
           </div>
           <div class="row" style="margin-top:16px">
             <div class="field">
-              <label for="idle">Idle threshold</label>
+              <label for="idle" data-i18n="set.idle">Idle threshold</label>
               <div class="control">
                 <input id="idle" type="number" min="5" max="180" step="1" />
-                <span class="unit">min</span>
+                <span class="unit" data-i18n="set.min">min</span>
               </div>
-              <span class="hint">A new <b>idle</b> alert is recorded when a device is stationary (≤3 km/h) this long. Used for live alerts and Idle reports.</span>
+              <span class="hint" data-i18n-html="set.idle_hint">A new <b>idle</b> alert is recorded when a device is stationary (≤3 km/h) this long. Used for live alerts and Idle reports.</span>
             </div>
           </div>
         </div>
@@ -203,105 +205,125 @@
 
       <section class="card">
         <div class="card-head">
-          <h2>Appearance</h2>
-          <p>Platform-wide theme. Applies instantly on save; visitors still on the old default follow automatically unless they picked their own.</p>
+          <h2 data-i18n="set.appearance">Appearance</h2>
+          <p data-i18n="set.appearance_d">Platform-wide theme. Applies instantly on save; visitors still on the old default follow automatically unless they picked their own.</p>
         </div>
         <div class="card-body">
           <div class="theme-grid" id="theme-grid">
             <button type="button" class="theme-swatch" data-theme-value="auto">
-              <span class="sw auto"></span><b>Auto</b><i>Follows device</i>
+              <span class="sw auto"></span><b data-i18n="set.theme_auto">Auto</b><i data-i18n="set.theme_auto_d">Follows device</i>
             </button>
             <button type="button" class="theme-swatch" data-theme-value="light">
-              <span class="sw light"></span><b>Light</b><i>Classic day</i>
+              <span class="sw light"></span><b data-i18n="set.theme_light">Light</b><i data-i18n="set.theme_light_d">Classic day</i>
             </button>
             <button type="button" class="theme-swatch" data-theme-value="dark">
-              <span class="sw dark"></span><b>Dark</b><i>Night ops</i>
+              <span class="sw dark"></span><b data-i18n="set.theme_dark">Dark</b><i data-i18n="set.theme_dark_d">Night ops</i>
             </button>
             <button type="button" class="theme-swatch" data-theme-value="ocean">
-              <span class="sw ocean"></span><b>Ocean</b><i>Deep blue</i>
+              <span class="sw ocean"></span><b data-i18n="set.theme_ocean">Ocean</b><i data-i18n="set.theme_ocean_d">Deep blue</i>
             </button>
           </div>
-          <span class="hint">Maps switch to dark styling automatically on Dark and Ocean. Individual browsers can override this in the user menu.</span>
+          <span class="hint" data-i18n="set.theme_hint">Maps switch to dark styling automatically on Dark and Ocean. Individual browsers can override this in the user menu.</span>
         </div>
       </section>
 
       <section class="card">
         <div class="card-head">
-          <h2>Maps</h2>
-          <p>Map provider used by every map page. OpenStreetMap is free forever — no key, no billing.</p>
+          <h2 data-i18n="set.language">Language</h2>
+          <p data-i18n="set.language_d">Default language for every browser. Anyone can pick their own in the user menu.</p>
+        </div>
+        <div class="card-body">
+          <div class="theme-grid" id="lang-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+            <button type="button" class="theme-swatch" data-lang-value="en">
+              <span class="sw" style="background:linear-gradient(180deg,#ffffff 55%,#f1f5f9 55%);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1rem;">EN</span><b>English</b><i>Default</i>
+            </button>
+            <button type="button" class="theme-swatch" data-lang-value="fr">
+              <span class="sw" style="background:linear-gradient(180deg,#0055A4 33%,#ffffff 33%,#ffffff 66%,#EF4135 66%);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1rem;color:#111;">FR</span><b>Français</b><i>Français</i>
+            </button>
+            <button type="button" class="theme-swatch" data-lang-value="ar">
+              <span class="sw" style="background:linear-gradient(180deg,#006C35 50%,#ffffff 50%);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1rem;" dir="rtl">ع</span><b>العربية</b><i>العربية</i>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="set.maps">Maps</h2>
+          <p data-i18n="set.maps_d">Map provider used by every map page. OpenStreetMap is free forever — no key, no billing.</p>
         </div>
         <div class="card-body">
           <div class="field">
             <label>Map provider</label>
             <div class="theme-grid" id="provider-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
               <button type="button" class="theme-swatch" data-provider-value="osm">
-                <span class="sw osm"></span><b>OpenStreetMap</b><i>Free, no key</i>
+                <span class="sw osm"></span><b data-i18n="set.prov_osm">OpenStreetMap</b><i data-i18n="set.prov_osm_d">Free, no key</i>
               </button>
               <button type="button" class="theme-swatch" data-provider-value="google">
-                <span class="sw google"></span><b>Google Maps</b><i>Needs API key</i>
+                <span class="sw google"></span><b data-i18n="set.prov_google">Google Maps</b><i data-i18n="set.prov_google_d">Needs API key</i>
               </button>
             </div>
           </div>
           <div class="field" id="gmaps-key-wrap">
-            <label for="gmaps-key">Google Maps API key</label>
+            <label for="gmaps-key" data-i18n="set.gkey">Google Maps API key</label>
             <input class="solo" id="gmaps-key" type="text" maxlength="300" placeholder="AIza…" autocomplete="off" />
-            <span class="hint">Only used when the provider is Google Maps. Create a <b>browser key</b> in Google Cloud Console with <b>Maps JavaScript API</b> enabled and an HTTP-referrer restriction for your domain. The key is stored in SQLite and sent to browsers by design — restrict it, never commit a real key to git.</span>
+            <span class="hint" data-i18n-html="set.gkey_hint">Only used when the provider is Google Maps. Create a <b>browser key</b> in Google Cloud Console with <b>Maps JavaScript API</b> enabled and an HTTP-referrer restriction for your domain. The key is stored in SQLite and sent to browsers by design — restrict it, never commit a real key to git.</span>
           </div>
         </div>
       </section>
 
       <div class="save-bar">
-        <span class="save-note" id="save-note">Loading settings…</span>
-        <button class="btn secondary" id="reset" type="button" disabled>Reset</button>
-        <button class="btn" id="save" type="button" disabled>Save changes</button>
+        <span class="save-note" id="save-note" data-i18n="set.save_loading">Loading settings…</span>
+        <button class="btn secondary" id="reset" type="button" disabled data-i18n="set.reset">Reset</button>
+        <button class="btn" id="save" type="button" disabled data-i18n="set.save">Save changes</button>
       </div>
     </div>
 
     <aside>
       <section class="card">
         <div class="card-head">
-          <h2>Devices</h2>
-          <p>Register trackers and name their vehicles.</p>
+          <h2 data-i18n="set.dev_h">Devices</h2>
+          <p data-i18n="set.dev_d">Register trackers and name their vehicles.</p>
         </div>
         <div class="card-body">
-          <p class="preview-note" style="margin-top:0;margin-bottom:12px;">Add a 15-digit IMEI before the tracker connects, then rename it any time. Names appear across the dashboard, reports and events.</p>
-          <a class="btn" href="/devices" style="text-decoration:none;">Manage devices</a>
+          <p class="preview-note" style="margin-top:0;margin-bottom:12px;" data-i18n="set.dev_note">Add a 15-digit IMEI before the tracker connects, then rename it any time. Names appear across the dashboard, reports and events.</p>
+          <a class="btn" href="/devices" style="text-decoration:none;" data-i18n="set.dev_btn">Manage devices</a>
         </div>
       </section>
 
       <section class="card">
         <div class="card-head">
-          <h2>Preview</h2>
-          <p>How your branding appears in the top bar.</p>
+          <h2 data-i18n="set.prev_h">Preview</h2>
+          <p data-i18n="set.prev_d">How your branding appears in the top bar.</p>
         </div>
         <div class="card-body">
-          <div class="preview-label">Live preview</div>
+          <div class="preview-label" data-i18n="set.prev_live">Live preview</div>
           <div class="preview-bar">
             <img class="brand-logo" src="/logo.svg" alt="TrackPulse logo" style="width:22px;height:22px;flex:0 0 auto">
             <span class="name" id="preview-name">TrackPulse</span>
           </div>
-          <p class="preview-note">Page titles and the sign-in screen use the same name.</p>
+          <p class="preview-note" data-i18n="set.prev_note">Page titles and the sign-in screen use the same name.</p>
         </div>
       </section>
 
       <section class="card">
         <div class="card-head">
-          <h2>How it works</h2>
-          <p>These values take effect immediately.</p>
+          <h2 data-i18n="set.how_h">How it works</h2>
+          <p data-i18n="set.how_d">These values take effect immediately.</p>
         </div>
         <div class="card-body">
           <ul class="info-list">
             <li>
               <span class="ic blue">01</span>
-              <div><b>Overspeed alerts</b>Checked against every incoming Teltonika position. No restart needed.</div>
+              <div><b data-i18n="set.how1t">Overspeed alerts</b><span data-i18n="set.how1d">Checked against every incoming Teltonika position. No restart needed.</span></div>
             </li>
             <li>
               <span class="ic amber">02</span>
-              <div><b>Online status</b>Used by the dashboard device list and fleet statistics.</div>
+              <div><b data-i18n="set.how2t">Online status</b><span data-i18n="set.how2d">Used by the dashboard device list and fleet statistics.</span></div>
             </li>
             <li>
               <span class="ic green">03</span>
-              <div><b>Branding</b>Updated across all pages the next time they load.</div>
+              <div><b data-i18n="set.how3t">Branding</b><span data-i18n="set.how3d">Updated across all pages the next time they load.</span></div>
             </li>
           </ul>
         </div>
@@ -332,6 +354,9 @@ function paintProviderSwatches() {
 const themeGrid = document.getElementById('theme-grid');
 const themeSwatches = Array.from(themeGrid.querySelectorAll('.theme-swatch'));
 let themeValue = 'auto';
+const langGrid = document.getElementById('lang-grid');
+const langSwatches = Array.from(langGrid.querySelectorAll('.theme-swatch'));
+let langValue = 'en';
 const previewName = document.getElementById('preview-name');
 const saveButton = document.getElementById('save');
 const resetButton = document.getElementById('reset');
@@ -367,7 +392,14 @@ function current() {
     google_maps_api_key: gmapsKey.value.trim(),
     theme: themeValue,
     map_provider: mapProvider,
+    language: langValue,
   };
+}
+
+function paintLangSwatches() {
+  langSwatches.forEach((el) => {
+    el.classList.toggle('selected', el.dataset.langValue === langValue);
+  });
 }
 
 function paintThemeSwatches() {
@@ -382,6 +414,12 @@ function previewTheme() {
   }
 }
 
+function previewLang() {
+  if (window.TPLang) {
+    try { window.TPLang.set(langValue); } catch (_) { /* ignore */ }
+  }
+}
+
 function setDirty() {
   if (!saved) return;
   const value = current();
@@ -391,8 +429,9 @@ function setDirty() {
     || value.idle_threshold_minutes !== saved.idle_threshold_minutes
     || value.google_maps_api_key !== (saved.google_maps_api_key || '')
     || value.theme !== (saved.theme || 'auto')
-    || value.map_provider !== (saved.map_provider || 'osm');
-  saveNote.textContent = dirty ? 'Unsaved changes' : 'All changes saved';
+    || value.map_provider !== (saved.map_provider || 'osm')
+    || value.language !== (saved.language || 'en');
+  saveNote.textContent = dirty ? TPLang.t('set.save_dirty') : TPLang.t('set.save_saved');
   saveNote.classList.toggle('dirty', dirty);
   saveButton.disabled = !dirty;
   resetButton.disabled = !dirty;
@@ -415,8 +454,11 @@ function apply(settings) {
   mapProvider = (saved.map_provider === 'google' || saved.map_provider === 'osm')
     ? saved.map_provider : 'osm';
   paintProviderSwatches();
+  if (typeof saved.language !== 'string' || !saved.language) saved.language = 'en';
+  langValue = (saved.language === 'fr' || saved.language === 'ar') ? saved.language : 'en';
+  paintLangSwatches();
   previewName.textContent = settings.platform_name;
-  saveNote.textContent = 'All changes saved';
+  saveNote.textContent = TPLang.t('set.save_saved');
   saveNote.classList.remove('dirty');
   saveButton.disabled = true;
   resetButton.disabled = true;
@@ -427,14 +469,14 @@ async function load() {
     const res = await fetch('/api/settings');
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showError(data.error || 'Could not load settings.');
-      saveNote.textContent = 'Failed to load';
+      showError(data.error || TPLang.t('set.err_load'));
+      saveNote.textContent = TPLang.t('set.save_failed');
       return;
     }
     apply(data);
   } catch (_) {
-    showError('Could not reach the server.');
-    saveNote.textContent = 'Failed to load';
+    showError(TPLang.t('set.err_reach'));
+    saveNote.textContent = TPLang.t('set.save_failed');
   }
 }
 
@@ -458,10 +500,20 @@ providerSwatches.forEach((el) => {
     setDirty();
   });
 });
+langSwatches.forEach((el) => {
+  el.addEventListener('click', () => {
+    langValue = el.dataset.langValue || 'en';
+    paintLangSwatches();
+    previewLang();
+    setDirty();
+  });
+});
+paintLangSwatches();
 
 resetButton.addEventListener('click', () => {
   if (saved) apply(saved);
   previewTheme();
+  previewLang();
   clearError();
 });
 
@@ -470,28 +522,28 @@ saveButton.addEventListener('click', async () => {
   const body = current();
 
   if (!body.platform_name) {
-    showError('Platform name cannot be empty.');
+    showError(TPLang.t('set.err_name'));
     return;
   }
   if (!(body.overspeed_kmh >= 1 && body.overspeed_kmh <= 300)) {
-    showError('Overspeed threshold must be between 1 and 300 km/h.');
+    showError(TPLang.t('set.err_over'));
     return;
   }
   if (!(body.online_timeout_seconds >= 60 && body.online_timeout_seconds <= 86400)) {
-    showError('Online timeout must be between 1 and 1440 minutes.');
+    showError(TPLang.t('set.err_timeout'));
     return;
   }
   if (!(body.idle_threshold_minutes >= 5 && body.idle_threshold_minutes <= 180)) {
-    showError('Idle threshold must be between 5 and 180 minutes.');
+    showError(TPLang.t('set.err_idle'));
     return;
   }
   if (body.google_maps_api_key && !(body.google_maps_api_key.length >= 10 && body.google_maps_api_key.length <= 300)) {
-    showError('Google Maps API key looks invalid.');
+    showError(TPLang.t('set.err_key'));
     return;
   }
 
   saveButton.disabled = true;
-  saveButton.textContent = 'Saving…';
+  saveButton.textContent = TPLang.t('set.save_loading');
   try {
     const res = await fetch('/api/settings', {
       method: 'POST',
@@ -500,7 +552,7 @@ saveButton.addEventListener('click', async () => {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showError(data.error || 'Could not save settings.');
+      showError(data.error || TPLang.t('set.err_save'));
       saveButton.disabled = false;
       return;
     }
@@ -511,17 +563,22 @@ saveButton.addEventListener('click', async () => {
     document.querySelectorAll('.brand-logo').forEach((el) => {
       el.alt = `${data.platform_name} logo`;
     });
-    document.title = `${data.platform_name} — Settings`;
-    showToast('Settings saved');
+    document.title = `${data.platform_name} — ${TPLang.t('set.h1')}`;
+    showToast(TPLang.t('set.saved_toast'));
   } catch (_) {
-    showError('Could not reach the server.');
+    showError(TPLang.t('set.err_reach'));
     saveButton.disabled = false;
   } finally {
-    saveButton.textContent = 'Save changes';
+    saveButton.textContent = TPLang.t('set.save');
   }
 });
 
 load();
+window.addEventListener('tp:lang', () => {
+  // Re-render dynamic status text; static markup is handled by data-i18n.
+  if (typeof setDirty === 'function' && saved) setDirty();
+  document.title = `${platformName.value || 'TrackPulse'} — ${TPLang.t('set.h1')}`;
+});
 </script>
 </body>
 </html>

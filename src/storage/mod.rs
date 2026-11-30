@@ -162,10 +162,19 @@ pub struct AppSettings {
     /// Unknown values fall back to `osm` when read.
     #[serde(default = "default_map_provider")]
     pub map_provider: String,
+    /// Platform language: one of `en`, `fr`, `ar` (English, Français,
+    /// العربية). Unknown values fall back to `en` when read. The admin
+    /// default lives here; each browser can override it locally.
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 fn default_idle_minutes() -> i64 {
     15
+}
+
+fn default_language() -> String {
+    "en".to_string()
 }
 
 fn default_map_provider() -> String {
@@ -202,6 +211,19 @@ pub fn normalize_map_provider(value: &str) -> String {
     }
 }
 
+/// Languages accepted by the settings API and the web UI.
+pub const SETTING_LANGUAGES: &[&str] = &["en", "fr", "ar"];
+
+/// Normalize a stored or submitted language name; unknown becomes `en`.
+pub fn normalize_language(value: &str) -> String {
+    let v = value.trim().to_lowercase();
+    if SETTING_LANGUAGES.contains(&v.as_str()) {
+        v
+    } else {
+        default_language()
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -212,6 +234,7 @@ impl Default for AppSettings {
             google_maps_api_key: String::new(),
             theme: default_theme(),
             map_provider: default_map_provider(),
+            language: default_language(),
         }
     }
 }
@@ -965,6 +988,9 @@ impl SqliteStorage {
         if let Some(value) = values.get("map_provider") {
             settings.map_provider = normalize_map_provider(value);
         }
+        if let Some(value) = values.get("language") {
+            settings.language = normalize_language(value);
+        }
 
         Ok(settings)
     }
@@ -987,6 +1013,7 @@ impl SqliteStorage {
             ),
             ("theme", normalize_theme(&settings.theme)),
             ("map_provider", normalize_map_provider(&settings.map_provider)),
+            ("language", normalize_language(&settings.language)),
         ];
 
         for (key, value) in entries {
@@ -1640,6 +1667,8 @@ mod tests {
         assert_eq!(settings.idle_threshold_minutes, 15);
         assert_eq!(settings.google_maps_api_key, "");
         assert_eq!(settings.theme, "auto");
+        assert_eq!(settings.map_provider, "osm");
+        assert_eq!(settings.language, "en");
 
         let custom = AppSettings {
             platform_name: "Acme Fleet".to_string(),
@@ -1649,6 +1678,7 @@ mod tests {
             google_maps_api_key: "AIza-test-key".to_string(),
             theme: "ocean".to_string(),
             map_provider: "google".to_string(),
+            language: "fr".to_string(),
         };
         storage.update_settings(&custom).unwrap();
         let loaded = storage.get_settings().unwrap();
@@ -1659,14 +1689,17 @@ mod tests {
         assert_eq!(loaded.google_maps_api_key, "AIza-test-key");
         assert_eq!(loaded.theme, "ocean");
         assert_eq!(loaded.map_provider, "google");
+        assert_eq!(loaded.language, "fr");
 
-        // Unknown theme/provider names fall back to auto/osm.
+        // Unknown theme/provider/language names fall back to auto/osm/en.
         let mut weird = custom.clone();
         weird.theme = "neon".to_string();
         weird.map_provider = "yandex".to_string();
+        weird.language = "DEUTSCH".to_string();
         storage.update_settings(&weird).unwrap();
         assert_eq!(storage.get_settings().unwrap().theme, "auto");
         assert_eq!(storage.get_settings().unwrap().map_provider, "osm");
+        assert_eq!(storage.get_settings().unwrap().language, "en");
     }
 
     #[test]

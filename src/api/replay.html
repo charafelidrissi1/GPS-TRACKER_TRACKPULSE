@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/logo.svg">
 <meta name="theme-color" content="#0f172a">
 <meta name="color-scheme" content="dark light">
-<title>TrackPulse — Replay</title>
+<title data-i18n="rpl.title">TrackPulse — Replay</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -118,6 +118,8 @@
 </style>
 <script>try{var t=localStorage.getItem('tp_theme');if(t!=='light'&&t!=='dark'&&t!=='ocean'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#0f172a':t==='ocean'?'#062033':'#0b1220')}catch(e){}</script>
 <script src="/theme.js"></script>
+<script>try{var l=localStorage.getItem("tp_lang")||"en";if(l!=="en"&&l!=="fr"&&l!=="ar")l="en";document.documentElement.setAttribute("lang",l);document.documentElement.dir=l==="ar"?"rtl":"ltr"}catch(e){}</script>
+<script src="/lang.js"></script>
 <link rel="stylesheet" href="/leaflet.css">
 <script src="/leaflet.js"></script>
 <script src="/tp-maps.js"></script>
@@ -126,12 +128,12 @@
 <div class="topbar">
   <a class="brand" href="/"><img class="brand-logo" src="/logo.svg" alt="TrackPulse logo"><span class="brand-name">TrackPulse</span></a>
   <div class="nav">
-    <a href="/map.html">Dashboard</a>
-    <a href="/reports">Fleet Reports</a>
-    <a href="/replay" class="active">Replay</a>
-    <a href="/tracks.html">Trip History</a>
-    <a href="/geofences.html">Geofences</a>
-    <a href="/events.html">Events</a>
+    <a href="/map.html" data-i18n="nav.dashboard">Dashboard</a>
+    <a href="/reports" data-i18n="nav.reports">Fleet Reports</a>
+    <a href="/replay" class="active" data-i18n="nav.replay">Replay</a>
+    <a href="/tracks.html" data-i18n="nav.tracks">Trip History</a>
+    <a href="/geofences.html" data-i18n="nav.geofences">Geofences</a>
+    <a href="/events.html" data-i18n="nav.events">Events</a>
   </div>
   <div class="topbar-right">
     <span class="hint-pill"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> step</span>
@@ -142,25 +144,25 @@
 
 <div class="load-panel">
   <div class="panel-head">
-    <h2>Route Replay</h2>
-    <button id="collapse" title="Hide panel">−</button>
+    <h2 data-i18n="rpl.h2">Route Replay</h2>
+    <button id="collapse" data-i18n-title="rpl.collapse" title="Hide panel">−</button>
   </div>
   <div id="panel-body">
     <div class="field">
-      <label>Device IMEI</label>
+      <label data-i18n="rpl.device">Device IMEI</label>
       <select id="imei"></select>
     </div>
     <div class="date-row">
       <div class="field">
-        <label>From</label>
+        <label data-i18n="rpl.from">From</label>
         <input type="date" id="from" />
       </div>
       <div class="field">
-        <label>To</label>
+        <label data-i18n="rpl.to">To</label>
         <input type="date" id="to" />
       </div>
     </div>
-    <button class="btn" id="load">Load Route</button>
+    <button class="btn" id="load" data-i18n="rpl.load">Load Route</button>
     <div class="route-stats" id="route-stats"></div>
     <div class="speed-legend" id="speed-legend" style="display:none">
       <div class="speed-legend-bar" id="speed-legend-bar"></div>
@@ -171,13 +173,13 @@
 </div>
 
 <div class="playback" id="playback">
-  <button class="play-btn" id="play" title="Play / pause (Space)">
+  <button class="play-btn" id="play" data-i18n-title="rpl.tt_play" title="Play / pause (Space)">
     <svg id="play-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
   </button>
-  <button class="step-btn" id="prev" title="Previous point (←)">
+  <button class="step-btn" id="prev" data-i18n-title="rpl.tt_prev" title="Previous point (←)">
     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14l-11-7z"/></svg>
   </button>
-  <button class="step-btn" id="next" title="Next point (→)">
+  <button class="step-btn" id="next" data-i18n-title="rpl.tt_next" title="Next point (→)">
     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
   </button>
 
@@ -188,13 +190,13 @@
   </div>
 
   <div class="telemetry">
-    <div class="chip"><label>Speed</label><span id="t-speed">–</span></div>
-    <div class="chip"><label>Heading</label><span id="t-heading">–</span></div>
-    <div class="chip"><label>Altitude</label><span id="t-alt">–</span></div>
+    <div class="chip"><label data-i18n="rpl.speed">Speed</label><span id="t-speed">–</span></div>
+    <div class="chip"><label data-i18n="rpl.heading">Heading</label><span id="t-heading">–</span></div>
+    <div class="chip"><label data-i18n="rpl.alt">Altitude</label><span id="t-alt">–</span></div>
   </div>
 
   <div class="speed-select">
-    <label>Speed</label>
+    <label data-i18n="rpl.speed">Speed</label>
     <select id="speed">
       <option value="0.5">0.5×</option>
       <option value="1">1×</option>
@@ -207,7 +209,7 @@
     </select>
   </div>
 
-  <button class="follow-btn on" id="follow">Following</button>
+  <button class="follow-btn on" id="follow" data-i18n="map.following">Following</button>
 </div>
 
 <script>
@@ -397,11 +399,7 @@ async function initMap() {
 
 function initOsmMap() {
   if (!window.L || !window.TPMaps) {
-    const note = document.getElementById('empty-note');
-    if (note) {
-      note.textContent = 'Free maps failed to load (/leaflet.js). Check your connection and reload.';
-      note.classList.add('visible');
-    }
+    setEmptyNote('map.err_freemaps');
     mapReadyResolve(false);
     return;
   }
@@ -422,9 +420,7 @@ async function initGMap() {
     const data = await res.json().catch(() => ({}));
     const key = (data.google_maps_api_key || '').trim();
     if (!key) {
-      const note = document.getElementById('empty-note');
-      note.textContent = 'Google Maps API key is not set. An admin must add it in Settings → Maps.';
-      note.classList.add('visible');
+      setEmptyNote('map.err_nokey');
       mapReadyResolve(false);
       return;
     }
@@ -501,6 +497,7 @@ const state = {
   lastTrailIdx: -1,
   seeking: false,
 };
+let lastRouteSummary = null;
 
 const PLAY_ICON = '<path d="M8 5v14l11-7z"/>';
 const PAUSE_ICON = '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
@@ -559,7 +556,7 @@ function routeDistanceKm(points) {
 function setFollow(on) {
   state.follow = on;
   followBtn.classList.toggle('on', on);
-  followBtn.textContent = on ? 'Following' : 'Follow';
+  followBtn.textContent = on ? TPLang.t('map.following') : TPLang.t('map.follow');
 }
 followBtn.addEventListener('click', () => setFollow(!state.follow));
 
@@ -574,7 +571,7 @@ async function loadDevices() {
     if (!data.devices.length) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = 'No devices';
+      opt.textContent = TPLang.t('rpl.nodevices');
       imeiSel.appendChild(opt);
       return;
     }
@@ -632,8 +629,7 @@ async function loadRoute() {
   await mapReady;
   const activeMap = osmMode ? osmMap : map;
   if (!activeMap) {
-    emptyNote.textContent = 'Map failed to load. Check your connection or Maps settings and reload the page.';
-    emptyNote.classList.add('visible');
+    setEmptyNote('rpl.err_nomap');
     return;
   }
 
@@ -641,7 +637,7 @@ async function loadRoute() {
   const toMs = new Date(toInput.value + 'T23:59:59Z').getTime();
 
   clearRoute();
-  loadBtn.textContent = 'Loading…';
+  loadBtn.textContent = TPLang.t('rpl.loading');
   loadBtn.disabled = true;
 
   try {
@@ -651,8 +647,7 @@ async function loadRoute() {
     const points = (data.positions || []).slice().sort((a, b) => a.timestamp_ms - b.timestamp_ms);
 
     if (!points.length) {
-      emptyNote.textContent = 'No positions found for this device and date range. Try a wider range.';
-      emptyNote.classList.add('visible');
+      setEmptyNote('rpl.err_nopos');
       return;
     }
 
@@ -682,20 +677,20 @@ async function loadRoute() {
     buildRouteArrows(points, minS, maxS);
 
     if (osmMode) {
-      startMarker = L.circleMarker(latlngArr[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(osmMap).bindTooltip('Start');
+      startMarker = L.circleMarker(latlngArr[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(osmMap).bindTooltip(TPLang.t('rpl.mk_start'));
       const last = latlngArr[latlngArr.length - 1];
-      endMarker = L.circleMarker(last, { radius: 7, color: '#fff', weight: 2, fillColor: '#ef4444', fillOpacity: 1 }).addTo(osmMap).bindTooltip('End');
-      carMarker = L.marker(latlngArr[0], { icon: TPMaps.arrowIcon('#14b8a6', points[0].angle, 68), title: 'Vehicle' }).addTo(osmMap);
+      endMarker = L.circleMarker(last, { radius: 7, color: '#fff', weight: 2, fillColor: '#ef4444', fillOpacity: 1 }).addTo(osmMap).bindTooltip(TPLang.t('rpl.mk_end'));
+      carMarker = L.marker(latlngArr[0], { icon: TPMaps.arrowIcon('#14b8a6', points[0].angle, 68), title: TPLang.t('rpl.mk_vehicle') }).addTo(osmMap);
       carMarker.__tpSize = 68;
     } else {
       startMarker = new google.maps.Marker({
-        position: latlngs[0], map, label: 'S', title: 'Start',
+        position: latlngs[0], map, label: 'S', title: TPLang.t('rpl.mk_start'),
       });
       endMarker = new google.maps.Marker({
-        position: latlngs[latlngs.length - 1], map, label: 'E', title: 'End',
+        position: latlngs[latlngs.length - 1], map, label: 'E', title: TPLang.t('rpl.mk_end'),
       });
       carMarker = new google.maps.Marker({
-        position: latlngs[0], map, icon: carArrowIcon(points[0].angle), title: 'Vehicle',
+        position: latlngs[0], map, icon: carArrowIcon(points[0].angle), title: TPLang.t('rpl.mk_vehicle'),
       });
     }
 
@@ -718,7 +713,8 @@ async function loadRoute() {
     state.speed = 1;
 
     const distanceKm = routeDistanceKm(points);
-    routeStats.innerHTML = `<b>${points.length}</b> points · <b>${distanceKm.toFixed(2)} km</b> · <b>${fmtClock(durationSec * 1000)}</b> duration`;
+    lastRouteSummary = { n: points.length, d: distanceKm.toFixed(2), t: fmtClock(durationSec * 1000) };
+    renderRouteSummary();
     routeStats.classList.add('visible');
     emptyNote.classList.remove('visible');
     playback.classList.add('visible');
@@ -727,12 +723,22 @@ async function loadRoute() {
     updatePlayButton();
   } catch (e) {
     console.error(e);
-    emptyNote.textContent = 'Failed to load route. Check the server connection.';
-    emptyNote.classList.add('visible');
+    setEmptyNote('rpl.err_fail');
   } finally {
-    loadBtn.textContent = 'Load Route';
+    loadBtn.textContent = TPLang.t('rpl.load');
     loadBtn.disabled = false;
   }
+}
+
+function renderRouteSummary() {
+  if (!lastRouteSummary) return;
+  routeStats.innerHTML = TPLang.t('rpl.stats', lastRouteSummary);
+}
+
+function setEmptyNote(key) {
+  emptyNote.dataset.key = key;
+  emptyNote.textContent = TPLang.t(key);
+  emptyNote.classList.add('visible');
 }
 
 // ---------------------------------------------------------------------------
@@ -824,7 +830,7 @@ function renderAt(ms) {
 
 function updatePlayButton() {
   playIcon.innerHTML = state.playing ? PAUSE_ICON : PLAY_ICON;
-  playBtn.title = state.playing ? 'Pause (Space)' : 'Play (Space)';
+  playBtn.title = state.playing ? TPLang.t('rpl.tt_paused') : TPLang.t('rpl.tt_playing');
 }
 
 function tick(now) {
@@ -927,6 +933,13 @@ loadBtn.addEventListener('click', loadRoute);
   await loadDevices();
   if (imeiSel.value && (map || osmMap)) loadRoute();
 })();
+window.addEventListener('tp:lang', () => {
+  setFollow(state.follow);
+  if (!loadBtn.disabled) loadBtn.textContent = TPLang.t('rpl.load');
+  const ek = emptyNote.dataset.key;
+  if (emptyNote.classList.contains('visible') && ek) emptyNote.textContent = TPLang.t(ek);
+  renderRouteSummary();
+});
 </script>
 <script src="/auth.js"></script>
 </body>
