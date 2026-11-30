@@ -354,9 +354,9 @@ function renderSummary(){
   document.getElementById('s-os').textContent = String(s.overspeed_count);
   document.getElementById('s-os-hint').textContent = `${s.speeding_segments||0} speeding runs over limit`;
   document.getElementById('s-idle').textContent = String(s.idle_count ?? 0);
-  document.getElementById('s-idle-hint').textContent = (s.rpm_points||0) > 0
-    ? (s.idle_secs ? `total idle ${fmtDur(s.idle_secs)} · engine-verified` : 'no engine idle · rpm-verified')
-    : (s.idle_secs ? `total idle ${fmtDur(s.idle_secs)}` : 'no idle detected');
+  document.getElementById('s-idle-hint').textContent = s.idle_count
+    ? `total idle ${fmtDur(s.idle_secs)} · ${(s.idle_rpm_points||0) > 0 ? 'engine-verified' : 'ignition-based (no CAN)'}`
+    : ((s.rpm_points||0) > 0 ? 'no engine idle · rpm-verified' : 'no idle detected');
   if (s.fuel_maf_l!=null) {
     const per100 = s.fuel_maf_per100km!=null ? ` (${Number(s.fuel_maf_per100km).toFixed(1)} L/100km)` : '';
     document.getElementById('s-fuel').textContent = `Est. ${Number(s.fuel_maf_l).toFixed(1)} L${per100}`;

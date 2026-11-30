@@ -115,9 +115,14 @@ pub struct Summary {
     /// Vehicle battery max mV (CAN `batt_mv`, falling back to AVL 66).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batt_max_mv: Option<i64>,
-    /// Points carrying any engine-RPM reading (CAN freshness signal).
+    /// Points carrying any engine-RPM reading in range (CAN freshness signal).
     #[serde(default)]
     pub rpm_points: usize,
+    /// Stationary points inside detected idle runs with a running engine
+    /// (`rpm > 400`). Zero means the idle totals are ignition-based
+    /// (no CAN verification); the UI labels the two cases differently.
+    #[serde(default)]
+    pub idle_rpm_points: usize,
     pub idle_count: usize,
     pub idle_secs: i64,
     pub speeding_segments: usize,
@@ -663,9 +668,27 @@ pub fn summarize(
         if let Some(m) = can_map_kpa(p) {
             peak_map = Some(peak_map.map_or(m, |x: u8| x.max(m)));
         }
+        // Dropout guard: cranking dips and sensor glitches outside the
+        // plausible 12 V system band must not skew the min/max.
         if let Some(b) = can_batt_mv(p) {
-            batt_min = Some(batt_min.map_or(b, |m: i64| m.min(b)));
-            batt_max = Some(batt_max.map_or(b, |m: i64| m.max(b)));
+            if (7000..=16500).contains(&b) {
+                batt_min = Some(batt_min.map_or(b, |m: i64| m.min(b)));
+                batt_max = Some(batt_max.map_or(b, |m: i64| m.max(b)));
+            }
+        }
+    }
+
+    // How much of the detected idle is engine-verified (rpm > 400 inside
+    // an idle run) vs legacy ignition-based fallback (no RPM coverage).
+    let mut idle_rpm_points: usize = 0;
+    for p in positions {
+        if p.speed <= STOP_SPEED_KMH
+            && matches!(can_rpm(p), Some(r) if r > RPM_RUNNING)
+            && idle_list
+                .iter()
+                .any(|s| p.timestamp_ms >= s.start_ms && p.timestamp_ms <= s.end_ms)
+        {
+            idle_rpm_points += 1;
         }
     }
 
@@ -695,6 +718,7 @@ pub fn summarize(
         batt_min_mv: batt_min,
         batt_max_mv: batt_max,
         rpm_points: rpm_n as usize,
+        idle_rpm_points,
         idle_count: idle_list.len(),
         idle_secs,
         speeding_segments,
@@ -860,10 +884,17 @@ pub fn can_any_belt_open(p: &Position) -> bool {
 // MAF-derived fuel estimate.
 // ---------------------------------------------------------------------------
 
+/// Diesel fuel integration window cap (seconds). MAF is an instantaneous
+/// rate, so a single stale reading must never be extrapolated across a
+/// multi-minute tracking gap; longer intervals are clamped to this.
+pub const MAF_MAX_DT_SECS: f64 = 60.0;
+
 /// Estimate diesel used from mass-air-flow telemetry:
-/// `sum(maf_g_s * dt_s) / (AFR * density)`. Intervals with non-positive or
-/// over-gap dt are skipped, as are pairs without a MAF reading on the
-/// leading point. Returns None when no MAF coverage exists.
+/// `sum(maf_g_s * min(dt_s, 60)) / (AFR * density)`. Intervals with
+/// non-positive or over-gap dt are skipped, as are intervals whose leading
+/// point does not show a running engine (`rpm > 0`) — a parked engine moves
+/// no air, so a stale MAF reading must not be integrated. Returns None when
+/// no coverable interval exists.
 pub fn maf_fuel_liters(positions: &[Position]) -> Option<f64> {
     let mut grams_air = 0.0;
     let mut covered = false;
@@ -872,8 +903,11 @@ pub fn maf_fuel_liters(positions: &[Position]) -> Option<f64> {
         if dt <= 0.0 || dt > GAP_SECS as f64 {
             continue;
         }
+        if !matches!(can_rpm(&w[0]), Some(r) if r > 0) {
+            continue;
+        }
         if let Some(maf) = can_maf(&w[0]) {
-            grams_air += maf as f64 * dt;
+            grams_air += maf as f64 * dt.min(MAF_MAX_DT_SECS);
             covered = true;
         }
     }
@@ -1343,14 +1377,15 @@ mod tests {
 
     #[test]
     fn maf_fuel_estimate_math() {
-        // maf=835 g/s for 10 s => 8350 g air / (18.5*835) = 0.5405 L.
+        // maf=835 g/s for 10 s with the engine turning
+        // => 8350 g air / (18.5*835) = 0.5405 L.
         let a = can_pos(
             "1",
             1_700_000_000_000,
             52.52,
             13.405,
             50,
-            snap(None, Some(835), false, false, serde_json::json!({})),
+            snap(Some(1500), Some(835), false, false, serde_json::json!({})),
         );
         let b = can_pos(
             "1",
@@ -1358,7 +1393,7 @@ mod tests {
             52.521,
             13.406,
             50,
-            snap(None, Some(835), false, false, serde_json::json!({})),
+            snap(Some(1500), Some(835), false, false, serde_json::json!({})),
         );
         let l = maf_fuel_liters(&[a, b]).unwrap();
         assert!((l - 8350.0 / (18.5 * 835.0)).abs() < 1e-9, "got {}", l);
@@ -1366,24 +1401,66 @@ mod tests {
         let c = p("1", 1_700_000_000_000, 52.52, 13.405, 50);
         let d = p("1", 1_700_000_010_000, 52.521, 13.406, 50);
         assert!(maf_fuel_liters(&[c, d]).is_none());
-        // Over-gap intervals are skipped.
+        // MAF present but engine off (rpm 0) -> skipped.
         let e = can_pos(
             "1",
             1_700_000_000_000,
             52.52,
             13.405,
             0,
-            snap(None, Some(100), false, false, serde_json::json!({})),
+            snap(Some(0), Some(835), false, false, serde_json::json!({})),
         );
         let f = can_pos(
+            "1",
+            1_700_000_010_000,
+            52.52,
+            13.405,
+            0,
+            snap(Some(0), Some(835), false, false, serde_json::json!({})),
+        );
+        assert!(maf_fuel_liters(&[e, f]).is_none());
+        // Over-gap intervals are skipped entirely.
+        let g = can_pos(
+            "1",
+            1_700_000_000_000,
+            52.52,
+            13.405,
+            0,
+            snap(Some(1500), Some(100), false, false, serde_json::json!({})),
+        );
+        let h = can_pos(
             "1",
             1_700_000_700_000,
             52.52,
             13.405,
             0,
-            snap(None, Some(100), false, false, serde_json::json!({})),
+            snap(Some(1500), Some(100), false, false, serde_json::json!({})),
         );
-        assert!(maf_fuel_liters(&[e, f]).is_none());
+        assert!(maf_fuel_liters(&[g, h]).is_none());
+    }
+
+    #[test]
+    fn maf_long_interval_is_clamped() {
+        // 300 s at maf=500 with the engine on: only 60 s may count.
+        // 500*60/15447.5 = 1.9422 L (vs 9.711 L unclamped).
+        let a = can_pos(
+            "1",
+            1_700_000_000_000,
+            52.52,
+            13.405,
+            0,
+            snap(Some(850), Some(500), false, false, serde_json::json!({})),
+        );
+        let b = can_pos(
+            "1",
+            1_700_000_300_000,
+            52.52,
+            13.405,
+            0,
+            snap(Some(850), Some(500), false, false, serde_json::json!({})),
+        );
+        let l = maf_fuel_liters(&[a, b]).unwrap();
+        assert!((l - 500.0 * 60.0 / (18.5 * 835.0)).abs() < 1e-9, "got {}", l);
     }
 
     #[test]
@@ -1566,5 +1643,73 @@ mod tests {
         assert!(s2.fuel_maf_l.is_none());
         assert_eq!(s2.rpm_points, 0);
         assert_eq!(s2.max_speed_kmh, 60);
+    }
+
+    #[test]
+    fn battery_outliers_are_clamped() {
+        let base = 1_700_000_000_000u64;
+        // Cranking dropout 2.9 V and over-voltage spike: both excluded.
+        let mut pts = vec![];
+        for (i, mv) in [2900i64, 13800, 14200, 17000].iter().enumerate() {
+            let mut q = can_pos(
+                "1",
+                base + i as u64 * 60_000,
+                52.52,
+                13.405,
+                0,
+                snap(Some(800), None, false, false, serde_json::json!({"batt_mv": *mv})),
+            );
+            q.vehicle_battery_mv = None;
+            pts.push(q);
+        }
+        let s = summarize("1", &pts, None, None, 80, DEFAULT_IDLE_SECS);
+        assert_eq!(s.batt_min_mv, Some(13800));
+        assert_eq!(s.batt_max_mv, Some(14200));
+        // All readings invalid -> None, not a skewed value.
+        let bad: Vec<Position> = [2900i64, 17000]
+            .iter()
+            .enumerate()
+            .map(|(i, mv)| {
+                can_pos(
+                    "1",
+                    base + i as u64 * 60_000,
+                    52.52,
+                    13.405,
+                    0,
+                    snap(Some(800), None, false, false, serde_json::json!({"batt_mv": *mv})),
+                )
+            })
+            .collect();
+        let s2 = summarize("1", &bad, None, None, 80, DEFAULT_IDLE_SECS);
+        assert!(s2.batt_min_mv.is_none());
+        assert!(s2.batt_max_mv.is_none());
+    }
+
+    #[test]
+    fn idle_verified_flag_tracks_rpm_evidence() {
+        let base = 1_700_000_000_000u64;
+        // 16 min stationary with running engine: verified.
+        let mut pts = vec![];
+        for i in 0..17 {
+            pts.push(can_pos(
+                "1",
+                base + i * 60_000,
+                52.52,
+                13.405,
+                0,
+                snap(Some(900), None, false, false, serde_json::json!({})),
+            ));
+        }
+        let s = summarize("1", &pts, None, None, 80, 900);
+        assert_eq!(s.idle_count, 1);
+        assert!(s.idle_rpm_points > 0);
+        // Same stretch, no RPM anywhere: counted (legacy) but not verified.
+        let mut legacy = vec![];
+        for i in 0..17 {
+            legacy.push(p("1", base + i * 60_000, 52.52, 13.405, 0));
+        }
+        let s2 = summarize("1", &legacy, None, None, 80, 900);
+        assert_eq!(s2.idle_count, 1);
+        assert_eq!(s2.idle_rpm_points, 0);
     }
 }
