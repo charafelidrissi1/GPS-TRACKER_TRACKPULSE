@@ -78,6 +78,15 @@
   .vbar-fields .addr span { display: block; overflow: hidden; text-overflow: ellipsis; }
   .follow-btn { border: none; border-radius: 999px; font-size: 0.7rem; font-weight: 700; padding: 0.3rem 0.7rem; cursor: pointer; background: #e2e8f0; color: #475569; transition: 0.15s; flex: 0 0 auto; }
   .follow-btn.on { background: rgba(16,185,129,0.15); color: #047857; }
+  /* .vbar-head only structures the phone bottom sheet; on desktop it is
+     transparent (children lay out exactly as before: close, title, fields,
+     follow) and the phone-only controls stay hidden. */
+  .vbar-head { display: contents; }
+  #vbar-back, #v-status { display: none; }
+  .vbar-title { order: 1; }
+  .vbar-fields { order: 2; }
+  .follow-btn { order: 3; }
+  #can-toggle { display: none; }
 
   /* ---------- Fleet panel (device list) ---------- */
   /* flex-shrink:0 — the panel must never collapse, however #map resizes. */
@@ -143,8 +152,8 @@
   #toast { position: fixed; top: 70px; left: 50%; transform: translateX(-50%) translateY(-8px); padding: 0.6rem 1rem; background: #0f172a; color: #fff; border-radius: 12px; font-size: 0.82rem; font-weight: 600; pointer-events: none; opacity: 0; transition: all 0.25s; z-index: 2000; box-shadow: 0 8px 24px rgba(15,23,42,0.35); max-width: calc(100vw - 32px); text-align: center; }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-  /* ---------- Phones & tablets: pro mobile layout (mobile-only, desktop untouched) ---------- */
-  @media (max-width: 900px) {
+  /* ---------- Phones (<768px): single bottom-sheet layout (mobile-only, desktop untouched) ---------- */
+  @media (max-width: 767px) {
     .menu-btn { display: inline-flex; }
     /* auth.js injects a second burger (.tp-burger) on every page. This page
        already has its own #menu-btn, so hide the duplicate on phones only. */
@@ -167,29 +176,49 @@
     /* Map takes all remaining room; the list below is a small strip so the
        bottom vehicle sheet has space. */
     #map-wrap { flex: 1 1 auto; height: auto; min-height: 180px; }
-    #fleet-panel { width: 100%; border-left: none; border-top: 1px solid var(--border); border-top-left-radius: 18px; border-top-right-radius: 18px; margin-top: -14px; box-shadow: 0 -12px 32px rgba(15,23,42,.14); flex: none; height: 26dvh; min-height: 120px; max-height: 240px; z-index: 20; padding-bottom: env(safe-area-inset-bottom); }
-    /* Vehicle card becomes a compact bottom sheet: title on top, fields in a
-       grid (no more horizontal overlap), follow button full-width. */
-    #vehicle-bar { left: 10px; right: 10px; bottom: 10px; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0.55rem; padding: 0.7rem 0.8rem; max-height: 58%; overflow-y: auto; border-radius: 18px; box-shadow: 0 16px 48px rgba(15,23,42,.22); }
-    .vbar-title { max-width: none; flex: none; width: 100%; }
+    /* Single contextual bottom sheet (max 50dvh so half the map stays
+       visible): fleet list by default, vehicle detail when selected. */
+    #fleet-panel { width: 100%; border-left: none; border-top: 1px solid var(--border); border-top-left-radius: 18px; border-top-right-radius: 18px; margin-top: -14px; box-shadow: 0 -12px 32px rgba(15,23,42,.14); flex: none; height: auto; min-height: 120px; max-height: 50dvh; z-index: 20; padding-bottom: env(safe-area-inset-bottom)); }
+    #panel-devices { min-height: 0; }
+    #fleet-panel #vehicle-bar { display: none; }
+    #fleet-panel.sheet-detail #panel-devices { display: none !important; }
+    #fleet-panel.sheet-detail #vehicle-bar.visible { display: flex; position: static; flex: 1 1 auto; min-height: 0; left: auto; right: auto; bottom: auto; max-height: none; border: none; border-radius: 0; box-shadow: none; margin: 0; padding: 0.6rem 0.7rem calc(0.6rem + env(safe-area-inset-bottom)); overflow-y: auto; }
+    /* Sticky detail header: back + title/status left, follow + close right. */
+    .vbar-head { display: flex; align-items: center; gap: 0.5rem; position: sticky; top: 0; z-index: 3; background: var(--panel); padding: 0.1rem 0 0.55rem; }
+    #vbar-back { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; border: 1px solid var(--border); background: #f8fafc; color: var(--text); font-size: 1rem; line-height: 1; cursor: pointer; }
+    #vbar-back:active { transform: scale(.95); }
+    .vbar-title { flex: 1 1 auto; min-width: 0; max-width: none; width: auto; }
     .vbar-title .vname { font-size: 0.95rem; }
-    .vbar-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem 0.6rem; overflow: visible; flex: none; }
+    #v-status { display: inline-block; font-size: 0.64rem; font-weight: 700; margin-top: 1px; color: var(--muted); }
+    #v-status.on { color: var(--online); }
+    #follow-btn { flex: 0 0 auto; width: auto; align-self: center; padding: 0.4rem 0.7rem; font-size: 0.7rem; min-height: 36px; margin: 0; }
+    /* Dense 3-column telemetry grid. */
+    .vbar-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem 0.55rem; overflow: visible; flex: none; }
     .vbar-fields > div { min-width: 0; }
-    .vbar-fields .addr { grid-column: 1 / -1; }
-    .vbar-fields label { font-size: 0.58rem; }
-    .vbar-fields span { font-size: 0.8rem; white-space: normal; word-break: break-word; line-height: 1.3; }
-    .vbar-fields .addr span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .follow-btn { align-self: stretch; width: 100%; padding: 0.55rem; font-size: 0.78rem; min-height: 40px; }
-    /* Keep every map control at the top on phones so nothing sits under the
-       vehicle sheet: heat top-left, sat toggle top-right (Leaflet default),
-       fit + zoom stacked below it on the right. */
-    #heatctl { top: 10px !important; left: 10px !important; right: auto !important; bottom: auto !important; }
-    #heat-btn { font-size: 0.68rem !important; padding: 0.4rem 0.65rem !important; max-width: 44vw; overflow: hidden; text-overflow: ellipsis; }
-    #locate-wrap { top: 62px !important; right: 10px !important; bottom: auto !important; left: auto !important; }
+    .vbar-fields .addr { grid-column: 1 / -1; order: 0; }
+    .vbar-fields .f-speed { order: 1; }
+    .vbar-fields .f-ign { order: 2; }
+    .vbar-fields .f-power { order: 3; }
+    .vbar-fields .f-odo { order: 4; }
+    .vbar-fields .f-fuel { order: 5; }
+    .vbar-fields .f-time { order: 6; }
+    .vbar-fields .can-field { order: 7; }
+    .vbar-fields label { font-size: 0.56rem; }
+    .vbar-fields span { font-size: 0.78rem; white-space: normal; word-break: break-word; line-height: 1.3; }
+    .vbar-fields .addr span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+    #vehicle-bar .addr.expanded span { white-space: normal; }
+    /* CAN / I/O: empty tiles hidden unless expanded. */
+    #vehicle-bar .can-field.empty { display: none; }
+    #vehicle-bar.show-can .can-field.empty { display: block; }
+    #vehicle-bar.has-empty-can #can-toggle { display: block; width: 100%; margin-top: 0.15rem; padding: 0.5rem; border-radius: 10px; border: 1px dashed var(--border); background: #f8fafc; color: var(--muted); font-size: 0.72rem; font-weight: 800; cursor: pointer; }
+    /* Top-right rail on phones: sat toggle, zoom, fit, heat — top-left stays clean. */
     #map-wrap .leaflet-top.leaflet-right { top: 0; }
     #map-wrap .leaflet-top.leaflet-right .tp-sat-toggle { margin-top: 10px; margin-right: 10px; }
-    #map-wrap .leaflet-bottom.leaflet-right { top: 108px !important; bottom: auto !important; }
-    #map-wrap .leaflet-bottom.leaflet-right .leaflet-control-zoom { margin-right: 10px; }
+    #map-wrap .leaflet-bottom.leaflet-right { display: none; }
+    #map-wrap .leaflet-control-zoom a { width: 38px !important; height: 38px !important; line-height: 38px !important; font-size: 1.15rem !important; }
+    #locate-wrap { top: 144px !important; right: 10px !important; bottom: auto !important; left: auto !important; }
+    #heatctl { top: 190px !important; right: 10px !important; left: auto !important; bottom: auto !important; }
+    #heat-btn { font-size: 0.66rem !important; padding: 0.35rem 0.55rem !important; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
     #map-wrap .leaflet-control-zoom a { width: 38px !important; height: 38px !important; line-height: 38px !important; font-size: 1.15rem !important; }
     #map-wrap .leaflet-bottom.leaflet-left { bottom: 6px !important; }
     #map-wrap .leaflet-control-attribution { font-size: 9px !important; max-width: 46vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -256,28 +285,33 @@
     </div>
 
     <div class="map-overlay" id="vehicle-bar">
-      <button class="vbar-close" id="vbar-close" data-i18n-title="map.vclose" data-i18n-aria="map.vclose" title="Close" aria-label="Close">×</button>
-      <div class="vbar-title">
-        <span class="vname" id="v-name">—</span>
-        <span class="vsub" id="v-imei">—</span>
+      <div class="vbar-head">
+        <button class="vbar-back" id="vbar-back" title="Back" aria-label="Back">←</button>
+        <div class="vbar-title">
+          <span class="vname" id="v-name">—</span>
+          <span class="vsub" id="v-imei">—</span>
+          <span class="vstatus" id="v-status"></span>
+        </div>
+        <button class="follow-btn on" id="follow-btn" data-i18n="map.following">Following</button>
+        <button class="vbar-close" id="vbar-close" data-i18n-title="map.vclose" data-i18n-aria="map.vclose" title="Close" aria-label="Close">×</button>
       </div>
       <div class="vbar-fields">
         <div class="addr"><label data-i18n="map.addr">Address</label><span id="v-addr" title="">–</span></div>
-        <div><label data-i18n="map.fixtime">Fix time</label><span id="v-time">–</span></div>
-        <div><label data-i18n="map.odo">Odometer</label><span id="v-odo">–</span></div>
-        <div><label data-i18n="map.speed">Speed</label><span id="v-speed">–</span></div>
-        <div><label data-i18n="map.fuel">Fuel</label><span id="v-fuel">–</span></div>
-        <div><label data-i18n="map.power">Power</label><span id="v-volt">–</span></div>
-        <div><label data-i18n="map.ign">Ignition</label><span id="v-ign">–</span></div>
-        <div><label data-i18n="map.rpm">RPM</label><span id="v-rpm" data-i18n-title="map.can.rpm_t" title="Engine RPM (ESP32 CAN)">–</span></div>
-        <div><label data-i18n="map.clt">Coolant</label><span id="v-clt" data-i18n-title="map.can.clt_t" title="Coolant temp (ESP32 CAN)">–</span></div>
-        <div><label data-i18n="map.tps">Throttle</label><span id="v-tps" data-i18n-title="map.can.tps_t" title="Throttle position (ESP32 CAN)">–</span></div>
-        <div><label data-i18n="map.hb">H-Brake</label><span id="v-hb" data-i18n-title="map.can.hb_t" title="Parking brake (ESP32 CAN)">–</span></div>
-        <div><label data-i18n="map.brk">Brake</label><span id="v-brk" data-i18n-title="map.can.brk_t" title="Foot brake (ESP32 CAN)">–</span></div>
-        <div><label data-i18n="map.doors">Doors</label><span id="v-doors" data-i18n-title="map.can.doors_t" title="Doors (ESP32 CAN)">–</span></div>
-        <div><label data-i18n="map.lights">Lights</label><span id="v-lights" data-i18n-title="map.can.lights_t" title="Lights / indicators (ESP32 CAN)">–</span></div>
+        <div class="f-speed"><label data-i18n="map.speed">Speed</label><span id="v-speed">–</span></div>
+        <div class="f-ign"><label data-i18n="map.ign">Ignition</label><span id="v-ign">–</span></div>
+        <div class="f-power"><label data-i18n="map.power">Power</label><span id="v-volt">–</span></div>
+        <div class="f-odo"><label data-i18n="map.odo">Odometer</label><span id="v-odo">–</span></div>
+        <div class="f-fuel"><label data-i18n="map.fuel">Fuel</label><span id="v-fuel">–</span></div>
+        <div class="f-time"><label data-i18n="map.fixtime">Fix time</label><span id="v-time">–</span></div>
+        <div class="can-field f-rpm"><label data-i18n="map.rpm">RPM</label><span id="v-rpm" data-i18n-title="map.can.rpm_t" title="Engine RPM (ESP32 CAN)">–</span></div>
+        <div class="can-field f-clt"><label data-i18n="map.clt">Coolant</label><span id="v-clt" data-i18n-title="map.can.clt_t" title="Coolant temp (ESP32 CAN)">–</span></div>
+        <div class="can-field f-tps"><label data-i18n="map.tps">Throttle</label><span id="v-tps" data-i18n-title="map.can.tps_t" title="Throttle position (ESP32 CAN)">–</span></div>
+        <div class="can-field f-hb"><label data-i18n="map.hb">H-Brake</label><span id="v-hb" data-i18n-title="map.can.hb_t" title="Parking brake (ESP32 CAN)">–</span></div>
+        <div class="can-field f-brk"><label data-i18n="map.brk">Brake</label><span id="v-brk" data-i18n-title="map.can.brk_t" title="Foot brake (ESP32 CAN)">–</span></div>
+        <div class="can-field f-doors"><label data-i18n="map.doors">Doors</label><span id="v-doors" data-i18n-title="map.can.doors_t" title="Doors (ESP32 CAN)">–</span></div>
+        <div class="can-field f-lights"><label data-i18n="map.lights">Lights</label><span id="v-lights" data-i18n-title="map.can.lights_t" title="Lights / indicators (ESP32 CAN)">–</span></div>
       </div>
-      <button class="follow-btn on" id="follow-btn" data-i18n="map.following">Following</button>
+      <button class="can-toggle" id="can-toggle" type="button">+ CAN / I/O Details</button>
     </div>
     </div>
 
@@ -333,7 +367,7 @@ function initOsmMap() {
   // Phones: zoom goes top-right (under the Map/Sat toggle) so it never sits
   // under the vehicle sheet. Desktop keeps bottom-right (unchanged).
   try {
-    const phoneZoom = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+    const phoneZoom = window.matchMedia && window.matchMedia('(max-width: 767px)').matches;
     L.control.zoom({ position: phoneZoom ? 'topright' : 'bottomright' }).addTo(osmMap);
   } catch (_) {}
   osmMode = true;
@@ -371,7 +405,7 @@ async function initGMap() {
       zoomControl: true,
       // Phones: zoom top-right so it never sits under the vehicle sheet.
       // Desktop keeps bottom-right (unchanged).
-      zoomControlOptions: { position: (window.matchMedia && window.matchMedia('(max-width: 900px)').matches ? google.maps.ControlPosition.RIGHT_TOP : google.maps.ControlPosition.RIGHT_BOTTOM) },
+      zoomControlOptions: { position: (window.matchMedia && window.matchMedia('(max-width: 767px)').matches ? google.maps.ControlPosition.RIGHT_TOP : google.maps.ControlPosition.RIGHT_BOTTOM) },
     });
     if (window.TPTheme) {
       map.setOptions({ styles: TPTheme.mapStyle() });
@@ -796,12 +830,15 @@ function selectDevice(imei) {
   const d = devicesData[imei];
   const label = deviceLabel(imei);
   els.vbar.classList.add('visible');
+  document.getElementById('fleet-panel').classList.remove('sheet-detail');
   els.vName.textContent = label;
   els.vImei.textContent = label !== imei ? imei : '';
   els.vImei.style.display = label !== imei ? '' : 'none';
 
   if (d && d.latest) {
+    document.getElementById('fleet-panel').classList.add('sheet-detail');
     updateVehicleBar(d.latest);
+    refreshVStatus();
     if (osmMode ? osmMap : map) {
       const entry = ensureMarker(imei, d.latest, d.online);
       setFollow(true);
@@ -817,6 +854,7 @@ function selectDevice(imei) {
 function deselectDevice() {
   selectedImei = null;
   els.vbar.classList.remove('visible');
+  document.getElementById('fleet-panel').classList.remove('sheet-detail');
   // Refresh icons so the previously selected marker loses its amber tint.
   for (const imei of Object.keys(markers)) {
     const d = devicesData[imei];
@@ -827,6 +865,29 @@ function deselectDevice() {
   renderDeviceList();
 }
 document.getElementById('vbar-close').addEventListener('click', deselectDevice);
+document.getElementById('vbar-back').addEventListener('click', deselectDevice);
+document.getElementById('v-addr').addEventListener('click', () => {
+  const box = document.querySelector('#vehicle-bar .addr');
+  if (box) box.classList.toggle('expanded');
+});
+document.getElementById('can-toggle').addEventListener('click', () => {
+  els.vbar.classList.toggle('show-can');
+  refreshCanFields();
+});
+
+/// Phones only: the vehicle bar lives inside the fleet sheet so the list and
+/// the detail share one bottom sheet; on desktop it stays overlaid on the map.
+function placeVehicleBar() {
+  const phone = window.matchMedia && window.matchMedia('(max-width: 767px)').matches;
+  const host = phone ? document.getElementById('fleet-panel') : document.getElementById('map-wrap');
+  if (host && els.vbar.parentElement !== host) host.appendChild(els.vbar);
+}
+let placeT = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(placeT);
+  placeT = setTimeout(placeVehicleBar, 150);
+});
+placeVehicleBar();
 
 function fmtOdo(m) {
   if (m === null || m === undefined) return '–';
@@ -899,8 +960,39 @@ function briefAddr(label) {
   return parts.slice(0, 2).join(', ');
 }
 function displayAddr(label) {
-  const phone = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+  const phone = window.matchMedia && window.matchMedia('(max-width: 767px)').matches;
   return phone ? briefAddr(label) : label;
+}
+
+/// Hide empty CAN / I-O tiles on phones (shown via the collapsed toggle).
+/// Desktop styling ignores these classes, so desktop is unchanged.
+function refreshCanFields() {
+  const fields = els.vbar.querySelectorAll('.can-field');
+  let filled = 0, empty = 0;
+  fields.forEach(f => {
+    const span = f.querySelector('span');
+    const v = span ? span.textContent.trim() : '';
+    const isEmpty = v === '' || v === '–' || v === '-';
+    f.classList.toggle('empty', isEmpty);
+    if (isEmpty) empty++; else filled++;
+  });
+  els.vbar.classList.toggle('has-empty-can', empty > 0);
+  const t = document.getElementById('can-toggle');
+  if (t) t.textContent = els.vbar.classList.contains('show-can') ? '− CAN / I/O Details' : '+ CAN / I/O Details';
+}
+
+/// Header status badge (name/IMEI/status on phones).
+function refreshVStatus() {
+  const el = document.getElementById('v-status');
+  if (!el || !selectedImei) return;
+  const d = devicesData[selectedImei];
+  if (!d) return;
+  let txt = d.online ? '● ' + TPLang.t('map.online') : '○ ' + TPLang.t('map.offline');
+  if (!d.online && d.last_seen && !d.last_seen.startsWith('1970-01-01')) {
+    try { txt += ' · ' + timeAgo(parseUtc(d.last_seen)); } catch (_) {}
+  }
+  el.textContent = txt;
+  el.classList.toggle('on', !!d.online);
 }
 async function updateAddress(pos) {
   const key4 = `${pos.latitude.toFixed(4)},${pos.longitude.toFixed(4)}`;
@@ -930,7 +1022,9 @@ async function updateAddress(pos) {
 }
 
 function updateVehicleBar(pos) {
-  els.vTime.textContent = new Date(pos.timestamp_ms).toLocaleString();
+  const fixDate = new Date(pos.timestamp_ms);
+  els.vTime.textContent = fixDate.toLocaleTimeString([], { hour12: false });
+  els.vTime.title = fixDate.toLocaleString();
   // Odometer: AVL first, ESP32 CAN fallback.
   if (pos.odometer_m !== null && pos.odometer_m !== undefined) {
     els.vOdo.textContent = fmtOdo(pos.odometer_m);
@@ -966,6 +1060,8 @@ function updateVehicleBar(pos) {
   els.vDoors.textContent = fmtDoors(pos);
   els.vLights.textContent = fmtLights(pos);
   updateAddress(pos);
+  refreshCanFields();
+  refreshVStatus();
 }
 
 function setFollow(on) {
@@ -1259,7 +1355,7 @@ loadDevices();
 loadActivity();
 setInterval(loadStats, 15000);
 setInterval(loadDevices, 15000);
-setInterval(() => { if (selectedImei) renderDeviceList(); }, 10000);
+setInterval(() => { if (selectedImei) { renderDeviceList(); refreshVStatus(); } }, 10000);
 window.addEventListener('tp:lang', () => {
   renderDeviceList();
   renderActivity();
