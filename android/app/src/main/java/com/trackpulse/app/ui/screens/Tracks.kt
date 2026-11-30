@@ -258,6 +258,7 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
                         modifier = Modifier.fillMaxWidth().height(340.dp),
                         cameraPositionState = camera,
                         properties = MapProperties(),
+                        // Zoom +/- bottom-right (web parity).
                         uiSettings = MapUiSettings(zoomControlsEnabled = true)
                     ) {
                         val line = points.map { LatLng(it.latitude, it.longitude) }
@@ -275,7 +276,8 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
                                     state = MarkerState(LatLng(it.latitude, it.longitude)),
                                     title = "End",
                                     snippet = formatDateTime(it.timestamp_ms),
-                                    icon = navArrowIcon(context, true),
+                                    // 2x bigger vehicle arrow (web replay parity).
+                                    icon = com.trackpulse.app.ui.navArrowIconSized(context, true, false, 96),
                                     rotation = it.angle.toFloat(),
                                     anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
                                 )
@@ -289,12 +291,22 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
             if (points.isNotEmpty()) {
                 val first = points.first()
                 val last = points.last()
+                val canN = points.count { it.rpm != null }
+                val maxRpm = points.mapNotNull { it.rpm }.maxOrNull()
                 Text(
                     "${points.size} points • ${"%.2f km".format(trackDistanceKm(points))} • " +
                         "${formatDateTime(first.timestamp_ms)} → ${formatDateTime(last.timestamp_ms)}",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
+                if (canN > 0) {
+                    Text(
+                        "CAN $canN/${points.size} pts • max ${maxRpm ?: "—"} rpm • ign ${last.ignition?.let { if (it == 1L) "ON" else "OFF" } ?: "–"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                    )
+                }
                 Button(
                     onClick = { vm.load() },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
@@ -344,7 +356,8 @@ private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
                 }
                 if (points.size > 1) {
                     points.last().let {
-                        val m = com.trackpulse.app.ui.maps.navMarker(mv, ctx, true, it.angle.toFloat(), "End")
+                        // 2x bigger vehicle arrow (web OSM 68px parity).
+                        val m = com.trackpulse.app.ui.maps.navMarker(mv, ctx, true, it.angle.toFloat(), "End", sizeDp = 68)
                         m.position = org.osmdroid.util.GeoPoint(it.latitude, it.longitude)
                         m.snippet = formatDateTime(it.timestamp_ms)
                         mv.overlays.add(m)

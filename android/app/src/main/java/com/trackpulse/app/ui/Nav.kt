@@ -109,6 +109,14 @@ fun MainScaffold(onLogout: () -> Unit) {
     val tabsNav = rememberNavController()
     val backStack by tabsNav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
+    // Localized bottom tabs (EN/FR/AR, web Settings → Language parity).
+    val tabs = listOf(
+        Tab(Routes.LIVE, tr("nav.live"), Icons.Filled.Map),
+        Tab(Routes.REPORTS, tr("nav.reports"), Icons.Filled.DirectionsCar),
+        Tab(Routes.REPLAY, tr("nav.replay"), Icons.Filled.PlayCircle),
+        Tab(Routes.TRACKS, tr("nav.trips"), Icons.Filled.History),
+        Tab(Routes.MORE, tr("nav.more"), Icons.Filled.MoreHoriz)
+    )
     Scaffold(
         bottomBar = {
             NavigationBar {

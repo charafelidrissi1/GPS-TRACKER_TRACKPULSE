@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.trackpulse.app.data.ApiProvider
+import com.trackpulse.app.data.CanReport
 import com.trackpulse.app.data.DailyRow
 import com.trackpulse.app.data.Device
 import com.trackpulse.app.data.FleetRow
@@ -25,7 +26,7 @@ import java.time.ZoneId
 
 enum class ReportTab(val label: String) {
     SUMMARY("Summary"), TRIPS("Trips"), STOPS("Stops"), SPEEDING("Speeding"),
-    IDLE("Idle"), HEATMAP("Heatmap"), DAILY("Daily"), FLEET("Fleet"), GPS("GPS Data")
+    IDLE("Idle"), HEATMAP("Heatmap"), DAILY("Daily"), FLEET("Fleet"), CAN("CAN"), GPS("GPS Data")
 }
 
 class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
@@ -75,6 +76,9 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
 
     private val _fleet = MutableStateFlow<List<FleetRow>>(emptyList())
     val fleet: StateFlow<List<FleetRow>> = _fleet.asStateFlow()
+
+    private val _can = MutableStateFlow<CanReport?>(null)
+    val can: StateFlow<CanReport?> = _can.asStateFlow()
 
     private val _positions = MutableStateFlow<List<Position>>(emptyList())
     val positions: StateFlow<List<Position>> = _positions.asStateFlow()
@@ -199,6 +203,12 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
                             provider, { it.fleet(from, to) }, serverUrl
                         ).getOrThrow().fleet
                     }
+                    ReportTab.CAN -> {
+                        val id = _imei.value ?: return@launch
+                        _can.value = safeCall(
+                            provider, { it.can(id, from, to) }, serverUrl
+                        ).getOrNull()
+                    }
                     ReportTab.GPS -> {
                         val id = _imei.value ?: return@launch
                         _positions.value = safeCall(
@@ -213,25 +223,47 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
         }
     }
 
-    /** Downloads the CSV for the active tab (or GPS track). */
+    /** Downloads the CSV for the active tab (per-endpoint format=csv). */
     suspend fun exportCsv(): ByteArray? {
         if (serverUrl.isBlank()) return null
         val (from, to) = range()
         return try {
             val current = _tab.value
+            val api = provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
             val response = when (current) {
-                ReportTab.FLEET -> provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
-                    .fleetCsv(from, to)
-                ReportTab.GPS, ReportTab.TRIPS, ReportTab.STOPS, ReportTab.SPEEDING, ReportTab.IDLE,
-                ReportTab.DAILY, ReportTab.HEATMAP -> {
+                ReportTab.FLEET -> api.fleetCsv(from, to)
+                ReportTab.TRIPS -> {
                     val id = _imei.value ?: return null
-                    provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
-                        .tracksCsv(id, from, to)
+                    api.tripsCsv(id, from, to)
+                }
+                ReportTab.STOPS -> {
+                    val id = _imei.value ?: return null
+                    api.stopsCsv(id, from, to)
+                }
+                ReportTab.DAILY -> {
+                    val id = _imei.value ?: return null
+                    api.dailyCsv(id, from, to)
+                }
+                ReportTab.SPEEDING -> {
+                    val id = _imei.value ?: return null
+                    api.speedingCsv(id, from, to)
+                }
+                ReportTab.IDLE -> {
+                    val id = _imei.value ?: return null
+                    api.idleCsv(id, from, to)
+                }
+                ReportTab.HEATMAP -> api.heatmapCsv(_imei.value, from, to)
+                ReportTab.CAN -> {
+                    val id = _imei.value ?: return null
+                    api.canCsv(id, from, to)
+                }
+                ReportTab.GPS -> {
+                    val id = _imei.value ?: return null
+                    api.tracksCsv(id, from, to)
                 }
                 else -> {
                     val id = _imei.value ?: return null
-                    provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
-                        .summaryCsv(id, from, to)
+                    api.summaryCsv(id, from, to)
                 }
             }
             if (response.isSuccessful) response.body()?.bytes() else null

@@ -10,10 +10,15 @@ import com.trackpulse.app.data.HeatCell
 import com.trackpulse.app.data.Position
 import com.trackpulse.app.data.ServiceLocator
 import com.trackpulse.app.data.safeCall
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
 
@@ -46,6 +51,19 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
+
+    // Reverse-geocoded address for the selected vehicle (web vehicle bar).
+    // Cached per ~100m cell, throttled to one Nominatim lookup per 15s.
+    private val _address = MutableStateFlow<String?>(null)
+    val address: StateFlow<String?> = _address.asStateFlow()
+
+    private val addrCache = mutableMapOf<String, String>()
+    private var addrLastAt = 0L
+    private var addrFor = ""
+    private val geoHttp = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
 
     private var serverUrl: String = ""
     private var attached = false
@@ -83,6 +101,12 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
 
     fun select(device: Device?) {
         _selected.value = device
+        if (device?.latest != null) {
+            loadAddress(device.latest!!)
+        } else {
+            _address.value = null
+            addrFor = ""
+        }
     }
 
     fun setQuery(q: String) {
@@ -118,7 +142,10 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
             if (d.imei == pos.imei) d.copy(latest = pos, online = true) else d
         }
         _selected.value?.let { sel ->
-            if (sel.imei == pos.imei) _selected.value = sel.copy(latest = pos, online = true)
+            if (sel.imei == pos.imei) {
+                _selected.value = sel.copy(latest = pos, online = true)
+                loadAddress(pos)
+            }
         }
     }
 
@@ -128,6 +155,46 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
 
     fun clearError() {
         _error.value = null
+    }
+
+    /** Reverse-geocode via Nominatim (OSM usage policy: cached + throttled). */
+    fun loadAddress(pos: Position) {
+        val key4 = "%.4f,%.4f".format(pos.latitude, pos.longitude)
+        val key3 = "%.3f,%.3f".format(pos.latitude, pos.longitude)
+        val hit = addrCache[key4] ?: addrCache[key3]
+        if (hit != null) {
+            _address.value = hit
+            return
+        }
+        // Fallback coords immediately; fresh lookup at most once per 15s.
+        _address.value = "%.5f, %.5f".format(pos.latitude, pos.longitude)
+        val now = System.currentTimeMillis()
+        if (now - addrLastAt < 15_000) return
+        addrLastAt = now
+        val mine = "${pos.imei}@$key4"
+        addrFor = mine
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val req = Request.Builder()
+                    .url("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.latitude}&lon=${pos.longitude}&zoom=16")
+                    .header("User-Agent", "TrackPulse-Android/1.0")
+                    .build()
+                geoHttp.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@launch
+                    val body = resp.body?.string() ?: return@launch
+                    val label = JSONObject(body).optString("display_name", "")
+                    if (label.isNotBlank()) {
+                        addrCache[key4] = label
+                        addrCache[key3] = label
+                    }
+                    if (addrFor == mine) {
+                        _address.value = label.ifBlank { "%.5f, %.5f".format(pos.latitude, pos.longitude) }
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep coords fallback.
+            }
+        }
     }
 }
 

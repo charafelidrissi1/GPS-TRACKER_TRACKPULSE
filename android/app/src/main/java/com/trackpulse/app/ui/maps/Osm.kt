@@ -30,6 +30,8 @@ fun createOsmMap(context: Context): MapView {
     return MapView(context).apply {
         setTileSource(TileSourceFactory.MAPNIK)
         setMultiTouchControls(true)
+        // Zoom +/- bottom-right (mirrors web replay/dashboard OSM control).
+        setBuiltInZoomControls(true)
         controller.setZoom(12.0)
         minZoomLevel = 3.0
         maxZoomLevel = 19.0
@@ -67,15 +69,73 @@ class EsriSatSource : OnlineTileSourceBase(
     }
 }
 
-/** Teal (online) / grey (offline) navigation arrow, matching the web cursor. */
-fun navMarker(map: MapView, context: Context, online: Boolean, headingDeg: Float, title: String? = null): Marker {
+/** Teal (online) / grey (offline) navigation arrow, matching the web cursor.
+ *  Amber tint when selected (matches web deselect-refresh tint).
+ *  @param sizeDp arrow size in dp (48 dashboard, 68 replay per web OSM 68px). */
+fun navMarker(
+    map: MapView,
+    context: Context,
+    online: Boolean,
+    headingDeg: Float,
+    title: String? = null,
+    selected: Boolean = false,
+    sizeDp: Int = 48
+): Marker {
     val res = if (online) R.drawable.ic_nav_arrow else R.drawable.ic_nav_arrow_offline
-    val drawable = ContextCompat.getDrawable(context, res)!!
-    val sizePx = (48 * context.resources.displayMetrics.density).toInt()
+    val raw = ContextCompat.getDrawable(context, res)!!.mutate()
+    if (selected && online) {
+        raw.setTint(android.graphics.Color.rgb(0xF5, 0x9E, 0x0B))
+    }
+    val sizePx = (sizeDp * context.resources.displayMetrics.density).toInt()
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    drawable.setBounds(0, 0, sizePx, sizePx)
-    drawable.draw(canvas)
+    raw.setBounds(0, 0, sizePx, sizePx)
+    raw.draw(canvas)
+    val m = Marker(map)
+    m.icon = android.graphics.drawable.BitmapDrawable(context.resources, bitmap)
+    m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+    m.rotation = headingDeg
+    if (title != null) m.title = title
+    return m
+}
+
+/** Speed-colored directional arrow (Traccar-style MapRoutePoints, web replay).
+ *  Triangle colored by its own speed, rotated by GPS heading. */
+fun speedArrowMarker(
+    map: MapView,
+    context: Context,
+    headingDeg: Float,
+    colorRgb: Int,
+    title: String? = null,
+    sizeDp: Int = 20
+): Marker {
+    val sizePx = (sizeDp * context.resources.displayMetrics.density).toInt()
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorRgb
+        style = android.graphics.Paint.Style.FILL
+    }
+    val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 3.5f * context.resources.displayMetrics.density / 2f
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    // Equilateral-ish triangle pointing up (head at top center).
+    val path = android.graphics.Path().apply {
+        val cx = sizePx / 2f
+        val top = sizePx * 0.08f
+        val bottom = sizePx * 0.88f
+        val half = sizePx * 0.32f
+        moveTo(cx, top)
+        lineTo(cx + half, bottom)
+        lineTo(cx, bottom - sizePx * 0.22f)
+        lineTo(cx - half, bottom)
+        close()
+    }
+    canvas.drawPath(path, paint)
+    canvas.drawPath(path, stroke)
     val m = Marker(map)
     m.icon = android.graphics.drawable.BitmapDrawable(context.resources, bitmap)
     m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.trackpulse.app.LocalSession
+import com.trackpulse.app.data.CanReport
 import com.trackpulse.app.data.DailyRow
 import com.trackpulse.app.data.Device
 import com.trackpulse.app.data.FleetRow
@@ -58,11 +59,31 @@ import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.csvFileName
+import com.trackpulse.app.ui.fmtDoorsPos
+import com.trackpulse.app.ui.fmtFuelPos
+import com.trackpulse.app.ui.fmtIgn
+import com.trackpulse.app.ui.fmtOdoPos
+import com.trackpulse.app.ui.fmtVoltPos
 import com.trackpulse.app.ui.formatDateTime
 import com.trackpulse.app.ui.formatDuration
 import com.trackpulse.app.ui.formatKm
 import com.trackpulse.app.ui.shareCsv
+import com.trackpulse.app.ui.tr
 import kotlinx.coroutines.launch
+
+private fun tabLabel(tab: ReportTab): String = when (tab) {
+    ReportTab.SUMMARY -> "Summary"
+    ReportTab.TRIPS -> "Trips"
+    ReportTab.STOPS -> "Stops"
+    ReportTab.SPEEDING -> "Speeding"
+    ReportTab.IDLE -> "Idle"
+    ReportTab.HEATMAP -> "Heatmap"
+    ReportTab.DAILY -> "Daily"
+    ReportTab.FLEET -> "Fleet"
+    ReportTab.CAN -> "CAN"
+    ReportTab.GPS -> "GPS Data"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) {
@@ -84,7 +105,7 @@ fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Fleet reports", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("rep.title"), fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = { vm.reload() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Reload")
@@ -134,7 +155,7 @@ fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) 
                     label = { Text("7d") }
                 )
             }
-            // Tabs
+            // Tabs (CAN included, web parity)
             androidx.compose.foundation.lazy.LazyRow(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -143,7 +164,7 @@ fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) 
                     FilterChip(
                         selected = tab == t,
                         onClick = { vm.setTab(t) },
-                        label = { Text(t.label) }
+                        label = { Text(tabLabel(t)) }
                     )
                 }
             }
@@ -153,10 +174,14 @@ fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) 
                 ReportTab.TRIPS -> TripsPane(vm.trips.collectAsState().value)
                 ReportTab.STOPS -> StopsPane(vm.stops.collectAsState().value)
                 ReportTab.SPEEDING -> SpeedingPane(vm.speeding.collectAsState().value)
-                ReportTab.IDLE -> IdlePane(vm.idle.collectAsState().value)
+                ReportTab.IDLE -> IdlePane(
+                    periods = vm.idle.collectAsState().value,
+                    summary = vm.summary.collectAsState().value
+                )
                 ReportTab.HEATMAP -> HeatPane(vm.heat.collectAsState().value)
                 ReportTab.DAILY -> DailyPane(vm.daily.collectAsState().value)
                 ReportTab.FLEET -> FleetPane(vm.fleet.collectAsState().value)
+                ReportTab.CAN -> CanPane(vm.can.collectAsState().value)
                 ReportTab.GPS -> GpsPane(
                     positions = vm.positions.collectAsState().value,
                     onExport = {
@@ -218,9 +243,23 @@ private fun RangeField(
 @Composable
 private fun SummaryPane(s: FleetSummary?) {
     if (s == null) {
-        EmptyState("No summary", "Pick a device and range, then reload.")
+        EmptyState(tr("rep.no_summary"), tr("rep.no_summary_hint"))
         return
     }
+    // Honest idle label (engine-verified vs legacy, MAF dt clamp + battery
+    // clamp live server-side; the app surfaces the distinction).
+    val idleHint = when {
+        s.idle_count == 0 && s.rpm_points > 0 -> tr("rep.idle_noeng")
+        s.idle_count == 0 -> tr("rep.idle_none")
+        s.idle_rpm_points > 0 -> "${formatDuration(s.idle_secs)} • ${tr("rep.idle_verified")}"
+        else -> "${formatDuration(s.idle_secs)} • ${tr("rep.idle_legacy")}"
+    }
+    val fuelLine = if (s.fuel_maf_l != null) {
+        val per100 = s.fuel_maf_per100km?.let { "%.1f L/100km".format(it) } ?: "—"
+        "MAF %.1f L (%s)".format(s.fuel_maf_l, per100)
+    } else if (s.fuel_used_l != null) {
+        "%.2f L (%s)".format(s.fuel_used_l, tr("rep.fuel_level"))
+    } else "—"
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
             Card(modifier = Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(1.dp)) {
@@ -232,8 +271,18 @@ private fun SummaryPane(s: FleetSummary?) {
                     Text("Driving: ${formatDuration(s.driving_secs)} • Stopped: ${formatDuration(s.stopped_secs)}")
                     Text("Max: ${s.max_speed_kmh} km/h • Avg moving: %.1f km/h".format(s.avg_moving_speed_kmh))
                     Text("Overspeed (>${s.overspeed_threshold_kmh}): ${s.overspeed_count} • Segments: ${s.speeding_segments}")
-                    Text("Idle: ${s.idle_count} (${formatDuration(s.idle_secs)})")
-                    s.fuel_used_l?.let { Text("Fuel used: %.2f L".format(it)) }
+                    Text("Idle: ${s.idle_count} ($idleHint)")
+                    Text("${tr("rep.fuel_maf")}: $fuelLine")
+                    s.max_rpm?.let { Text("RPM max $it • avg ${s.avg_rpm?.let { "%.0f".format(it) } ?: "—"} • points ${s.rpm_points}") }
+                        ?: Text("RPM: — (no CAN)")
+                    if (s.max_coolant_c != null || s.max_rail_bar != null) {
+                        Text("Engine: ${s.max_coolant_c?.let { "$it °C" } ?: "—"} • ${s.max_rail_bar?.let { "$it bar" } ?: "—"}")
+                    }
+                    if (s.batt_min_mv != null && s.batt_max_mv != null) {
+                        // Battery clamp (7–16.5V) applied server-side; show V.
+                        Text("Battery: %.1f V → %.1f V".format(s.batt_min_mv / 1000.0, s.batt_max_mv / 1000.0))
+                    }
+                    s.peak_map_kpa?.let { Text("Boost peak: $it kPa") }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -244,7 +293,7 @@ private fun SummaryPane(s: FleetSummary?) {
 @Composable
 private fun TripsPane(trips: List<Trip>) {
     if (trips.isEmpty()) {
-        EmptyState("No trips", "Movement between stops/gaps appears here.")
+        EmptyState(tr("rep.no_trips"), tr("rep.no_trips_hint"))
         return
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -256,10 +305,19 @@ private fun TripsPane(trips: List<Trip>) {
                         fontWeight = FontWeight.SemiBold
                     )
                     Text("${formatKm(t.distance_km)} • ${formatDuration(t.duration_secs)} • avg %.1f km/h • max %d km/h".format(t.avg_speed_kmh, t.max_speed_kmh))
-                    Text(
-                        "(%.4f, %.4f) → (%.4f, %.4f) • %d pts".format(t.start_lat, t.start_lon, t.end_lat, t.end_lon, t.points),
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                    // Geofence-resolved From → To (web parity: place names).
+                    val from = t.start_place?.takeIf { it.isNotBlank() } ?: "%.4f,%.4f".format(t.start_lat, t.start_lon)
+                    val to = t.end_place?.takeIf { it.isNotBlank() } ?: "%.4f,%.4f".format(t.end_lat, t.end_lon)
+                    Text("$from → $to • ${t.points} pts", style = MaterialTheme.typography.labelSmall)
+                    // MAF fuel + engine columns (None without CAN).
+                    val canBits = buildList {
+                        t.est_fuel_l?.let { add("⛽ %.2f L".format(it)) }
+                        t.avg_rpm?.let { add("%.0f rpm".format(it)) }
+                        t.max_coolant_c?.let { add("$it °C") }
+                    }
+                    if (canBits.isNotEmpty()) {
+                        Text(canBits.joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }
@@ -309,12 +367,22 @@ private fun SpeedingPane(segments: List<SpeedSegment>) {
 }
 
 @Composable
-private fun IdlePane(periods: List<IdlePeriod>) {
+private fun IdlePane(periods: List<IdlePeriod>, summary: FleetSummary?) {
     if (periods.isEmpty()) {
-        EmptyState("No idle periods", "Engine-on stationary periods appear here.")
+        val hint = if (summary?.rpm_points ?: 0 > 0) tr("rep.idle_noeng") else tr("rep.idle_none")
+        EmptyState("No idle periods", "Engine-on stationary periods appear here. ($hint)")
         return
     }
+    val verified = (summary?.idle_rpm_points ?: 0) > 0
     LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Text(
+                if (verified) tr("rep.idle_verified") else tr("rep.idle_legacy"),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
         items(periods) { p ->
             Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Column(Modifier.padding(12.dp)) {
@@ -388,6 +456,53 @@ private fun FleetPane(rows: List<FleetRow>) {
 }
 
 @Composable
+private fun CanPane(report: CanReport?) {
+    val cov = report?.coverage
+    if (cov == null || (cov.points == 0)) {
+        EmptyState(tr("rep.no_can"), tr("rep.no_can_hint"))
+        return
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(1.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Coverage %.1f%% (%d/%d points)".format(cov.coverage_pct, cov.can_points, cov.points), fontWeight = FontWeight.Bold)
+                    cov.eco_pct?.let { Text("ECO %.1f%% of CAN time".format(it)) }
+                    Text("RPM <1500 %.1f%% • 1500–2500 %.1f%% • 2500–3500 %.1f%% • >3500 %.1f%%".format(
+                        cov.bands.lt1500_pct, cov.bands.b1500_2500_pct, cov.bands.b2500_3500_pct, cov.bands.gt3500_pct
+                    ), style = MaterialTheme.typography.bodySmall)
+                    Text("Hard brakes ${cov.hard_brakes} • unbuckled ${formatKm(cov.unbuckled_km)} • door-ajar ${cov.door_ajar_alerts}",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        val trips = report.trips
+        if (trips.isEmpty()) {
+            item { Text("No CAN trips in range.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp)) }
+        } else {
+            items(trips) { t ->
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("#${t.trip_no} ${formatDateTime(t.start_ms)} → ${formatDateTime(t.end_ms)}", fontWeight = FontWeight.SemiBold)
+                        val bits = buildList {
+                            t.est_fuel_l?.let { add("%.2f L".format(it)) }
+                            t.avg_rpm?.let { add("avg %.0f rpm".format(it)) }
+                            t.max_rpm?.let { add("max $it") }
+                            t.max_coolant_c?.let { add("$it °C") }
+                            t.max_rail_bar?.let { add("$it bar") }
+                            t.eco_pct?.let { add("ECO %.1f%%".format(it)) }
+                            add("HB ${t.hard_brakes}")
+                        }
+                        Text(bits.joinToString(" • "), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun GpsPane(positions: List<Position>, onExport: () -> Unit) {
     if (positions.isEmpty()) {
         EmptyState("No GPS data", "Latest telemetry rows appear here.")
@@ -400,7 +515,7 @@ private fun GpsPane(positions: List<Position>, onExport: () -> Unit) {
         ) {
             AssistChip(onClick = {}, label = { Text("${positions.size} points") })
             Button(onClick = onExport) {
-                Icon(Icons.Filled.Share, contentDescription = null)
+                androidx.compose.material.icons.Icons.Filled.Share.let { Icon(it, contentDescription = null) }
                 Spacer(Modifier.padding(2.dp))
                 Text("CSV")
             }
@@ -409,13 +524,33 @@ private fun GpsPane(positions: List<Position>, onExport: () -> Unit) {
             items(positions.take(500)) { p ->
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Text(
-                        "${formatDateTime(p.timestamp_ms)} • ${p.speed} km/h",
+                        "${formatDateTime(p.timestamp_ms)} • ${p.speed} km/h • ${fmtIgn(p)}",
                         fontWeight = FontWeight.Medium
                     )
                     Text(
                         "%.5f, %.5f • alt %d • sats %d".format(p.latitude, p.longitude, p.altitude, p.satellites),
                         style = MaterialTheme.typography.labelSmall
                     )
+                    // CAN/I-O columns (GPS Data tab parity with tracks CSV).
+                    val canBits = buildList {
+                        p.rpm?.let { add("$it rpm") }
+                        p.coolant_c?.let { add("$it°C") }
+                        p.tps_pct?.let { add("thr %.0f%%".format(it)) }
+                        p.spd_can?.let { add("CAN %.0f".format(it)) }
+                        p.odo_can_km?.let { add(fmtOdoPos(p)) }
+                        if (p.handbrake != null || p.footbrake != null) {
+                            add("HB ${p.handbrake ?: "–"}/FB ${p.footbrake ?: "–"}")
+                        }
+                        add(fmtVoltPos(p))
+                        add(fmtFuelPos(p))
+                    }
+                    if (canBits.isNotEmpty()) {
+                        Text(canBits.joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val doors = fmtDoorsPos(p)
+                    if (doors != "–" && doors != "Shut") {
+                        Text("Doors $doors • ${fmtLightsPos(p)}", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }

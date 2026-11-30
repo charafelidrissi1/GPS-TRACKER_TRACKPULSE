@@ -29,13 +29,27 @@ private val DarkScheme = darkColorScheme(
     background = Color(0xFF0B1220)
 )
 
+private val OceanScheme = darkColorScheme(
+    primary = Color(0xFF22D3EE),
+    onPrimary = Color(0xFF062033),
+    primaryContainer = Color(0xFF0E3A4D),
+    secondary = Color(0xFF7DD3FC),
+    surface = Color(0xFF062033),
+    background = Color(0xFF041827)
+)
+
 @Composable
 fun TrackPulseTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    ocean: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkScheme else LightScheme,
+        colorScheme = when {
+            ocean -> OceanScheme
+            darkTheme -> DarkScheme
+            else -> LightScheme
+        },
         content = content
     )
 }

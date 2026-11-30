@@ -1,6 +1,8 @@
 package com.trackpulse.app.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -45,6 +49,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
@@ -63,8 +68,12 @@ import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.formatDateTime
-import com.trackpulse.app.ui.navArrowIcon
+import com.trackpulse.app.ui.navArrowIconSized
+import com.trackpulse.app.ui.speedBucketColor
+import com.trackpulse.app.ui.speedColorCompose
 import com.trackpulse.app.ui.trackDistanceKm
+import com.trackpulse.app.ui.tr
+import com.trackpulse.app.ui.turboRgb
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +84,60 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 private val SPEEDS = listOf(0.5f, 1f, 2f, 4f, 8f, 16f, 32f, 64f)
+
+/** One same-color run (adjacent equal buckets merged, like web buildSegGroups). */
+data class SegGroup(
+    val color: Color,
+    val androidColor: Int,
+    val pts: List<LatLng>,
+    val startIdx: Int,
+    val endIdx: Int
+)
+
+private fun buildSegGroups(points: List<Position>): Triple<List<SegGroup>, Int, Int> {
+    if (points.size < 2) return Triple(emptyList(), 0, 0)
+    var minS = Int.MAX_VALUE
+    var maxS = Int.MIN_VALUE
+    for (p in points) {
+        if (p.speed < minS) minS = p.speed
+        if (p.speed > maxS) maxS = p.speed
+    }
+    val groups = mutableListOf<SegGroup>()
+    var curPts = mutableListOf<LatLng>()
+    var curKey = ""
+    var curStart = 0
+    var curColor = Color.Blue
+    var curAndroid = 0
+    fun flush(endIdx: Int) {
+        if (curPts.size > 1) {
+            groups.add(SegGroup(curColor, curAndroid, curPts.toList(), curStart, endIdx))
+        }
+    }
+    for (i in 0 until points.size - 1) {
+        val (r, g, b) = speedBucketColor(points[i + 1].speed, minS, maxS)
+        val key = "$r,$g,$b"
+        val a = LatLng(points[i].latitude, points[i].longitude)
+        val c = LatLng(points[i + 1].latitude, points[i + 1].longitude)
+        if (curPts.isEmpty()) {
+            curPts = mutableListOf(a, c)
+            curKey = key
+            curStart = i
+            curColor = Color(r, g, b)
+            curAndroid = android.graphics.Color.rgb(r, g, b)
+        } else if (key == curKey) {
+            curPts.add(c)
+        } else {
+            flush(i)
+            curPts = mutableListOf(a, c)
+            curKey = key
+            curStart = i
+            curColor = Color(r, g, b)
+            curAndroid = android.graphics.Color.rgb(r, g, b)
+        }
+    }
+    flush(points.size - 1)
+    return Triple(groups, minS, maxS)
+}
 
 class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
     private val _devices = MutableStateFlow<List<Device>>(emptyList())
@@ -92,7 +155,8 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing.asStateFlow()
 
-    private val _speed = MutableStateFlow(8f)
+    // Default 1x (web dropped auto-speed; was 8x before).
+    private val _speed = MutableStateFlow(1f)
     val speed: StateFlow<Float> = _speed.asStateFlow()
 
     private val _follow = MutableStateFlow(true)
@@ -242,23 +306,55 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
-    val trail = remember(points, index) {
-        points.take((index + 1).coerceIn(0, maxOf(1, points.size))).map {
-            LatLng(it.latitude, it.longitude)
+    // Traccar-style Turbo speed coloring (segment color = endpoint speed).
+    val segData = remember(points) { buildSegGroups(points) }
+    val segGroups = segData.first
+    val minS = segData.second
+    val maxS = segData.third
+    val current = points.getOrNull(index)
+    // Traveled portion per segment (only the active one is partial).
+    val traveled: List<List<LatLng>> = remember(points, index, segGroups) {
+        segGroups.map { g ->
+            when {
+                index >= g.endIdx -> g.pts
+                index >= g.startIdx -> {
+                    val n = index - g.startIdx + 1
+                    g.pts.take(n)
+                }
+                else -> emptyList()
+            }
         }
     }
-    val current = points.getOrNull(index)
+    // Directional speed arrows sampled along the route (max 150, like web).
+    val arrows: List<Triple<LatLng, Float, Color>> = remember(points, minS, maxS) {
+        if (points.size < 2) emptyList()
+        else {
+            val step = maxOf(1, points.size / 150)
+            val out = mutableListOf<Triple<LatLng, Float, Color>>()
+            var i = 0
+            while (i < points.size) {
+                val p = points[i]
+                out.add(Triple(LatLng(p.latitude, p.longitude), p.angle.toFloat(), speedColorCompose(p.speed, minS, maxS)))
+                i += step
+            }
+            out
+        }
+    }
+    // 2x bigger vehicle arrow (web: OSM 68px, Google scale 1.1).
+    val carIcon: BitmapDescriptor? = remember(context) {
+        runCatching { navArrowIconSized(context, true, false, sizeDp = 96) }.getOrNull()
+    }
 
     LaunchedEffect(current?.latitude, current?.longitude, follow) {
-        if (follow && current != null) {
+        if (follow && current != null && useGoogleMap) {
             runCatching {
                 camera.animate(CameraUpdateFactory.newLatLng(LatLng(current.latitude, current.longitude)))
             }
         }
     }
-    LaunchedEffect(points) {
+    LaunchedEffect(points, useGoogleMap) {
         val first = points.firstOrNull()
-        if (first != null) {
+        if (first != null && useGoogleMap) {
             runCatching {
                 camera.move(CameraUpdateFactory.newLatLngZoom(LatLng(first.latitude, first.longitude), 13f))
             }
@@ -268,7 +364,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Route replay", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("rpl.title"), fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = { vm.load() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Reload")
@@ -295,7 +391,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     OutlinedTextField(
                         value = devices.find { it.imei == imei }?.displayName ?: "Select device",
                         onValueChange = {}, readOnly = true,
-                        label = { Text("Device") },
+                        label = { Text(tr("rpl.device")) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                         modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                     )
@@ -310,7 +406,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                 }
                 OutlinedTextField(
                     value = fromDays, onValueChange = { vm.setFromDays(it) },
-                    label = { Text("Days") }, singleLine = true,
+                    label = { Text(tr("rpl.days")) }, singleLine = true,
                     modifier = Modifier.weight(0.4f)
                 )
             }
@@ -320,29 +416,52 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
             ) {
                 if (points.isEmpty()) {
                     if (loading) LoadingRow("Loading track…")
-                    else EmptyState("No track", "Pick a device and range.")
+                    else EmptyState(tr("rpl.no_track"), tr("rpl.no_track_hint"))
                 } else if (useGoogleMap) {
                     GoogleMap(
                         modifier = Modifier.fillMaxWidth().height(320.dp),
                         cameraPositionState = camera,
                         properties = MapProperties(),
+                        // Zoom +/- bottom-right (web parity).
                         uiSettings = MapUiSettings(zoomControlsEnabled = true)
                     ) {
-                        if (trail.size > 1) Polyline(points = trail, width = 8f)
+                        // Full route (faint) + traveled (opaque) per speed color.
+                        segGroups.forEachIndexed { gi, g ->
+                            if (g.pts.size > 1) {
+                                Polyline(points = g.pts, width = 8f, color = g.color.copy(alpha = 0.35f))
+                                val tp = traveled.getOrNull(gi).orEmpty()
+                                if (tp.size > 1) Polyline(points = tp, width = 8f, color = g.color)
+                            }
+                        }
+                        // Directional speed arrows along the route.
+                        arrows.forEach { (pos, heading, col) ->
+                            Marker(
+                                state = MarkerState(pos),
+                                title = null,
+                                snippet = null,
+                                icon = arrowDescriptor(context, col),
+                                rotation = heading,
+                                anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
+                            )
+                        }
                         current?.let {
                             Marker(
                                 state = MarkerState(LatLng(it.latitude, it.longitude)),
                                 title = "${it.speed} km/h",
                                 snippet = formatDateTime(it.timestamp_ms),
-                                icon = navArrowIcon(context, true),
+                                icon = carIcon ?: navArrowIconSized(context, true, false, 48),
                                 rotation = it.angle.toFloat(),
                                 anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
                             )
                         }
                     }
                 } else {
-                    OsmReplayMap(points = points, index = index, follow = follow)
+                    OsmReplayMap(points = points, index = index, follow = follow, segGroups = segGroups, minS = minS, maxS = maxS)
                 }
+            }
+            // Turbo speed legend (gradient + min/max, like web).
+            if (points.isNotEmpty()) {
+                SpeedLegend(minS = minS, maxS = maxS)
             }
             if (points.isNotEmpty()) {
                 val size = points.size
@@ -376,7 +495,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                         Icon(Icons.Filled.SkipNext, contentDescription = "Forward")
                     }
                     FilterChip(selected = false, onClick = { vm.cycleSpeed() }, label = { Text("${speed}×") })
-                    FilterChip(selected = follow, onClick = { vm.toggleFollow() }, label = { Text("Follow") })
+                    FilterChip(selected = follow, onClick = { vm.toggleFollow() }, label = { Text(if (follow) "Following" else "Follow") })
                 }
                 Text(
                     "${trackDistanceKm(points).let { "%.2f km".format(it) }} total • ${points.size} points",
@@ -389,47 +508,139 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
 }
 
 @Composable
+private fun SpeedLegend(minS: Int, maxS: Int) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        val stops = remember {
+            (0..8).map { i ->
+                val (r, g, b) = turboRgb(i / 8.0)
+                Color(r, g, b)
+            }
+        }
+        Box(
+            Modifier.fillMaxWidth().height(8.dp)
+                .background(Brush.horizontalGradient(stops), shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("$minS km/h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("speed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("$maxS km/h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+// Cache colored arrow descriptors by Turbo bucket (24 max, avoids 150 bitmaps).
+private val arrowCache = mutableMapOf<String, BitmapDescriptor>()
+private fun arrowDescriptor(context: android.content.Context, color: Color): BitmapDescriptor {
+    val key = "${(color.red * 255).toInt()},${(color.green * 255).toInt()},${(color.blue * 255).toInt()}"
+    return arrowCache.getOrPut(key) {
+        val sizePx = (20 * context.resources.displayMetrics.density).toInt()
+        val bitmap = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val r = (color.red * 255).toInt()
+        val g = (color.green * 255).toInt()
+        val b = (color.blue * 255).toInt()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = android.graphics.Color.rgb(r, g, b)
+            style = android.graphics.Paint.Style.FILL
+        }
+        val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = android.graphics.Color.WHITE
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 2f * context.resources.displayMetrics.density
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        val path = android.graphics.Path().apply {
+            val cx = sizePx / 2f
+            moveTo(cx, sizePx * 0.08f)
+            lineTo(cx + sizePx * 0.32f, sizePx * 0.88f)
+            lineTo(cx, sizePx * 0.66f)
+            lineTo(cx - sizePx * 0.32f, sizePx * 0.88f)
+            close()
+        }
+        canvas.drawPath(path, paint)
+        canvas.drawPath(path, stroke)
+        com.google.android.gms.maps.model.BitmapDescriptorFactory.fromBitmap(bitmap)
+    }
+}
+
+@Composable
 private fun OsmReplayMap(
-    points: List<com.trackpulse.app.data.Position>,
+    points: List<Position>,
     index: Int,
-    follow: Boolean
+    follow: Boolean,
+    segGroups: List<SegGroup>,
+    minS: Int,
+    maxS: Int
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
     val holders = remember { mutableMapOf<String, Any>() }
+    // Rebuild overlays when the track changes (new device/range).
+    androidx.compose.runtime.key(points.size, points.firstOrNull()?.timestamp_ms, points.lastOrNull()?.timestamp_ms) {
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
             com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
                 com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
-                val full = org.osmdroid.views.overlay.Polyline().apply {
-                    outlinePaint.color = android.graphics.Color.rgb(0x93, 0xC5, 0xFD)
-                    outlinePaint.strokeWidth = 8f
+                // Traccar-style Turbo segments: faint full + opaque traveled.
+                val fulls = mutableListOf<org.osmdroid.views.overlay.Polyline>()
+                val travs = mutableListOf<org.osmdroid.views.overlay.Polyline>()
+                // Rebuild LatLng groups into GeoPoints via seg index ranges.
+                val bounds = points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+                // For OSM we re-derive groups from indices (same bucketing).
+                var gi = 0
+                for (g in segGroups) {
+                    val gp = g.pts.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+                    val full = org.osmdroid.views.overlay.Polyline().apply {
+                        outlinePaint.color = g.androidColor
+                        outlinePaint.alpha = 90
+                        outlinePaint.strokeWidth = 8f
+                    }
+                    full.setPoints(gp)
+                    val trav = org.osmdroid.views.overlay.Polyline().apply {
+                        outlinePaint.color = g.androidColor
+                        outlinePaint.alpha = 255
+                        outlinePaint.strokeWidth = 8f
+                    }
+                    trav.setPoints(emptyList())
+                    mv.overlays.add(full)
+                    mv.overlays.add(trav)
+                    fulls.add(full)
+                    travs.add(trav)
+                    gi++
                 }
-                val traveled = org.osmdroid.views.overlay.Polyline().apply {
-                    outlinePaint.color = android.graphics.Color.rgb(0x25, 0x63, 0xEB)
-                    outlinePaint.strokeWidth = 8f
+                // Directional speed arrows (max 150, static along route).
+                val arrowOverlays = mutableListOf<org.osmdroid.views.overlay.Marker>()
+                if (points.size >= 2) {
+                    val step = maxOf(1, points.size / 150)
+                    var i = 0
+                    while (i < points.size) {
+                        val p = points[i]
+                        val col = com.trackpulse.app.ui.speedColorAndroid(p.speed, minS, maxS)
+                        val m = com.trackpulse.app.ui.maps.speedArrowMarker(mv, ctx, p.angle.toFloat(), col, "${p.speed} km/h")
+                        m.position = org.osmdroid.util.GeoPoint(p.latitude, p.longitude)
+                        mv.overlays.add(m)
+                        arrowOverlays.add(m)
+                        i += step
+                    }
                 }
-                val car = com.trackpulse.app.ui.maps.navMarker(mv, ctx, true, 0f, "Vehicle")
-                mv.overlays.add(full)
-                mv.overlays.add(traveled)
+                // 2x bigger vehicle arrow (web OSM 68px).
+                val car = com.trackpulse.app.ui.maps.navMarker(mv, ctx, true, 0f, "Vehicle", sizeDp = 68)
                 mv.overlays.add(car)
-                holders["full"] = full
-                holders["traveled"] = traveled
+                holders["fulls"] = fulls
+                holders["travs"] = travs
                 holders["car"] = car
                 holders["map"] = mv
-                val line = points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
-                if (line.size > 1) {
-                    full.setPoints(line)
+                if (bounds.size > 1) {
                     var n = 90.0; var s = -90.0; var e = -180.0; var w = 180.0
-                    for (p in line) {
+                    for (p in bounds) {
                         if (p.latitude > s) s = p.latitude
                         if (p.latitude < n) n = p.latitude
                         if (p.longitude > e) e = p.longitude
                         if (p.longitude < w) w = p.longitude
                     }
                     mv.zoomToBoundingBox(org.osmdroid.util.BoundingBox(n, e, s, w), false, 90)
-                } else if (line.size == 1) {
-                    mv.controller.setCenter(line[0])
+                } else if (bounds.size == 1) {
+                    mv.controller.setCenter(bounds[0])
                     mv.controller.setZoom(15.0)
                 }
             }
@@ -437,15 +648,25 @@ private fun OsmReplayMap(
         update = { mv ->
             com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
             @Suppress("UNCHECKED_CAST")
-            val full = holders["full"] as? org.osmdroid.views.overlay.Polyline ?: return@AndroidView
+            val fulls = holders["fulls"] as? List<org.osmdroid.views.overlay.Polyline> ?: return@AndroidView
             @Suppress("UNCHECKED_CAST")
-            val traveled = holders["traveled"] as? org.osmdroid.views.overlay.Polyline ?: return@AndroidView
-            @Suppress("UNCHECKED_CAST")
+            val travs = holders["travs"] as? List<org.osmdroid.views.overlay.Polyline> ?: return@AndroidView
             val car = holders["car"] as? org.osmdroid.views.overlay.Marker ?: return@AndroidView
             val cur = points.getOrNull(index) ?: return@AndroidView
-            val upto = points.take((index + 1).coerceIn(0, maxOf(1, points.size)))
-                .map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
-            traveled.setPoints(upto)
+            // Reveal traveled portion per segment.
+            for ((gi, g) in segGroups.withIndex()) {
+                val trav = travs.getOrNull(gi) ?: continue
+                val full = fulls.getOrNull(gi) ?: continue
+                val want: List<org.osmdroid.util.GeoPoint> = when {
+                    index >= g.endIdx -> full.points
+                    index >= g.startIdx -> {
+                        val n = index - g.startIdx + 1
+                        g.pts.take(n).map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+                    }
+                    else -> emptyList()
+                }
+                trav.setPoints(want)
+            }
             val gp = org.osmdroid.util.GeoPoint(cur.latitude, cur.longitude)
             car.position = gp
             car.rotation = cur.angle.toFloat()
@@ -462,4 +683,5 @@ private fun OsmReplayMap(
             holders.clear()
         }
     }
+    } // key(track)
 }

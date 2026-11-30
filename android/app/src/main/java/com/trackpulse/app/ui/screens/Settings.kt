@@ -154,6 +154,10 @@ fun SettingsScreen(
         mutableStateOf((settings?.idle_threshold_minutes ?: 15L).toString())
     }
     var mapsKey by remember(settings) { mutableStateOf(settings?.google_maps_api_key ?: "") }
+    var themeAdmin by remember(settings) { mutableStateOf(settings?.theme ?: "auto") }
+    var mapsProvider by remember(settings) { mutableStateOf(settings?.map_provider ?: "osm") }
+    var langAdmin by remember(settings) { mutableStateOf(settings?.language ?: "en") }
+    val appLang by session.store.appLang.collectAsState(initial = "system")
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
@@ -199,15 +203,36 @@ fun SettingsScreen(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Appearance", fontWeight = FontWeight.Bold)
                     Text(
-                        "App theme (web dashboard has its own picker in Settings and the user menu).",
+                        "App theme — System/Auto follow the OS, Ocean is deep-blue dark (web parity).",
                         style = MaterialTheme.typography.labelMedium
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
+                        listOf("system" to "System", "auto" to "Auto", "light" to "Light", "dark" to "Dark", "ocean" to "Ocean").forEach { (value, label) ->
                             androidx.compose.material3.FilterChip(
                                 selected = themeMode == value,
                                 onClick = {
                                     scope.launch { session.store.setThemeMode(value) }
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Card(elevation = CardDefaults.cardElevation(1.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Language", fontWeight = FontWeight.Bold)
+                    Text(
+                        "App language (EN/FR/AR, mirrors web Settings → Language). System = English.",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("system" to "System", "en" to "EN", "fr" to "FR", "ar" to "ع").forEach { (value, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = appLang == value,
+                                onClick = {
+                                    scope.launch { session.store.setAppLang(value) }
                                 },
                                 label = { Text(label) }
                             )
@@ -298,6 +323,36 @@ fun SettingsScreen(
                                 label = { Text("Google Maps API key (browser key)") }, singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Text("Map provider (OSM free, Google needs key)", fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("osm" to "OSM", "google" to "Google").forEach { (value, label) ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = mapsProvider == value,
+                                        onClick = { mapsProvider = value },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                            Text("Platform theme (admin default)", fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("auto" to "Auto", "light" to "Light", "dark" to "Dark", "ocean" to "Ocean").forEach { (value, label) ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = themeAdmin == value,
+                                        onClick = { themeAdmin = value },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                            Text("Platform language (admin default)", fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("en" to "EN", "fr" to "FR", "ar" to "ع").forEach { (value, label) ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = langAdmin == value,
+                                        onClick = { langAdmin = value },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
                             Button(
                                 onClick = {
                                     vm.save(
@@ -306,7 +361,10 @@ fun SettingsScreen(
                                             overspeed_kmh = overspeed.toIntOrNull()?.coerceIn(1, 300) ?: 80,
                                             online_timeout_seconds = (onlineMin.toLongOrNull()?.coerceIn(1, 1440) ?: 5L) * 60,
                                             idle_threshold_minutes = idleMin.toLongOrNull()?.coerceIn(5, 180) ?: 15L,
-                                            google_maps_api_key = mapsKey.trim()
+                                            google_maps_api_key = mapsKey.trim(),
+                                            theme = themeAdmin,
+                                            map_provider = mapsProvider,
+                                            language = langAdmin
                                         )
                                     )
                                 },

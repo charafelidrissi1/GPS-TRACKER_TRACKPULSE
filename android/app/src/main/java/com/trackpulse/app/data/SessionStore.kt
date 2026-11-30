@@ -18,6 +18,7 @@ class SessionStore(private val appContext: Context) {
     private val serverUrlKey = stringPreferencesKey("server_url")
     private val tokenKey = stringPreferencesKey("session_token")
     private val themeModeKey = stringPreferencesKey("theme_mode")
+    private val langKey = stringPreferencesKey("app_lang")
 
     /** In-memory mirror so OkHttp interceptors can read the token synchronously. */
     @Volatile var token: String? = null
@@ -29,13 +30,25 @@ class SessionStore(private val appContext: Context) {
 
     val tokenFlow: Flow<String?> = appContext.dataStore.data.map { prefs -> prefs[tokenKey] }
 
-    /** UI theme: "system" (default), "light" or "dark". Web has its own picker. */
+    /** UI theme: "system" (default), "light", "dark", "ocean", "auto".
+     *  "system" and "auto" both follow the OS; "ocean" is a deep-blue dark
+     *  theme (mirrors web Settings → Appearance). */
     val themeMode: Flow<String> =
         appContext.dataStore.data.map { prefs -> prefs[themeModeKey] ?: "system" }
 
     suspend fun setThemeMode(value: String) {
-        val v = if (value in setOf("system", "light", "dark")) value else "system"
+        val v = if (value in setOf("system", "auto", "light", "dark", "ocean")) value else "system"
         appContext.dataStore.edit { it[themeModeKey] = v }
+    }
+
+    /** App language: "system" (default = English), "en", "fr", "ar".
+     *  Mirrors web Settings → Language + per-browser override. */
+    val appLang: Flow<String> =
+        appContext.dataStore.data.map { prefs -> prefs[langKey] ?: "system" }
+
+    suspend fun setAppLang(value: String) {
+        val v = if (value in setOf("system", "en", "fr", "ar")) value else "system"
+        appContext.dataStore.edit { it[langKey] = v }
     }
 
     suspend fun currentServerUrl(): String = serverUrl.first()

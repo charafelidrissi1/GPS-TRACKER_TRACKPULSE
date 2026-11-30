@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        // Free OpenStreetMap maps (osmdroid) alongside Google Maps.
-        versionName = "0.0.5"
+        versionCode = 6
+        // CAN-aware (ESP32 merge), Turbo replay, CAN reports, FR/AR, Ocean.
+        versionName = "0.1.0"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

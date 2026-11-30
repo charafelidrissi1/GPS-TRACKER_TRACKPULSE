@@ -110,6 +110,34 @@ interface ApiService {
         @Query("limit") limit: Int = 5000
     ): TripsResponse
 
+    @GET("api/reports/trips")
+    @Streaming
+    suspend fun tripsCsv(
+        @Query("imei") imei: String,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("limit") limit: Int = 5000,
+        @Query("format") format: String = "csv"
+    ): Response<ResponseBody>
+
+    @GET("api/reports/can")
+    suspend fun can(
+        @Query("imei") imei: String,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("limit") limit: Int = 5000
+    ): CanReport
+
+    @GET("api/reports/can")
+    @Streaming
+    suspend fun canCsv(
+        @Query("imei") imei: String,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("limit") limit: Int = 5000,
+        @Query("format") format: String = "csv"
+    ): Response<ResponseBody>
+
     @GET("api/reports/stops")
     suspend fun stops(
         @Query("imei") imei: String,
@@ -118,6 +146,16 @@ interface ApiService {
         @Query("limit") limit: Int = 5000
     ): StopsResponse
 
+    @GET("api/reports/stops")
+    @Streaming
+    suspend fun stopsCsv(
+        @Query("imei") imei: String,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("limit") limit: Int = 5000,
+        @Query("format") format: String = "csv"
+    ): Response<ResponseBody>
+
     @GET("api/reports/daily")
     suspend fun daily(
         @Query("imei") imei: String,
@@ -125,6 +163,16 @@ interface ApiService {
         @Query("to") to: Long? = null,
         @Query("limit") limit: Int = 5000
     ): DailyResponse
+
+    @GET("api/reports/daily")
+    @Streaming
+    suspend fun dailyCsv(
+        @Query("imei") imei: String,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("limit") limit: Int = 5000,
+        @Query("format") format: String = "csv"
+    ): Response<ResponseBody>
 
     @GET("api/reports/fleet")
     suspend fun fleet(
@@ -150,6 +198,17 @@ interface ApiService {
         @Query("idle_minutes") idleMinutes: Long? = null
     ): IdleResponse
 
+    @GET("api/reports/idle")
+    @Streaming
+    suspend fun idleCsv(
+        @Query("imei") imei: String,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("limit") limit: Int = 5000,
+        @Query("idle_minutes") idleMinutes: Long? = null,
+        @Query("format") format: String = "csv"
+    ): Response<ResponseBody>
+
     @GET("api/reports/speeding")
     suspend fun speeding(
         @Query("imei") imei: String,
@@ -157,6 +216,16 @@ interface ApiService {
         @Query("to") to: Long? = null,
         @Query("limit") limit: Int = 5000
     ): SpeedingResponse
+
+    @GET("api/reports/speeding")
+    @Streaming
+    suspend fun speedingCsv(
+        @Query("imei") imei: String,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("limit") limit: Int = 5000,
+        @Query("format") format: String = "csv"
+    ): Response<ResponseBody>
 
     @GET("api/reports/heatmap")
     suspend fun heatmap(
@@ -167,6 +236,18 @@ interface ApiService {
         @Query("grid") grid: Double? = null,
         @Query("kind") kind: String? = null
     ): HeatmapResponse
+
+    @GET("api/reports/heatmap")
+    @Streaming
+    suspend fun heatmapCsv(
+        @Query("imei") imei: String? = null,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("limit") limit: Int = 5000,
+        @Query("grid") grid: Double? = null,
+        @Query("kind") kind: String? = null,
+        @Query("format") format: String = "csv"
+    ): Response<ResponseBody>
 
     // -- geofences ---------------------------------------------------------------
     @GET("api/geofences")

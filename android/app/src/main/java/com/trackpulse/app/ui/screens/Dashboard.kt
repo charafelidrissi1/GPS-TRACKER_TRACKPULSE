@@ -16,12 +16,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,8 +40,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -71,16 +77,43 @@ import com.trackpulse.app.data.Device
 import com.trackpulse.app.data.Event
 import com.trackpulse.app.data.HeatCell
 import com.trackpulse.app.data.LiveMessage
+import com.trackpulse.app.data.Position
 import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.StatChip
+import com.trackpulse.app.ui.briefAddr
+import com.trackpulse.app.ui.fmtDoorsPos
+import com.trackpulse.app.ui.fmtFuelPos
+import com.trackpulse.app.ui.fmtIgn
+import com.trackpulse.app.ui.fmtLightsPos
+import com.trackpulse.app.ui.fmtOdoPos
+import com.trackpulse.app.ui.fmtOnOff
+import com.trackpulse.app.ui.fmtVoltPos
 import com.trackpulse.app.ui.formatDateTime
 import com.trackpulse.app.ui.formatKm
+import com.trackpulse.app.ui.formatTime
 import com.trackpulse.app.ui.navArrowIcon
 import com.trackpulse.app.ui.rememberAppDarkTheme
 import com.trackpulse.app.ui.trackDistanceKm
+import com.trackpulse.app.ui.tr
 import kotlinx.coroutines.launch
+import java.time.Instant
+
+private fun timeAgo(ms: Long): String {
+    val s = maxOf(0L, (System.currentTimeMillis() - ms) / 1000)
+    if (s < 5) return "just now"
+    if (s < 60) return "${s}s ago"
+    val m = s / 60
+    if (m < 60) return "${m}m ago"
+    val h = m / 60
+    if (h < 24) return "${h}h ago"
+    return "${h / 24}d ago"
+}
+
+private fun fixClock(ms: Long): String = try {
+    formatTime(ms)
+} catch (_: Exception) { "–" }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,7 +125,6 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val useGoogleMap = (branding.map_provider.ifBlank { "osm" }) == "google"
     val stats by session.stats.collectAsState()
     val serverUrl by session.serverUrl.collectAsState()
-    val user by session.user.collectAsState()
 
     val devices by vm.devices.collectAsState()
     val loading by vm.loading.collectAsState()
@@ -104,18 +136,17 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val follow by vm.follow.collectAsState()
     val onlineOnly by vm.onlineOnly.collectAsState()
     val query by vm.query.collectAsState()
+    val address by vm.address.collectAsState()
     val wsConnected by session.ws.connected.collectAsState()
     val wsMessage by session.ws.messages.collectAsState()
 
     val snackbar = remember { SnackbarHostState() }
-    var lastToast by remember { mutableStateOf<String?>(null) }
 
     val camera: CameraPositionState = rememberCameraPositionState()
     var mapReady by remember { mutableStateOf(false) }
     var osmViewRef by remember { mutableStateOf<org.osmdroid.views.MapView?>(null) }
     var osmCentered by remember { mutableStateOf(false) }
 
-    // Location permission for the My-Location layer.
     var locationGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -148,7 +179,6 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             is LiveMessage.EventUpdate -> {
                 vm.prependEvent(m.event)
                 if (m.event.imei == selected?.imei || selected == null) {
-                    lastToast = m.event.message
                     snackbar.showSnackbar(m.event.message)
                 }
             }
@@ -196,7 +226,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     Column {
                         Text(branding.platform_name, fontWeight = FontWeight.Bold)
                         Text(
-                            "${stats.devices_online}/${stats.devices_total} online" +
+                            "${stats.devices_online}/${stats.devices_total} ${tr("live.devices")}" +
                                 (if (wsConnected) " • live" else " • reconnecting…"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -212,7 +242,6 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
         },
         floatingActionButton = {
             FloatingActionButton(onClick = {
-                // Center on selected/first-online device, or device location.
                 val pos = selected?.latest
                     ?: devices.firstOrNull { it.online }?.latest
                     ?: devices.firstNotNullOfOrNull { it.latest }
@@ -232,7 +261,6 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                         osmViewRef?.controller?.setZoom(15.0)
                     }
                 } else {
-                    // No positions yet: jump to device location if permitted.
                     if (locationGranted) {
                         runCatching {
                             LocationServices.getFusedLocationProviderClient(context)
@@ -282,14 +310,14 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 OutlinedTextField(
                     value = query,
                     onValueChange = { vm.setQuery(it) },
-                    label = { Text("Search") },
+                    label = { Text(tr("live.search")) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 FilterChip(
                     selected = onlineOnly,
                     onClick = { vm.toggleOnlineOnly() },
-                    label = { Text("Online") }
+                    label = { Text(tr("live.online")) }
                 )
             }
             LazyRow(
@@ -300,7 +328,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     FilterChip(
                         selected = follow,
                         onClick = { vm.toggleFollow() },
-                        label = { Text("Follow") }
+                        label = { Text(if (follow) tr("live.following") else tr("live.follow")) }
                     )
                 }
                 item {
@@ -313,7 +341,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 item {
                     AssistChip(
                         onClick = { vm.refresh() },
-                        label = { Text(if (loading) "Updating…" else "${devices.size} devices") }
+                        label = { Text(if (loading) tr("live.updating") else "${devices.size} ${tr("live.devices")}") }
                     )
                 }
             }
@@ -324,6 +352,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             val osmHeat = remember { mutableListOf<org.osmdroid.views.overlay.Overlay>() }
 
             // OSM overlay sync: mirrors devices/trails/heatmap into osmdroid.
+            // Amber when selected (deselect refreshes tint, like web).
             LaunchedEffect(devices, query, onlineOnly, showHeat, heat, selected) {
                 val mv = osmViewRef ?: return@LaunchedEffect
                 if (useGoogle) return@LaunchedEffect
@@ -337,10 +366,11 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 for (d in visible) {
                     val pos = d.latest ?: continue
                     seen.add(d.imei)
+                    val isSel = selected?.imei == d.imei
                     val gp = org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude)
                     val entry = osmMarkers[d.imei]
                     if (entry == null) {
-                        val m = com.trackpulse.app.ui.maps.navMarker(mv, context, d.online, pos.angle.toFloat(), d.displayName)
+                        val m = com.trackpulse.app.ui.maps.navMarker(mv, context, d.online, pos.angle.toFloat(), d.displayName, selected = isSel)
                         m.position = gp
                         m.snippet = "${pos.speed} km/h • ${if (d.online) "online" else "offline"}"
                         m.setOnMarkerClickListener { _, _ -> vm.select(d); true }
@@ -351,13 +381,13 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                             outlinePaint.strokeWidth = 6f
                         }
                         mv.overlays.add(trail)
-                        osmMarkers[d.imei] = com.trackpulse.app.ui.maps.OsmDeviceOverlay(m, trail)
+                        osmMarkers[d.imei] = com.trackpulse.app.ui.maps.OsmDeviceOverlay(m, trail, iconKey = "")
                     } else {
-                        // Re-icon only when online state or heading bucket changes.
-                        val key = "${if (d.online) 1 else 0}:${(pos.angle / 10).toInt()}"
+                        // Re-icon on online/selected/heading-bucket change.
+                        val key = "${if (d.online) 1 else 0}:${if (isSel) 1 else 0}:${(pos.angle / 10).toInt()}"
                         if (entry.iconKey != key) {
                             entry.marker.setIcon(
-                                com.trackpulse.app.ui.maps.navMarker(mv, context, d.online, pos.angle.toFloat(), null).icon
+                                com.trackpulse.app.ui.maps.navMarker(mv, context, d.online, pos.angle.toFloat(), null, selected = isSel).icon
                             )
                             entry.iconKey = key
                         }
@@ -412,7 +442,8 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                         zoomControlsEnabled = true,
                         myLocationButtonEnabled = false
                     ),
-                    onMapLoaded = { mapReady = true }
+                    onMapLoaded = { mapReady = true },
+                    onMapClick = { _ -> vm.select(null) }
                 ) {
                     val visible = devices.filter {
                         (!onlineOnly || it.online) &&
@@ -422,11 +453,12 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     }
                     visible.forEach { d ->
                         val pos = d.latest ?: return@forEach
+                        val isSel = selected?.imei == d.imei
                         Marker(
                             state = MarkerState(LatLng(pos.latitude, pos.longitude)),
                             title = d.displayName,
                             snippet = "${pos.speed} km/h • ${if (d.online) "online" else "offline"}",
-                            icon = navArrowIcon(context, d.online),
+                            icon = navArrowIcon(context, d.online, isSel),
                             rotation = pos.angle.toFloat(),
                             anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
                             onClick = { vm.select(d); false }
@@ -482,9 +514,12 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 selected?.let { d ->
                     item(key = "detail-${d.imei}") {
-                        DeviceDetailCard(
+                        VehicleBarCard(
                             device = d,
+                            address = address,
                             feed = feed.filter { it.imei == d.imei }.take(3),
+                            following = follow,
+                            onToggleFollow = { vm.toggleFollow() },
                             onClose = { vm.select(null) }
                         )
                     }
@@ -502,11 +537,17 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                                 val pos = d.latest
                                 if (pos != null) {
                                     scope.launch {
-                                        camera.animate(
-                                            CameraUpdateFactory.newLatLngZoom(
-                                                LatLng(pos.latitude, pos.longitude), 14f
+                                        if (useGoogleMap) {
+                                            camera.animate(
+                                                CameraUpdateFactory.newLatLngZoom(
+                                                    LatLng(pos.latitude, pos.longitude), 14f
+                                                )
                                             )
-                                        )
+                                        } else {
+                                            osmViewRef?.controller?.animateTo(
+                                                org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -516,15 +557,15 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 if (devices.isEmpty() && !loading) {
                     item {
                         EmptyState(
-                            "No devices yet",
-                            "Point a Teltonika tracker at TCP port 8082, or pre-register one in Devices."
+                            tr("live.no_devices"),
+                            tr("live.no_devices_hint")
                         )
                     }
                 }
                 if (feed.isNotEmpty()) {
                     item(key = "feed-header") {
                         androidx.compose.material3.Text(
-                            "Activity",
+                            tr("live.activity"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -580,43 +621,127 @@ private fun DeviceRow(device: Device, isSelected: Boolean, onClick: () -> Unit) 
     }
 }
 
+/**
+ * Bottom vehicle bar (web map.html #vehicle-bar parity):
+ * name/IMEI/status + Follow + close, tappable address (brief ↔ full),
+ * fix time, odometer (AVL else CAN), speed, fuel (AVL else CAN raw),
+ * power, ignition (AVL 239 else rpm-derived), plus CAN tiles
+ * (RPM/coolant/throttle/handbrake/footbrake/doors/lights) with a
+ * "+ CAN / I-O Details" toggle hiding empty tiles on phones.
+ */
 @Composable
-private fun DeviceDetailCard(device: Device, feed: List<Event>, onClose: () -> Unit) {
+private fun VehicleBarCard(
+    device: Device,
+    address: String?,
+    feed: List<Event>,
+    following: Boolean,
+    onToggleFollow: () -> Unit,
+    onClose: () -> Unit
+) {
+    var expandedAddr by remember { mutableStateOf(false) }
+    var showCan by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    device.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                androidx.compose.material3.TextButton(onClick = onClose) { Text("Close") }
+                TextButton(onClick = onClose) { Text("←") }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        device.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (device.displayName != device.imei) {
+                        Text(
+                            device.imei,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    val pos = device.latest
+                    val status = if (device.online) "● ${tr("live.online")}"
+                    else "○ ${tr("live.offline")}" + if (pos != null) " • ${timeAgo(pos.timestamp_ms)}" else ""
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (device.online) Color(0xFF0E9F6E) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(onClick = onToggleFollow) {
+                    Text(if (following) tr("live.following") else tr("live.follow"))
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, contentDescription = tr("live.close"))
+                }
             }
             val pos = device.latest
             if (pos != null) {
-                Text("%.6f, %.6f • alt %dm • %d sats".format(pos.latitude, pos.longitude, pos.altitude, pos.satellites))
                 Spacer(Modifier.height(4.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { StatChip("Speed", "${pos.speed} km/h") }
-                    item { StatChip("Heading", "${pos.angle}°") }
-                    pos.odometer_m?.let { item { StatChip("Odo", formatKm(it / 1000.0)) } }
-                    pos.fuel_level?.let { item { StatChip("Fuel", "$it") } }
-                    pos.vehicle_battery_mv?.let {
-                        item { StatChip("Vehicle", "%.2f V".format(it / 1000.0)) }
-                    }
-                    pos.device_battery_mv?.let {
-                        item { StatChip("Battery", "%.2f V".format(it / 1000.0)) }
-                    }
-                    pos.gsm_signal?.let { item { StatChip("GSM", "$it/5") } }
+                // Address: brief by default, tap to expand (phones).
+                val fullAddr = address ?: "%.5f, %.5f".format(pos.latitude, pos.longitude)
+                Text(
+                    "${tr("live.addr")}: ${if (expandedAddr) fullAddr else briefAddr(fullAddr)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = if (expandedAddr) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clickable { expandedAddr = !expandedAddr }
+                )
+                Text(
+                    "%.6f, %.6f • alt %dm • %d sats".format(pos.latitude, pos.longitude, pos.altitude, pos.satellites),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "${tr("live.fixtime")}: ${fixClock(pos.timestamp_ms)}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(4.dp))
+                VBarGrid(pos = pos, showCan = showCan)
+                TextButton(onClick = { showCan = !showCan }) {
+                    Text(if (showCan) tr("live.can_hide") else tr("live.can_details"))
                 }
             }
             if (feed.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 feed.forEach { e -> EventRow(event = e) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VBarGrid(pos: Position, showCan: Boolean) {
+    data class Tile(val label: String, val value: String, val isCan: Boolean = false)
+    val tiles = buildList {
+        add(Tile(tr("live.speed"), "${pos.speed} km/h"))
+        add(Tile(tr("live.ign"), fmtIgn(pos)))
+        add(Tile(tr("live.power"), fmtVoltPos(pos)))
+        add(Tile(tr("live.odo"), fmtOdoPos(pos)))
+        add(Tile(tr("live.fuel"), fmtFuelPos(pos)))
+        add(Tile(tr("live.fixtime"), fixClock(pos.timestamp_ms)))
+        // CAN tiles (ESP32 merge; "–" without fresh CAN).
+        add(Tile(tr("live.rpm"), pos.rpm?.let { "$it" } ?: "–", isCan = true))
+        add(Tile(tr("live.clt"), pos.coolant_c?.let { "$it °C" } ?: "–", isCan = true))
+        add(Tile(tr("live.tps"), pos.tps_pct?.let { "%.0f %%".format(it) } ?: "–", isCan = true))
+        add(Tile("H-Brk", fmtOnOff(pos.handbrake), isCan = true))
+        add(Tile(tr("live.brk"), fmtOnOff(pos.footbrake), isCan = true))
+        add(Tile(tr("live.doors"), fmtDoorsPos(pos), isCan = true))
+        add(Tile(tr("live.lights"), fmtLightsPos(pos), isCan = true))
+    }
+    val visible = tiles.filter { !it.isCan || showCan || it.value != "–" }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        modifier = Modifier.fillMaxWidth().height(((visible.size + 2) / 3 * 52).dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        userScrollEnabled = false
+    ) {
+        items(visible) { t ->
+            Column {
+                Text(t.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t.value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -661,3 +786,5 @@ private fun distanceFor(points: List<com.trackpulse.app.data.Position>): Double 
 
 @Suppress("unused")
 private fun heatFor(cells: List<HeatCell>): Int = cells.size
+
+private fun instantOf(ms: Long): Instant = Instant.ofEpochMilli(ms)

@@ -7,16 +7,16 @@ WebSocket live stream as the web dashboard, so **every feature is covered**:
 | Server feature | Android screen |
 | --- | --- |
 | First-run setup / login / sessions / roles | Setup, Login, Splash (`ui/screens/Auth.kt`) |
-| Live dashboard + WebSocket positions/events | Live (`Dashboard.kt`) — map, follow, heatmap, detail, feed |
-| Trips / Stops / Speeding / Idle / Heatmap / Daily / Fleet / GPS Data + CSV export | Reports (`Reports.kt`) |
-| Route replay (play/pause/step/scrub/0.5–64×/follow) | Replay (`Replay.kt`) |
-| Trip history + CSV export | Trips (`Tracks.kt`) |
+| Live dashboard + WebSocket positions/events | Live (`Dashboard.kt`) — map, follow, heatmap, bottom vehicle bar (address/fix/odo/speed/fuel/power/ignition + CAN), feed |
+| Trips / Stops / Speeding / Idle / Heatmap / Daily / Fleet / CAN / GPS Data + per-tab CSV export | Reports (`Reports.kt`) — MAF fuel, engine-verified idle, trip places + CAN, CAN/Engine tab |
+| Route replay (play/pause/step/scrub/1× default/follow, Turbo speed colors + legend + arrows, 2× arrow, zoom +/-) | Replay (`Replay.kt`) |
+| Trip history + CSV export + CAN summary | Trips (`Tracks.kt`) |
 | Geofence list / draw-on-map create / delete | Geofences (`Geofences.kt`) |
 | Event log + live toasts | Events (`Events.kt`) |
 | Device registry add/rename/delete (admin) | Devices (`Devices.kt`) |
 | Users + roles + per-user device assignment (admin) | Users (`Users.kt`) |
-| Platform settings, Maps key, change password | Settings (`Settings.kt`) |
-| Brand + online stats | Every screen (`SessionViewModel`) |
+| Platform settings, Maps provider/key, theme (System/Auto/Light/Dark/Ocean), language (EN/FR/AR), change password | Settings (`Settings.kt`) |
+| Brand + online stats + EN/FR/AR bottom tabs | Every screen (`SessionViewModel`, `Lang.kt`) |
 
 ## Prerequisites
 

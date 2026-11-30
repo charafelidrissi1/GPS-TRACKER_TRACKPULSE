@@ -30,9 +30,10 @@ class MainActivity : ComponentActivity() {
             TrackPulseTheme(
                 darkTheme = when (themeMode) {
                     "light" -> false
-                    "dark" -> true
+                    "dark", "ocean" -> true
                     else -> isSystemInDarkTheme()
-                }
+                },
+                ocean = themeMode == "ocean"
             ) {
                 val session: SessionViewModel = viewModel(
                     factory = SessionViewModelFactory(application, store, provider)
