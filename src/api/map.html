@@ -143,14 +143,20 @@
   #toast { position: fixed; top: 70px; left: 50%; transform: translateX(-50%) translateY(-8px); padding: 0.6rem 1rem; background: #0f172a; color: #fff; border-radius: 12px; font-size: 0.82rem; font-weight: 600; pointer-events: none; opacity: 0; transition: all 0.25s; z-index: 2000; box-shadow: 0 8px 24px rgba(15,23,42,0.35); max-width: calc(100vw - 32px); text-align: center; }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-  /* ---------- Phones & tablets: pro mobile layout ---------- */
+  /* ---------- Phones & tablets: pro mobile layout (mobile-only, desktop untouched) ---------- */
   @media (max-width: 900px) {
     .menu-btn { display: inline-flex; }
+    /* auth.js injects a second burger (.tp-burger) on every page. This page
+       already has its own #menu-btn, so hide the duplicate on phones only. */
+    .tp-burger { display: none !important; }
     .brand-name { display: none; }
-    .topbar { gap: 0.55rem; padding: 0 0.6rem; }
-    .topbar-right { margin-left: auto; gap: 0.5rem; }
+    .brand-logo { width: 22px; height: 22px; }
+    .topbar { gap: 0.5rem; padding: 0 0.6rem; overflow: hidden; }
+    .topbar-right { margin-left: auto; gap: 0.5rem; flex: 0 0 auto; }
+    .tp-user { margin-left: 0 !important; }
+    .tp-user-btn { gap: 0.35rem !important; }
     .clock { display: none; }
-    .ws-pill { padding: 0.32rem 0.6rem; font-size: 0.7rem; }
+    .ws-pill { padding: 0.32rem 0.6rem; font-size: 0.7rem; white-space: nowrap; }
     .nav { position: fixed; top: 58px; left: 8px; right: 8px; margin: 0; flex-direction: column; gap: 2px; background: rgba(15,23,42,.98); border: 1px solid rgba(148,163,184,.18); border-radius: 16px; padding: 8px; box-shadow: 0 20px 60px rgba(2,6,23,.5); max-height: 0; overflow: hidden; opacity: 0; transform: translateY(-10px); transition: opacity .18s, transform .18s, max-height .22s; pointer-events: none; mask-image: none; z-index: 1200; }
     .nav.open { max-height: 70vh; opacity: 1; transform: translateY(0); pointer-events: auto; overflow-y: auto; }
     .nav a { font-size: 0.88rem; padding: 0.75rem 0.9rem; border-radius: 12px; }
@@ -158,11 +164,34 @@
     .nav-scrim.show { opacity: 1; pointer-events: auto; }
 
     #main { flex-direction: column; height: calc(100vh - 58px); height: calc(100dvh - 58px); }
-    #map-wrap { flex: none; height: 42dvh; min-height: 300px; max-height: 52dvh; }
+    #map-wrap { flex: none; height: 42dvh; min-height: 280px; max-height: 52dvh; }
     #fleet-panel { width: 100%; border-left: none; border-top: 1px solid var(--border); border-top-left-radius: 18px; border-top-right-radius: 18px; margin-top: -14px; box-shadow: 0 -12px 32px rgba(15,23,42,.14); flex: 1 1 auto; min-height: 0; z-index: 20; padding-bottom: env(safe-area-inset-bottom); }
-    #vehicle-bar { left: 10px; right: 10px; bottom: 10px; flex-wrap: wrap; gap: 0.6rem; max-height: 60%; overflow-y: auto; border-radius: 18px; box-shadow: 0 16px 48px rgba(15,23,42,.22); }
-    #heatctl { top: auto !important; bottom: 12px !important; right: 60px !important; left: auto !important; }
-    #locate-wrap { bottom: 12px !important; right: 10px !important; top: auto !important; left: auto !important; }
+    /* Vehicle card becomes a compact bottom sheet: title on top, fields in a
+       grid (no more horizontal overlap), follow button full-width. */
+    #vehicle-bar { left: 10px; right: 10px; bottom: 10px; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0.55rem; padding: 0.7rem 0.8rem; max-height: 58%; overflow-y: auto; border-radius: 18px; box-shadow: 0 16px 48px rgba(15,23,42,.22); }
+    .vbar-title { max-width: none; flex: none; width: 100%; }
+    .vbar-title .vname { font-size: 0.95rem; }
+    .vbar-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem 0.6rem; overflow: visible; flex: none; }
+    .vbar-fields > div { min-width: 0; }
+    .vbar-fields .addr { grid-column: 1 / -1; }
+    .vbar-fields label { font-size: 0.58rem; }
+    .vbar-fields span { font-size: 0.8rem; white-space: normal; word-break: break-word; line-height: 1.3; }
+    .vbar-fields .addr span { white-space: normal; }
+    .follow-btn { align-self: stretch; width: 100%; padding: 0.55rem; font-size: 0.78rem; min-height: 40px; }
+    /* Keep every map control at the top on phones so nothing sits under the
+       vehicle sheet: heat top-left, sat toggle top-right (Leaflet default),
+       fit + zoom stacked below it on the right. */
+    #heatctl { top: 10px !important; left: 10px !important; right: auto !important; bottom: auto !important; }
+    #heat-btn { font-size: 0.68rem !important; padding: 0.4rem 0.65rem !important; max-width: 44vw; overflow: hidden; text-overflow: ellipsis; }
+    #locate-wrap { top: 62px !important; right: 10px !important; bottom: auto !important; left: auto !important; }
+    #map-wrap .leaflet-top.leaflet-right { top: 0; }
+    #map-wrap .leaflet-top.leaflet-right .tp-sat-toggle { margin-top: 10px; margin-right: 10px; }
+    #map-wrap .leaflet-bottom.leaflet-right { top: 108px !important; bottom: auto !important; }
+    #map-wrap .leaflet-bottom.leaflet-right .leaflet-control-zoom { margin-right: 10px; }
+    #map-wrap .leaflet-control-zoom a { width: 38px !important; height: 38px !important; line-height: 38px !important; font-size: 1.15rem !important; }
+    #map-wrap .leaflet-bottom.leaflet-left { bottom: 6px !important; }
+    #map-wrap .leaflet-control-attribution { font-size: 9px !important; max-width: 46vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tp-sat-toggle button { padding: 8px 12px !important; font-size: 0.75rem !important; min-height: 38px; }
     .tabs { position: sticky; top: 0; z-index: 5; border-top-left-radius: 18px; border-top-right-radius: 18px; }
     #device-list, #activity-list { padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
     #toast { top: auto; bottom: calc(18px + env(safe-area-inset-bottom)); }
@@ -171,8 +200,8 @@
     .ws-pill { font-size: 0.68rem; }
   }
   @media (max-width: 560px) {
-    .vbar-title { max-width: none; flex: 1 1 100%; }
     #vehicle-bar { gap: 0.5rem; }
+    .vbar-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .search-wrap input { font-size: 16px; /* prevents iOS auto-zoom */ }
   }
 </style>
@@ -288,7 +317,12 @@ function initOsmMap() {
     zoom: 10,
     zoomControl: false,
   });
-  try { L.control.zoom({ position: 'bottomright' }).addTo(osmMap); } catch (_) {}
+  // Phones: zoom goes top-right (under the Map/Sat toggle) so it never sits
+  // under the vehicle sheet. Desktop keeps bottom-right (unchanged).
+  try {
+    const phoneZoom = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+    L.control.zoom({ position: phoneZoom ? 'topright' : 'bottomright' }).addTo(osmMap);
+  } catch (_) {}
   osmMode = true;
   osmMap.on('dragstart', () => setFollow(false));
   loadDevices();
@@ -322,7 +356,9 @@ async function initGMap() {
       streetViewControl: false,
       fullscreenControl: true,
       zoomControl: true,
-      zoomControlOptions: { position: google.maps.ControlPosition.RIGHT_BOTTOM },
+      // Phones: zoom top-right so it never sits under the vehicle sheet.
+      // Desktop keeps bottom-right (unchanged).
+      zoomControlOptions: { position: (window.matchMedia && window.matchMedia('(max-width: 900px)').matches ? google.maps.ControlPosition.RIGHT_TOP : google.maps.ControlPosition.RIGHT_BOTTOM) },
     });
     if (window.TPTheme) {
       map.setOptions({ styles: TPTheme.mapStyle() });
