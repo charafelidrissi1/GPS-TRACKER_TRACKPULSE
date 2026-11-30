@@ -164,8 +164,10 @@
     .nav-scrim.show { opacity: 1; pointer-events: auto; }
 
     #main { flex-direction: column; height: calc(100vh - 58px); height: calc(100dvh - 58px); }
-    #map-wrap { flex: none; height: 42dvh; min-height: 280px; max-height: 52dvh; }
-    #fleet-panel { width: 100%; border-left: none; border-top: 1px solid var(--border); border-top-left-radius: 18px; border-top-right-radius: 18px; margin-top: -14px; box-shadow: 0 -12px 32px rgba(15,23,42,.14); flex: 1 1 auto; min-height: 0; z-index: 20; padding-bottom: env(safe-area-inset-bottom); }
+    /* Map takes all remaining room; the list below is a small strip so the
+       bottom vehicle sheet has space. */
+    #map-wrap { flex: 1 1 auto; height: auto; min-height: 180px; }
+    #fleet-panel { width: 100%; border-left: none; border-top: 1px solid var(--border); border-top-left-radius: 18px; border-top-right-radius: 18px; margin-top: -14px; box-shadow: 0 -12px 32px rgba(15,23,42,.14); flex: none; height: 26dvh; min-height: 120px; max-height: 240px; z-index: 20; padding-bottom: env(safe-area-inset-bottom); }
     /* Vehicle card becomes a compact bottom sheet: title on top, fields in a
        grid (no more horizontal overlap), follow button full-width. */
     #vehicle-bar { left: 10px; right: 10px; bottom: 10px; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0.55rem; padding: 0.7rem 0.8rem; max-height: 58%; overflow-y: auto; border-radius: 18px; box-shadow: 0 16px 48px rgba(15,23,42,.22); }
@@ -176,7 +178,7 @@
     .vbar-fields .addr { grid-column: 1 / -1; }
     .vbar-fields label { font-size: 0.58rem; }
     .vbar-fields span { font-size: 0.8rem; white-space: normal; word-break: break-word; line-height: 1.3; }
-    .vbar-fields .addr span { white-space: normal; }
+    .vbar-fields .addr span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .follow-btn { align-self: stretch; width: 100%; padding: 0.55rem; font-size: 0.78rem; min-height: 40px; }
     /* Keep every map control at the top on phones so nothing sits under the
        vehicle sheet: heat top-left, sat toggle top-right (Leaflet default),
@@ -192,8 +194,19 @@
     #map-wrap .leaflet-bottom.leaflet-left { bottom: 6px !important; }
     #map-wrap .leaflet-control-attribution { font-size: 9px !important; max-width: 46vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .tp-sat-toggle button { padding: 8px 12px !important; font-size: 0.75rem !important; min-height: 38px; }
-    .tabs { position: sticky; top: 0; z-index: 5; border-top-left-radius: 18px; border-top-right-radius: 18px; }
-    #device-list, #activity-list { padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
+    /* No Activity section on phones: devices list only. */
+    .tabs { display: none; }
+    #panel-activity { display: none !important; }
+    /* Compact device list. */
+    .search-wrap { padding: 0.45rem 0.55rem 0.4rem; }
+    .search-wrap input { padding: 0.45rem 0.6rem 0.45rem 2rem; font-size: 0.8rem; }
+    #device-list, #activity-list { padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+    .dev-card { padding: 0.45rem 0.6rem; }
+    .dev-imei { font-size: 0.78rem; }
+    .dev-sub { font-size: 0.6rem; }
+    .speed-badge { font-size: 0.62rem; padding: 0.12rem 0.4rem; }
+    .dev-bottom { font-size: 0.64rem; margin-top: 0.15rem; }
+    .empty-state { padding: 1rem 0.6rem; font-size: 0.75rem; }
     #toast { top: auto; bottom: calc(18px + env(safe-area-inset-bottom)); }
   }
   @media (max-width: 720px) {
@@ -872,16 +885,29 @@ function fmtLights(pos) {
 const addrCache = {};
 let addrFor = '';
 let addrLastAt = 0;
-function setAddrText(label) {
+function setAddrText(label, title) {
   els.vAddr.textContent = label;
-  els.vAddr.title = label;
+  els.vAddr.title = title || label;
+}
+/// Phones show a short address (street + area) to save room in the bottom
+/// sheet; desktop keeps the full reverse-geocoded label. The cache always
+/// stores the full label (tooltip shows it too).
+function briefAddr(label) {
+  if (!label) return label;
+  const parts = String(label).split(',').map(s => s.trim()).filter(Boolean);
+  if (parts.length <= 2) return label;
+  return parts.slice(0, 2).join(', ');
+}
+function displayAddr(label) {
+  const phone = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+  return phone ? briefAddr(label) : label;
 }
 async function updateAddress(pos) {
   const key4 = `${pos.latitude.toFixed(4)},${pos.longitude.toFixed(4)}`;
   const key3 = `${pos.latitude.toFixed(3)},${pos.longitude.toFixed(3)}`;
   const hit = addrCache[key4] || addrCache[key3];
   if (hit) {
-    setAddrText(hit);
+    setAddrText(displayAddr(hit), hit);
     return;
   }
   const coords = `${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`;
@@ -899,7 +925,7 @@ async function updateAddress(pos) {
       addrCache[key4] = label;
       addrCache[key3] = label;
     }
-    if (addrFor === mine && pos.imei === selectedImei) setAddrText(label || coords);
+    if (addrFor === mine && pos.imei === selectedImei) setAddrText(displayAddr(label || coords), label || coords);
   } catch (_) { /* keep coords fallback */ }
 }
 
