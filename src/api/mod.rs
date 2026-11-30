@@ -209,6 +209,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/reports/daily", get(reports::daily))
         .route("/api/reports/fleet", get(reports::fleet))
         .route("/api/reports/idle", get(reports::idle))
+        .route("/api/reports/can", get(reports::can))
         .route("/api/reports/speeding", get(reports::speeding))
         .route("/api/reports/heatmap", get(reports::heatmap))
         .route("/api/geofences", get(list_geofences).post(create_geofence))

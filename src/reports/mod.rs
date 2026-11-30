@@ -38,6 +38,25 @@ pub struct Trip {
     pub end_lat: f64,
     pub end_lon: f64,
     pub points: usize,
+    /// Geofence name matching the trip start (resolved by the API layer
+    /// against saved geofences; None = outside any geofence).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_place: Option<String>,
+    /// Geofence name matching the trip end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_place: Option<String>,
+    /// MAF-derived fuel estimate for this trip (litres), None without MAF.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_fuel_l: Option<f64>,
+    /// Mean engine RPM over CAN-covered points of this trip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_rpm: Option<f64>,
+    /// Peak engine RPM over CAN-covered points of this trip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rpm: Option<u16>,
+    /// Peak coolant temperature (°C) over CAN-covered points of this trip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_coolant_c: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,6 +87,37 @@ pub struct Summary {
     pub overspeed_count: u64,
     pub overspeed_threshold_kmh: u16,
     pub fuel_used_l: Option<f64>,
+    /// MAF-derived fuel estimate (litres) when MAF telemetry exists.
+    /// Preferred over `fuel_used_l`; None without MAF coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuel_maf_l: Option<f64>,
+    /// MAF fuel per 100 km, None without MAF coverage or distance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuel_maf_per100km: Option<f64>,
+    /// Peak engine RPM (CAN), None without RPM coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rpm: Option<u16>,
+    /// Mean engine RPM over CAN-covered points, None without coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_rpm: Option<f64>,
+    /// Peak coolant temperature °C (CAN), None without coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_coolant_c: Option<i64>,
+    /// Peak fuel-rail pressure bar (CAN), None without coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rail_bar: Option<u16>,
+    /// Peak intake manifold pressure kPa (CAN), None without coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_map_kpa: Option<u8>,
+    /// Vehicle battery min mV (CAN `batt_mv`, falling back to AVL 66).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batt_min_mv: Option<i64>,
+    /// Vehicle battery max mV (CAN `batt_mv`, falling back to AVL 66).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batt_max_mv: Option<i64>,
+    /// Points carrying any engine-RPM reading (CAN freshness signal).
+    #[serde(default)]
+    pub rpm_points: usize,
     pub idle_count: usize,
     pub idle_secs: i64,
     pub speeding_segments: usize,
@@ -224,11 +274,84 @@ pub fn detect_stops(positions: &[Position]) -> Vec<Stop> {
     detect_stationary_with_threshold(positions, MIN_STOP_SECS)
 }
 
-/// Detect idle periods: stationary runs lasting >= threshold_secs
-/// (engine-on-but-not-moving; default 15 min from Settings).
+/// Detect idle periods: stationary runs lasting >= threshold_secs.
+/// A point is idle-eligible when stationary (speed <= STOP_SPEED_KMH) and
+/// the engine is running: an RPM reading is required to exceed RPM_RUNNING,
+/// while points without any RPM coverage fall back to the legacy GPS-only
+/// rule. This keeps parked key-on/engine-off stretches (rpm 0) out of idle
+/// totals without changing behavior for trackers without CAN.
 pub fn detect_idle(positions: &[Position], threshold_secs: i64) -> Vec<IdlePeriod> {
     let th = threshold_secs.max(60);
-    detect_stationary_with_threshold(positions, th)
+    let mut runs: Vec<Stop> = Vec::new();
+    if positions.is_empty() {
+        return runs
+            .into_iter()
+            .map(|s| IdlePeriod {
+                imei: s.imei,
+                latitude: s.latitude,
+                longitude: s.longitude,
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+                duration_secs: s.duration_secs,
+                points: s.points,
+            })
+            .collect();
+    }
+    let eligible = |p: &Position| {
+        if p.speed > STOP_SPEED_KMH {
+            return false;
+        }
+        match can_rpm(p) {
+            Some(r) => r > RPM_RUNNING,
+            None => true,
+        }
+    };
+    let mut cluster_start: Option<usize> = None;
+
+    let flush = |start_idx: usize, end_idx: usize, out: &mut Vec<Stop>, positions: &[Position]| {
+        let first = &positions[start_idx];
+        let last = &positions[end_idx];
+        let dur_secs = (last.timestamp_ms as i64 - first.timestamp_ms as i64) / 1000;
+        if dur_secs >= th && end_idx > start_idx {
+            let n = end_idx - start_idx + 1;
+            let lat = positions[start_idx..=end_idx].iter().map(|p| p.latitude).sum::<f64>() / n as f64;
+            let lon = positions[start_idx..=end_idx].iter().map(|p| p.longitude).sum::<f64>() / n as f64;
+            out.push(Stop {
+                imei: first.imei.clone(),
+                latitude: lat,
+                longitude: lon,
+                start_ms: first.timestamp_ms,
+                end_ms: last.timestamp_ms,
+                duration_secs: dur_secs,
+                points: n,
+            });
+        }
+    };
+
+    for (i, p) in positions.iter().enumerate() {
+        // Gap breaks any cluster.
+        if i > 0 {
+            let dt = (p.timestamp_ms as i64 - positions[i - 1].timestamp_ms as i64) / 1000;
+            if dt > GAP_SECS {
+                if let Some(s) = cluster_start.take() {
+                    flush(s, i - 1, &mut runs, positions);
+                }
+                continue;
+            }
+        }
+        if eligible(p) {
+            if cluster_start.is_none() {
+                cluster_start = Some(i);
+            }
+        } else if let Some(s) = cluster_start.take() {
+            flush(s, i - 1, &mut runs, positions);
+        }
+    }
+    if let Some(s) = cluster_start {
+        let last = positions.len() - 1;
+        flush(s, last, &mut runs, positions);
+    }
+    runs
         .into_iter()
         .map(|s| IdlePeriod {
             imei: s.imei,
@@ -413,6 +536,12 @@ pub fn detect_trips(positions: &[Position]) -> Vec<Trip> {
             end_lat: last.latitude,
             end_lon: last.longitude,
             points: idxs.len(),
+            start_place: None,
+            end_place: None,
+            est_fuel_l: None,
+            avg_rpm: None,
+            max_rpm: None,
+            max_coolant_c: None,
         });
     };
 
@@ -505,6 +634,41 @@ pub fn summarize(
         }
     }
 
+    // CAN aggregates: engine speed, temperatures, pressures, battery.
+    let fuel_maf = maf_fuel_liters(positions);
+    let fuel_maf_per100km = match (fuel_maf, distance_km) {
+        (Some(l), d) if d > 0.0 => Some(l / d * 100.0),
+        _ => None,
+    };
+    let mut rpm_sum: u64 = 0;
+    let mut rpm_n: u64 = 0;
+    let mut max_rpm: Option<u16> = None;
+    let mut max_clt: Option<i64> = None;
+    let mut max_rail: Option<u16> = None;
+    let mut peak_map: Option<u8> = None;
+    let mut batt_min: Option<i64> = None;
+    let mut batt_max: Option<i64> = None;
+    for p in positions {
+        if let Some(r) = can_rpm(p) {
+            rpm_sum += r as u64;
+            rpm_n += 1;
+            max_rpm = Some(max_rpm.map_or(r, |m: u16| m.max(r)));
+        }
+        if let Some(c) = can_coolant_c(p) {
+            max_clt = Some(max_clt.map_or(c, |m: i64| m.max(c)));
+        }
+        if let Some(r) = can_rail_bar(p) {
+            max_rail = Some(max_rail.map_or(r, |m: u16| m.max(r)));
+        }
+        if let Some(m) = can_map_kpa(p) {
+            peak_map = Some(peak_map.map_or(m, |x: u8| x.max(m)));
+        }
+        if let Some(b) = can_batt_mv(p) {
+            batt_min = Some(batt_min.map_or(b, |m: i64| m.min(b)));
+            batt_max = Some(batt_max.map_or(b, |m: i64| m.max(b)));
+        }
+    }
+
     Summary {
         imei: imei.to_string(),
         from_ms,
@@ -521,6 +685,16 @@ pub fn summarize(
         overspeed_count,
         overspeed_threshold_kmh: overspeed_threshold,
         fuel_used_l: fuel_used,
+        fuel_maf_l: fuel_maf,
+        fuel_maf_per100km,
+        max_rpm,
+        avg_rpm: if rpm_n > 0 { Some(rpm_sum as f64 / rpm_n as f64) } else { None },
+        max_coolant_c: max_clt,
+        max_rail_bar: max_rail,
+        peak_map_kpa: peak_map,
+        batt_min_mv: batt_min,
+        batt_max_mv: batt_max,
+        rpm_points: rpm_n as usize,
         idle_count: idle_list.len(),
         idle_secs,
         speeding_segments,
@@ -568,6 +742,401 @@ pub fn daily(
         });
     }
     rows
+}
+
+/// RPM above which the engine counts as running for true-engine idle.
+/// Stationary points at or below this (key-on, engine off) are excluded
+/// from idle runs when an RPM reading exists — pure GPS fallback otherwise.
+pub const RPM_RUNNING: u16 = 400;
+
+/// Diesel mass-air-flow fuel model: grams of air summed over time, divided
+/// by the air-fuel ratio and fuel density to yield litres.
+pub const MAF_AFR: f64 = 18.5;
+pub const DIESEL_DENSITY_G_L: f64 = 835.0;
+
+/// Hard-brake event: GPS speed drop of at least this much within the window
+/// while the CAN foot brake is pressed (rising edge counted once).
+pub const HARD_BRAKE_DV_KMH: f64 = 15.0;
+pub const HARD_BRAKE_DT_SECS: i64 = 5;
+
+/// Speed above which an open seatbelt counts as unbuckled driving (CAN km/h).
+pub const UNBUCKLED_MIN_SPD_CAN: f64 = 10.0;
+
+// ---------------------------------------------------------------------------
+// CAN telemetry accessors (typed columns first, raw can_json fallback).
+// ---------------------------------------------------------------------------
+
+fn can_value(p: &Position, key: &str) -> Option<serde_json::Value> {
+    p.can.as_ref()?.get(key).cloned()
+}
+
+fn can_u64(p: &Position, key: &str) -> Option<u64> {
+    can_value(p, key)?.as_u64()
+}
+
+fn can_f64(p: &Position, key: &str) -> Option<f64> {
+    can_value(p, key)?.as_f64()
+}
+
+fn can_bool(p: &Position, key: &str) -> bool {
+    matches!(can_value(p, key), Some(serde_json::Value::Bool(true)))
+}
+
+/// Engine RPM (UDS F40C). Typed column first, raw `can.rpm` fallback.
+pub fn can_rpm(p: &Position) -> Option<u16> {
+    p.rpm
+        .map(|v| v as u16)
+        .or_else(|| can_u64(p, "rpm").map(|v| v as u16))
+}
+
+/// Coolant temperature °C (UDS PID 0x05).
+pub fn can_coolant_c(p: &Position) -> Option<i64> {
+    p.coolant_c.or_else(|| can_u64(p, "coolant_c").map(|v| v as i64))
+}
+
+/// Mass air flow (UDS F410, device units treated as g/s). can_json only.
+pub fn can_maf(p: &Position) -> Option<u16> {
+    can_u64(p, "maf").map(|v| v as u16)
+}
+
+/// Fuel-rail pressure bar (UDS F423). can_json only.
+pub fn can_rail_bar(p: &Position) -> Option<u16> {
+    can_u64(p, "rail_bar").map(|v| v as u16)
+}
+
+/// Intake manifold pressure kPa (UDS PID 0x0B). can_json only.
+pub fn can_map_kpa(p: &Position) -> Option<u8> {
+    can_u64(p, "map_kpa").map(|v| v as u8)
+}
+
+/// Vehicle battery mV: CAN `batt_mv` first, AVL 66 (`vehicle_battery_mv`)
+/// fallback.
+pub fn can_batt_mv(p: &Position) -> Option<i64> {
+    can_u64(p, "batt_mv")
+        .map(|v| v as i64)
+        .or(p.vehicle_battery_mv)
+}
+
+/// Wheel-speed km/h (ESP32 CAN): typed column first, raw fallback.
+pub fn can_spd(p: &Position) -> Option<f64> {
+    p.spd_can.or_else(|| can_f64(p, "spd_can"))
+}
+
+/// Foot brake pressed: typed column (0/1) first, raw flag fallback.
+pub fn can_footbrake(p: &Position) -> bool {
+    p.footbrake.map(|v| v != 0).unwrap_or_else(|| can_bool(p, "footbrake"))
+}
+
+/// ECO mode lamp (CAN), false when unknown.
+pub fn can_eco(p: &Position) -> bool {
+    can_bool(p, "eco_mode")
+}
+
+fn can_doors(p: &Position) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    p.can.as_ref()?.get("doors")?.as_object()
+}
+
+fn can_belts(p: &Position) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    p.can.as_ref()?.get("belts")?.as_object()
+}
+
+fn flag_on(map: Option<&serde_json::Map<String, serde_json::Value>>, key: &str) -> bool {
+    matches!(map.and_then(|m| m.get(key)), Some(serde_json::Value::Bool(true)))
+}
+
+/// True when any known door reads open; false when CAN doors are absent.
+pub fn can_any_door_open(p: &Position) -> bool {
+    let d = can_doors(p);
+    flag_on(d, "drv") || flag_on(d, "pas") || flag_on(d, "slider") || flag_on(d, "rear")
+}
+
+/// True when any occupied seatbelt reads unbuckled; false when unknown.
+pub fn can_any_belt_open(p: &Position) -> bool {
+    let b = can_belts(p);
+    flag_on(b, "drv") || flag_on(b, "pas")
+}
+
+// ---------------------------------------------------------------------------
+// MAF-derived fuel estimate.
+// ---------------------------------------------------------------------------
+
+/// Estimate diesel used from mass-air-flow telemetry:
+/// `sum(maf_g_s * dt_s) / (AFR * density)`. Intervals with non-positive or
+/// over-gap dt are skipped, as are pairs without a MAF reading on the
+/// leading point. Returns None when no MAF coverage exists.
+pub fn maf_fuel_liters(positions: &[Position]) -> Option<f64> {
+    let mut grams_air = 0.0;
+    let mut covered = false;
+    for w in positions.windows(2) {
+        let dt = (w[1].timestamp_ms as i64 - w[0].timestamp_ms as i64) as f64 / 1000.0;
+        if dt <= 0.0 || dt > GAP_SECS as f64 {
+            continue;
+        }
+        if let Some(maf) = can_maf(&w[0]) {
+            grams_air += maf as f64 * dt;
+            covered = true;
+        }
+    }
+    if covered {
+        Some(grams_air / (MAF_AFR * DIESEL_DENSITY_G_L))
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-trip CAN aggregates.
+// ---------------------------------------------------------------------------
+
+/// CAN aggregates over an arbitrary position slice (one trip, one range).
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct CanTripStats {
+    pub est_fuel_l: Option<f64>,
+    pub avg_rpm: Option<f64>,
+    pub max_rpm: Option<u16>,
+    pub max_coolant_c: Option<i64>,
+    pub max_rail_bar: Option<u16>,
+    pub eco_pct: Option<f64>,
+    pub hard_brakes: usize,
+}
+
+/// Count hard-brake events: GPS speed drop of at least HARD_BRAKE_DV_KMH
+/// within HARD_BRAKE_DT_SECS while the CAN foot brake is pressed.
+/// Consecutive qualifying pairs count as a single event (rising edge).
+pub fn count_hard_brakes(positions: &[Position]) -> usize {
+    let mut n = 0;
+    let mut in_event = false;
+    for w in positions.windows(2) {
+        let dt = (w[1].timestamp_ms as i64 - w[0].timestamp_ms as i64) / 1000;
+        let active = dt > 0
+            && dt <= HARD_BRAKE_DT_SECS
+            && (w[0].speed as f64 - w[1].speed as f64) >= HARD_BRAKE_DV_KMH
+            && can_footbrake(&w[1]);
+        if active && !in_event {
+            n += 1;
+        }
+        in_event = active;
+    }
+    n
+}
+
+/// Aggregate CAN telemetry over a slice. Every field degrades to None/0
+/// without CAN coverage; GPS-derived trip geometry is untouched.
+pub fn can_trip_stats(positions: &[Position]) -> CanTripStats {
+    let mut out = CanTripStats::default();
+    if positions.is_empty() {
+        return out;
+    }
+    out.est_fuel_l = maf_fuel_liters(positions);
+
+    let mut rpm_sum: u64 = 0;
+    let mut rpm_n: u64 = 0;
+    let mut max_rpm: Option<u16> = None;
+    let mut max_clt: Option<i64> = None;
+    let mut max_rail: Option<u16> = None;
+    for p in positions {
+        if let Some(r) = can_rpm(p) {
+            rpm_sum += r as u64;
+            rpm_n += 1;
+            max_rpm = Some(max_rpm.map_or(r, |m: u16| m.max(r)));
+        }
+        if let Some(c) = can_coolant_c(p) {
+            max_clt = Some(max_clt.map_or(c, |m: i64| m.max(c)));
+        }
+        if let Some(r) = can_rail_bar(p) {
+            max_rail = Some(max_rail.map_or(r, |m: u16| m.max(r)));
+        }
+    }
+    if rpm_n > 0 {
+        out.avg_rpm = Some(rpm_sum as f64 / rpm_n as f64);
+        out.max_rpm = max_rpm;
+    }
+    out.max_coolant_c = max_clt;
+    out.max_rail_bar = max_rail;
+
+    // ECO share: dt-weighted over intervals with CAN coverage on the
+    // leading point (gaps excluded like the fuel model).
+    let mut eco_dt = 0.0;
+    let mut cov_dt = 0.0;
+    for w in positions.windows(2) {
+        let dt = (w[1].timestamp_ms as i64 - w[0].timestamp_ms as i64) as f64 / 1000.0;
+        if dt <= 0.0 || dt > GAP_SECS as f64 {
+            continue;
+        }
+        if w[0].can.is_some() {
+            cov_dt += dt;
+            if can_eco(&w[0]) {
+                eco_dt += dt;
+            }
+        }
+    }
+    if cov_dt > 0.0 {
+        out.eco_pct = Some(eco_dt / cov_dt * 100.0);
+    }
+
+    out.hard_brakes = count_hard_brakes(positions);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Fleet-wide CAN coverage report.
+// ---------------------------------------------------------------------------
+
+/// Share of CAN-covered drive time spent in each RPM band (dt-weighted,
+/// attributed to the leading point's RPM; gaps excluded).
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct RpmBands {
+    pub lt1500_pct: f64,
+    pub b1500_2500_pct: f64,
+    pub b2500_3500_pct: f64,
+    pub gt3500_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct CanCoverage {
+    pub points: usize,
+    pub can_points: usize,
+    pub coverage_pct: f64,
+    pub eco_pct: Option<f64>,
+    pub bands: RpmBands,
+    pub hard_brakes: usize,
+    pub unbuckled_km: f64,
+    pub door_ajar_alerts: usize,
+}
+
+/// Coverage, RPM distribution and safety counters over a position slice.
+/// Pure GPS rows (no `can`) contribute distance but never CAN fields.
+pub fn can_coverage(positions: &[Position]) -> CanCoverage {
+    let mut out = CanCoverage::default();
+    out.points = positions.len();
+    if positions.is_empty() {
+        return out;
+    }
+    out.can_points = positions.iter().filter(|p| p.can.is_some()).count();
+    out.coverage_pct = out.can_points as f64 / out.points as f64 * 100.0;
+    out.hard_brakes = count_hard_brakes(positions);
+
+    let mut band_dt = [0.0f64; 4];
+    let mut band_total = 0.0;
+    let mut eco_dt = 0.0;
+    let mut eco_total = 0.0;
+    let mut unbuckled_km = 0.0;
+    for w in positions.windows(2) {
+        let dt = (w[1].timestamp_ms as i64 - w[0].timestamp_ms as i64) as f64 / 1000.0;
+        if dt <= 0.0 || dt > GAP_SECS as f64 {
+            continue;
+        }
+        // RPM bands: needs an RPM reading on the leading point.
+        if let Some(r) = can_rpm(&w[0]) {
+            let idx = if r < 1500 {
+                0
+            } else if r < 2500 {
+                1
+            } else if r < 3500 {
+                2
+            } else {
+                3
+            };
+            band_dt[idx] += dt;
+            band_total += dt;
+        }
+        // ECO share: needs any CAN snapshot on the leading point.
+        if w[0].can.is_some() {
+            eco_total += dt;
+            if can_eco(&w[0]) {
+                eco_dt += dt;
+            }
+        }
+        // Unbuckled driving: belts open while CAN speed exceeds the limit.
+        if can_any_belt_open(&w[0]) {
+            if let Some(s) = can_spd(&w[0]) {
+                if s > UNBUCKLED_MIN_SPD_CAN {
+                    unbuckled_km += seg_km(&w[0], &w[1]);
+                }
+            }
+        }
+    }
+    if band_total > 0.0 {
+        out.bands = RpmBands {
+            lt1500_pct: band_dt[0] / band_total * 100.0,
+            b1500_2500_pct: band_dt[1] / band_total * 100.0,
+            b2500_3500_pct: band_dt[2] / band_total * 100.0,
+            gt3500_pct: band_dt[3] / band_total * 100.0,
+        };
+    }
+    if eco_total > 0.0 {
+        out.eco_pct = Some(eco_dt / eco_total * 100.0);
+    }
+    out.unbuckled_km = unbuckled_km;
+
+    // Door-ajar-while-moving alerts: rising edges of (doors open && moving).
+    let mut alerts = 0;
+    let mut in_alert = false;
+    for p in positions {
+        let active = can_any_door_open(p) && p.speed > STOP_SPEED_KMH;
+        if active && !in_alert {
+            alerts += 1;
+        }
+        in_alert = active;
+    }
+    out.door_ajar_alerts = alerts;
+    out
+}
+
+/// One row of the CAN / Engine per-trip breakdown.
+#[derive(Debug, Clone, Serialize)]
+pub struct CanTripRow {
+    pub trip_no: usize,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub est_fuel_l: Option<f64>,
+    pub avg_rpm: Option<f64>,
+    pub max_rpm: Option<u16>,
+    pub max_coolant_c: Option<i64>,
+    pub max_rail_bar: Option<u16>,
+    pub eco_pct: Option<f64>,
+    pub hard_brakes: usize,
+}
+
+/// Full CAN / Engine report: coverage plus one row per detected trip.
+#[derive(Debug, Clone, Serialize)]
+pub struct CanReport {
+    pub imei: String,
+    pub coverage: CanCoverage,
+    pub trips: Vec<CanTripRow>,
+}
+
+pub fn can_report(imei: &str, positions: &[Position]) -> CanReport {
+    // Positions arrive ascending (see storage::get_tracks); slice each trip
+    // by index range instead of cloning.
+    let trips = detect_trips(positions);
+    let mut rows = Vec::with_capacity(trips.len());
+    for (i, t) in trips.iter().enumerate() {
+        let lo = positions.partition_point(|p| p.timestamp_ms < t.start_ms);
+        let hi = positions.partition_point(|p| p.timestamp_ms <= t.end_ms);
+        let stats = if lo < hi && hi <= positions.len() {
+            can_trip_stats(&positions[lo..hi])
+        } else {
+            CanTripStats::default()
+        };
+        rows.push(CanTripRow {
+            trip_no: i + 1,
+            start_ms: t.start_ms,
+            end_ms: t.end_ms,
+            est_fuel_l: stats.est_fuel_l,
+            avg_rpm: stats.avg_rpm,
+            max_rpm: stats.max_rpm,
+            max_coolant_c: stats.max_coolant_c,
+            max_rail_bar: stats.max_rail_bar,
+            eco_pct: stats.eco_pct,
+            hard_brakes: stats.hard_brakes,
+        });
+    }
+    CanReport {
+        imei: imei.to_string(),
+        coverage: can_coverage(positions),
+        trips: rows,
+    }
 }
 
 #[cfg(test)]
@@ -728,5 +1297,274 @@ mod tests {
         let cells = heatmap_cells(&pts, 0.01, true, 80);
         assert_eq!(cells.len(), 2);
         assert_eq!(cells[0].count, 5);
+    }
+
+    fn can_pos(
+        imei: &str,
+        ts: u64,
+        lat: f64,
+        lon: f64,
+        speed: u16,
+        can: serde_json::Value,
+    ) -> Position {
+        let mut q = p(imei, ts, lat, lon, speed);
+        q.rpm = can.get("rpm").and_then(|v| v.as_u64()).map(|v| v as i64);
+        q.coolant_c = can
+            .get("coolant_c")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as i64);
+        q.can = Some(can);
+        q
+    }
+
+    fn snap(
+        rpm: Option<u16>,
+        maf: Option<u16>,
+        eco: bool,
+        footbrake: bool,
+        extra: serde_json::Value,
+    ) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        if let Some(r) = rpm {
+            m.insert("rpm".to_string(), serde_json::json!(r));
+        }
+        if let Some(f) = maf {
+            m.insert("maf".to_string(), serde_json::json!(f));
+        }
+        m.insert("eco_mode".to_string(), serde_json::json!(eco));
+        m.insert("footbrake".to_string(), serde_json::json!(footbrake));
+        if let Some(obj) = extra.as_object() {
+            for (k, v) in obj {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        serde_json::Value::Object(m)
+    }
+
+    #[test]
+    fn maf_fuel_estimate_math() {
+        // maf=835 g/s for 10 s => 8350 g air / (18.5*835) = 0.5405 L.
+        let a = can_pos(
+            "1",
+            1_700_000_000_000,
+            52.52,
+            13.405,
+            50,
+            snap(None, Some(835), false, false, serde_json::json!({})),
+        );
+        let b = can_pos(
+            "1",
+            1_700_000_010_000,
+            52.521,
+            13.406,
+            50,
+            snap(None, Some(835), false, false, serde_json::json!({})),
+        );
+        let l = maf_fuel_liters(&[a, b]).unwrap();
+        assert!((l - 8350.0 / (18.5 * 835.0)).abs() < 1e-9, "got {}", l);
+        // No MAF anywhere -> None.
+        let c = p("1", 1_700_000_000_000, 52.52, 13.405, 50);
+        let d = p("1", 1_700_000_010_000, 52.521, 13.406, 50);
+        assert!(maf_fuel_liters(&[c, d]).is_none());
+        // Over-gap intervals are skipped.
+        let e = can_pos(
+            "1",
+            1_700_000_000_000,
+            52.52,
+            13.405,
+            0,
+            snap(None, Some(100), false, false, serde_json::json!({})),
+        );
+        let f = can_pos(
+            "1",
+            1_700_000_700_000,
+            52.52,
+            13.405,
+            0,
+            snap(None, Some(100), false, false, serde_json::json!({})),
+        );
+        assert!(maf_fuel_liters(&[e, f]).is_none());
+    }
+
+    #[test]
+    fn idle_requires_running_engine_when_rpm_present() {
+        let imei = "1";
+        let base = 1_700_000_000_000u64;
+        // 16 min stationary, engine off (rpm 0): not idle.
+        let mut pts = vec![];
+        for i in 0..17 {
+            pts.push(can_pos(
+                imei,
+                base + i * 60_000,
+                52.52,
+                13.405,
+                0,
+                snap(Some(0), None, false, false, serde_json::json!({})),
+            ));
+        }
+        assert!(detect_idle(&pts, 900).is_empty());
+        // Same stretch, engine idling (rpm 850): idle.
+        let mut pts2 = vec![];
+        for i in 0..17 {
+            pts2.push(can_pos(
+                imei,
+                base + i * 60_000,
+                52.52,
+                13.405,
+                0,
+                snap(Some(850), None, false, false, serde_json::json!({})),
+            ));
+        }
+        let idle = detect_idle(&pts2, 900);
+        assert_eq!(idle.len(), 1);
+        assert!(idle[0].duration_secs >= 900);
+        // No RPM coverage at all: legacy GPS-only fallback still idles.
+        let mut pts3 = vec![];
+        for i in 0..17 {
+            pts3.push(p(imei, base + i * 60_000, 52.52, 13.405, 0));
+        }
+        assert_eq!(detect_idle(&pts3, 900).len(), 1);
+    }
+
+    #[test]
+    fn can_trip_stats_aggregates() {
+        let base = 1_700_000_000_000u64;
+        let a = can_pos(
+            "1",
+            base,
+            52.52,
+            13.405,
+            60,
+            snap(Some(1500), Some(500), true, false, serde_json::json!({"coolant_c": 80, "rail_bar": 300})),
+        );
+        let b = can_pos(
+            "1",
+            base + 60_000,
+            52.53,
+            13.415,
+            40,
+            snap(Some(3000), Some(500), false, true, serde_json::json!({"coolant_c": 90, "rail_bar": 1400})),
+        );
+        let c = can_pos(
+            "1",
+            base + 62_000,
+            52.531,
+            13.416,
+            20,
+            snap(Some(3000), Some(500), false, true, serde_json::json!({"coolant_c": 90, "rail_bar": 1400})),
+        );
+        let s = can_trip_stats(&[a, b, c]);
+        assert_eq!(s.max_rpm, Some(3000));
+        assert!((s.avg_rpm.unwrap() - 2500.0).abs() < 1e-9);
+        assert_eq!(s.max_coolant_c, Some(90));
+        assert_eq!(s.max_rail_bar, Some(1400));
+        assert!(s.est_fuel_l.unwrap() > 0.0);
+        assert!(s.eco_pct.unwrap() > 0.0 && s.eco_pct.unwrap() < 100.0);
+        // 60 -> 40 km/h in 60 s is not abrupt; 40 -> 20 in 2 s with brake is.
+        assert_eq!(s.hard_brakes, 1);
+        // No CAN at all degrades to None/0.
+        let d = p("1", base, 52.52, 13.405, 50);
+        let e = p("1", base + 60_000, 52.53, 13.415, 50);
+        let s2 = can_trip_stats(&[d, e]);
+        assert!(s2.est_fuel_l.is_none());
+        assert!(s2.avg_rpm.is_none());
+        assert_eq!(s2.hard_brakes, 0);
+    }
+
+    #[test]
+    fn can_coverage_bands_and_safety() {
+        let base = 1_700_000_000_000u64;
+        // 60 s at 1000 rpm (eco), 60 s at 2000, 60 s at 3000, then 4000.
+        let rpms = [1000u16, 2000, 3000, 4000];
+        let mut pts = vec![];
+        for (i, r) in rpms.iter().enumerate() {
+            let eco = *r == 1000;
+            pts.push(can_pos(
+                "1",
+                base + i as u64 * 60_000,
+                52.52 + i as f64 * 0.001,
+                13.405,
+                50,
+                snap(Some(*r), None, eco, false, serde_json::json!({"spd_can": 50.0, "belts": {"drv": true, "pas": false}})),
+            ));
+        }
+        // Door open + moving on the last point only.
+        pts.push(can_pos(
+            "1",
+            base + 240_000,
+            52.524,
+            13.405,
+            50,
+            snap(Some(4000), None, false, false, serde_json::json!({"spd_can": 50.0, "doors": {"drv": true, "pas": false, "slider": false, "rear": false}})),
+        ));
+        let cov = can_coverage(&pts);
+        assert_eq!(cov.points, 5);
+        assert_eq!(cov.can_points, 5);
+        assert!((cov.coverage_pct - 100.0).abs() < 1e-9);
+        // dt-weighted: 60 s per band over 240 s of intervals.
+        assert!((cov.bands.lt1500_pct - 25.0).abs() < 1e-9);
+        assert!((cov.bands.b1500_2500_pct - 25.0).abs() < 1e-9);
+        assert!((cov.bands.b2500_3500_pct - 25.0).abs() < 1e-9);
+        assert!((cov.bands.gt3500_pct - 25.0).abs() < 1e-9);
+        // ECO on first interval only: 60/240.
+        assert!((cov.eco_pct.unwrap() - 25.0).abs() < 1e-9);
+        // Belts open at 50 km/h CAN speed across 4 intervals -> distance > 0.
+        assert!(cov.unbuckled_km > 0.0);
+        // Door opens while moving once.
+        assert_eq!(cov.door_ajar_alerts, 1);
+        // Pure GPS input: zeros, no CAN fields.
+        let g = vec![
+            p("1", base, 52.52, 13.405, 50),
+            p("1", base + 60_000, 52.53, 13.415, 50),
+        ];
+        let cov2 = can_coverage(&g);
+        assert!((cov2.coverage_pct).abs() < 1e-9);
+        assert!(cov2.eco_pct.is_none());
+        assert_eq!(cov2.hard_brakes, 0);
+        assert_eq!(cov2.door_ajar_alerts, 0);
+    }
+
+    #[test]
+    fn summary_carries_can_fields() {
+        let base = 1_700_000_000_000u64;
+        let mut b = can_pos(
+            "1",
+            base + 60_000,
+            52.521,
+            13.406,
+            60,
+            snap(Some(2500), Some(600), false, false, serde_json::json!({"coolant_c": 90, "rail_bar": 1400, "map_kpa": 180, "batt_mv": 14200})),
+        );
+        b.vehicle_battery_mv = Some(13800);
+        // Point a has no battery reading at all; give it an AVL-only value
+        // so min exercises the AVL fallback and max the CAN value.
+        let mut a = can_pos(
+            "1",
+            base,
+            52.52,
+            13.405,
+            0,
+            snap(Some(800), Some(600), false, false, serde_json::json!({"coolant_c": 85, "rail_bar": 900, "map_kpa": 120})),
+        );
+        a.vehicle_battery_mv = Some(13500);
+        let s = summarize("1", &[a, b], None, None, 80, DEFAULT_IDLE_SECS);
+        assert_eq!(s.max_rpm, Some(2500));
+        assert!((s.avg_rpm.unwrap() - 1650.0).abs() < 1e-9);
+        assert_eq!(s.max_coolant_c, Some(90));
+        assert_eq!(s.max_rail_bar, Some(1400));
+        assert_eq!(s.peak_map_kpa, Some(180));
+        assert_eq!(s.batt_min_mv, Some(13500));
+        assert_eq!(s.batt_max_mv, Some(14200));
+        assert_eq!(s.rpm_points, 2);
+        assert!(s.fuel_maf_l.unwrap() > 0.0);
+        assert!(s.fuel_maf_per100km.unwrap() > 0.0);
+        // No CAN -> all None, legacy fields intact.
+        let c = p("1", base, 52.52, 13.405, 0);
+        let d = p("1", base + 60_000, 52.521, 13.406, 60);
+        let s2 = summarize("1", &[c, d], None, None, 80, DEFAULT_IDLE_SECS);
+        assert!(s2.max_rpm.is_none());
+        assert!(s2.fuel_maf_l.is_none());
+        assert_eq!(s2.rpm_points, 0);
+        assert_eq!(s2.max_speed_kmh, 60);
     }
 }

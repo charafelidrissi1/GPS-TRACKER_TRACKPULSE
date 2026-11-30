@@ -129,9 +129,12 @@
     <div class="stat"><div class="label">Max / Avg moving</div><div class="value red" id="s-speed">—</div><div class="hint" id="s-over"></div></div>
     <div class="stat"><div class="label">Overspeed points</div><div class="value red" id="s-os">—</div><div class="hint" id="s-os-hint">speed &gt; threshold</div></div>
     <div class="stat"><div class="label">Idle alerts</div><div class="value" id="s-idle" style="color:#b45309">—</div><div class="hint" id="s-idle-hint">stationary ≥ threshold</div></div>
-    <div class="stat"><div class="label">Fuel used</div><div class="value green" id="s-fuel">—</div><div class="hint">first − last level</div></div>
+    <div class="stat"><div class="label">Fuel used</div><div class="value green" id="s-fuel">—</div><div class="hint" id="s-fuel-hint">first − last level</div></div>
     <div class="stat"><div class="label">Avg trip</div><div class="value" id="s-avgtrip">—</div><div class="hint" id="s-avgtrip-hint"></div></div>
     <div class="stat"><div class="label">Longest stop</div><div class="value" id="s-stop">—</div><div class="hint" id="s-stop-hint"></div></div>
+    <div class="stat"><div class="label">Max / Avg RPM</div><div class="value" id="s-rpm">—</div><div class="hint" id="s-rpm-hint">no CAN rpm</div></div>
+    <div class="stat"><div class="label">Peak coolant / rail</div><div class="value" id="s-eng">—</div><div class="hint">coolant °C · rail bar</div></div>
+    <div class="stat"><div class="label">Battery min / max</div><div class="value green" id="s-batt">—</div><div class="hint">vehicle battery</div></div>
   </div>
 
   <div class="tabs" id="tabs">
@@ -143,6 +146,7 @@
     <button class="tab" data-tab="daily">Daily</button>
     <button class="tab" data-tab="fleet">Fleet</button>
     <button class="tab" data-tab="gps">GPS Data</button>
+    <button class="tab" data-tab="can">CAN / Engine</button>
   </div>
 
   <div class="toolbar">
@@ -178,7 +182,7 @@ const emptyEl = document.getElementById('empty');
 const countNote = document.getElementById('count-note');
 const tabTitle = document.getElementById('tab-title');
 let activeTab = 'trips';
-let cache = { summary: null, trips: [], stops: [], speeding: [], idle: [], heatmap: [], daily: [], fleet: [], gps: [] };
+let cache = { summary: null, trips: [], stops: [], speeding: [], idle: [], heatmap: [], daily: [], fleet: [], gps: [], can: null };
 let heatMeta = { kind: 'speeding', points_scanned: 0 };
 let deviceNames = {};
 let heatMap = null;
@@ -207,7 +211,7 @@ function rangeMs(){
 }
 function devLabel(imei){ return deviceNames[imei] ? deviceNames[imei]+' — '+imei : imei; }
 
-const VALID_TABS = ['trips','stops','speeding','idle','heatmap','daily','fleet','gps'];
+const VALID_TABS = ['trips','stops','speeding','idle','heatmap','daily','fleet','gps','can'];
 function setTab(name, push) {
   if (!VALID_TABS.includes(name)) return;
   activeTab = name;
@@ -305,7 +309,7 @@ async function loadAll(){
     const base = `from=${f}&to=${t}&limit=${limit}`;
     const get = async (url)=>{ const r=await fetch(url); return r.json(); };
     if(imei){
-      const [sum, tr, st, sp, id, hm, da, gps] = await Promise.all([
+      const [sum, tr, st, sp, id, hm, da, gps, can] = await Promise.all([
         get(`${API_BASE}/api/reports/summary?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/reports/trips?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/reports/stops?imei=${encodeURIComponent(imei)}&${base}`),
@@ -314,15 +318,17 @@ async function loadAll(){
         get(`${API_BASE}/api/reports/heatmap?imei=${encodeURIComponent(imei)}&${base}&kind=speeding`),
         get(`${API_BASE}/api/reports/daily?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/tracks?imei=${encodeURIComponent(imei)}&${base}`),
+        get(`${API_BASE}/api/reports/can?imei=${encodeURIComponent(imei)}&${base}`),
       ]);
       cache.summary=sum; cache.trips=tr.trips||[]; cache.stops=st.stops||[];
       cache.speeding=sp.segments||[]; cache.idle=id.idle||[];
       cache.heatmap=hm.cells||[]; heatMeta={kind:hm.kind||'speeding',points_scanned:hm.points_scanned||0};
       cache.daily=da.daily||[]; cache.gps=(gps.positions||[]).slice().reverse();
+      cache.can=can&&can.coverage?can:null;
     } else {
       const hm = await get(`${API_BASE}/api/reports/heatmap?${base}&kind=speeding`);
       cache.heatmap=hm.cells||[]; heatMeta={kind:hm.kind||'speeding',points_scanned:hm.points_scanned||0};
-      cache.summary=null; cache.trips=[]; cache.stops=[]; cache.speeding=[]; cache.idle=[]; cache.daily=[]; cache.gps=[];
+      cache.summary=null; cache.trips=[]; cache.stops=[]; cache.speeding=[]; cache.idle=[]; cache.daily=[]; cache.gps=[]; cache.can=null;
       activeTab='fleet';
       document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='fleet'));
     }
@@ -348,14 +354,29 @@ function renderSummary(){
   document.getElementById('s-os').textContent = String(s.overspeed_count);
   document.getElementById('s-os-hint').textContent = `${s.speeding_segments||0} speeding runs over limit`;
   document.getElementById('s-idle').textContent = String(s.idle_count ?? 0);
-  document.getElementById('s-idle-hint').textContent = s.idle_secs ? `total idle ${fmtDur(s.idle_secs)}` : 'no idle detected';
-  document.getElementById('s-fuel').textContent = s.fuel_used_l!=null ? Number(s.fuel_used_l).toFixed(2)+' L' : '—';
+  document.getElementById('s-idle-hint').textContent = (s.rpm_points||0) > 0
+    ? (s.idle_secs ? `total idle ${fmtDur(s.idle_secs)} · engine-verified` : 'no engine idle · rpm-verified')
+    : (s.idle_secs ? `total idle ${fmtDur(s.idle_secs)}` : 'no idle detected');
+  if (s.fuel_maf_l!=null) {
+    const per100 = s.fuel_maf_per100km!=null ? ` (${Number(s.fuel_maf_per100km).toFixed(1)} L/100km)` : '';
+    document.getElementById('s-fuel').textContent = `Est. ${Number(s.fuel_maf_l).toFixed(1)} L${per100}`;
+    document.getElementById('s-fuel-hint').textContent = 'MAF estimate';
+  } else {
+    document.getElementById('s-fuel').textContent = s.fuel_used_l!=null ? Number(s.fuel_used_l).toFixed(2)+' L' : '—';
+    document.getElementById('s-fuel-hint').textContent = 'first − last level';
+  }
   const avgTrip = s.trips_count? s.distance_km/s.trips_count : 0;
   document.getElementById('s-avgtrip').textContent = fmtKm(avgTrip);
   document.getElementById('s-avgtrip-hint').textContent = s.trips_count+' trips';
   let longest = cache.stops.slice().sort((a,b)=>b.duration_secs-a.duration_secs)[0];
   document.getElementById('s-stop').textContent = longest? fmtDur(longest.duration_secs) : '—';
   document.getElementById('s-stop-hint').textContent = longest? fmtTime(longest.start_ms) : 'no stops ≥5 min';
+  document.getElementById('s-rpm').textContent = s.max_rpm!=null ? `${Number(s.max_rpm).toLocaleString('en-US')} / ${s.avg_rpm!=null?Math.round(s.avg_rpm).toLocaleString('en-US'):'—'} rpm` : '—';
+  document.getElementById('s-rpm-hint').textContent = s.peak_map_kpa!=null ? `peak boost ${s.peak_map_kpa} kPa` : 'no CAN rpm';
+  document.getElementById('s-eng').textContent = (s.max_coolant_c!=null || s.max_rail_bar!=null)
+    ? `${s.max_coolant_c!=null?s.max_coolant_c+' °C':'—'} • ${s.max_rail_bar!=null?s.max_rail_bar+' bar':'—'}` : '—';
+  document.getElementById('s-batt').textContent = (s.batt_min_mv!=null && s.batt_max_mv!=null)
+    ? `${(s.batt_min_mv/1000).toFixed(1)} V → ${(s.batt_max_mv/1000).toFixed(1)} V` : '—';
 }
 
 function renderTab(){
@@ -365,15 +386,17 @@ function renderTab(){
   const showHeat = activeTab==='heatmap';
   heatMapEl.style.display = showHeat ? 'block' : 'none';
   heatLegend.style.display = showHeat ? 'flex' : 'none';
-  const titles={trips:'Trips',stops:'Stops (≥5 min)',speeding:'Speeding runs',idle:'Idle periods',heatmap:'Speeding heatmap',daily:'Daily rollup',fleet:'Fleet comparison',gps:'GPS Data'};
+  const titles={trips:'Trips',stops:'Stops (≥5 min)',speeding:'Speeding runs',idle:'Idle periods',heatmap:'Speeding heatmap',daily:'Daily rollup',fleet:'Fleet comparison',gps:'GPS Data',can:'CAN / Engine'};
   tabTitle.textContent=titles[activeTab]||activeTab;
   if(activeTab==='trips'){
-    thead.innerHTML='<tr><th>#</th><th>Start</th><th>End</th><th>Duration</th><th>Distance</th><th>Avg</th><th>Max</th><th>From → To</th><th>Points</th></tr>';
+    thead.innerHTML='<tr><th>#</th><th>Start</th><th>End</th><th>Duration</th><th>Distance</th><th>Avg</th><th>Max</th><th>From → To</th><th>Est. fuel</th><th>Avg RPM</th><th>Max CLT</th><th>Points</th><th>Replay</th></tr>';
     if(!cache.trips.length){ showEmpty('No trips found — need movement with speed >3 km/h.'); return; }
     hideEmpty();
     cache.trips.forEach((t,i)=>{
       const tr=document.createElement('tr');
-      tr.innerHTML=`<td class="num">${i+1}</td><td>${fmtTime(t.start_ms)}</td><td>${fmtTime(t.end_ms)}</td><td class="num">${fmtDur(t.duration_secs)}</td><td class="num"><b>${fmtKm(t.distance_km)}</b></td><td class="num">${Number(t.avg_speed_kmh).toFixed(1)} km/h</td><td class="num">${t.max_speed_kmh} km/h ${speedPill(t.max_speed_kmh)}</td><td class="muted">${Number(t.start_lat).toFixed(4)},${Number(t.start_lon).toFixed(4)} → ${Number(t.end_lat).toFixed(4)},${Number(t.end_lon).toFixed(4)}</td><td class="num">${t.points}</td>`;
+      const fp = t.start_place ? `<span title="${Number(t.start_lat).toFixed(6)}, ${Number(t.start_lon).toFixed(6)}">${esc(t.start_place)}</span>` : `${Number(t.start_lat).toFixed(4)},${Number(t.start_lon).toFixed(4)}`;
+      const tp = t.end_place ? `<span title="${Number(t.end_lat).toFixed(6)}, ${Number(t.end_lon).toFixed(6)}">${esc(t.end_place)}</span>` : `${Number(t.end_lat).toFixed(4)},${Number(t.end_lon).toFixed(4)}`;
+      tr.innerHTML=`<td class="num">${i+1}</td><td>${fmtTime(t.start_ms)}</td><td>${fmtTime(t.end_ms)}</td><td class="num">${fmtDur(t.duration_secs)}</td><td class="num"><b>${fmtKm(t.distance_km)}</b></td><td class="num">${Number(t.avg_speed_kmh).toFixed(1)} km/h</td><td class="num">${t.max_speed_kmh} km/h ${speedPill(t.max_speed_kmh)}</td><td class="muted">${fp} → ${tp}</td><td class="num">${t.est_fuel_l!=null?Number(t.est_fuel_l).toFixed(2)+' L':'<span class="muted">—</span>'}</td><td class="num">${t.avg_rpm!=null?Math.round(t.avg_rpm).toLocaleString('en-US')+' rpm':'<span class="muted">—</span>'}</td><td class="num">${t.max_coolant_c!=null?t.max_coolant_c+' °C':'<span class="muted">—</span>'}</td><td class="num">${t.points}</td><td><a href="/replay?imei=${encodeURIComponent(imeiSel.value)}">Replay</a></td>`;
       tbody.appendChild(tr);
     });
   } else if(activeTab==='stops'){
@@ -433,6 +456,29 @@ function renderTab(){
     cache.fleet.forEach(r=>{
       const tr=document.createElement('tr');
       tr.innerHTML=`<td><b>${esc(r.name||'—')}</b><br/><span class="muted" style="font-size:0.7rem">${esc(r.imei)}</span></td><td class="num">${r.points}</td><td class="num"><b>${fmtKm(r.distance_km)}</b></td><td class="num">${fmtDur(r.driving_secs)}</td><td class="num">${r.trips}</td><td class="num">${r.stops}</td><td class="num">${r.max_speed_kmh} km/h</td><td>${r.overspeed_count?'<span class="badge overspeed">'+r.overspeed_count+'</span>':'<span class="muted">0</span>'}</td><td class="num">${r.idle_count ?? 0}</td>`;
+      tbody.appendChild(tr);
+    });
+  } else if(activeTab==='can'){
+    thead.innerHTML='<tr><th>Trip</th><th>Start</th><th>End</th><th>Est. fuel</th><th>Avg RPM</th><th>Max RPM</th><th>Max coolant</th><th>Max rail</th><th>ECO %</th><th>Hard brakes</th></tr>';
+    const c = cache.can;
+    if(!c || !c.coverage){ showEmpty('No CAN data for this range — select a device with an ESP32 stream and generate reports.'); return; }
+    hideEmpty();
+    const cov = c.coverage, b = cov.bands||{};
+    const pct = v=>v!=null?Number(v).toFixed(1)+'%':'—';
+    const banner=document.createElement('tr');
+    banner.innerHTML=`<td colspan="10" style="white-space:normal">CAN coverage <b>${Number(cov.coverage_pct||0).toFixed(1)}%</b> (${cov.can_points||0}/${cov.points||0} points) · ECO mode <b>${pct(cov.eco_pct)}</b> · RPM &lt;1500 <b>${pct(b.lt1500_pct)}</b> · 1500–2500 <b>${pct(b.b1500_2500_pct)}</b> · 2500–3500 <b>${pct(b.b2500_3500_pct)}</b> · &gt;3500 <b>${pct(b.gt3500_pct)}</b></td>`;
+    tbody.appendChild(banner);
+    const safe=document.createElement('tr');
+    safe.innerHTML=`<td colspan="10" style="white-space:normal">Hard brakes <b>${cov.hard_brakes||0}</b> · Unbuckled driving <b>${fmtKm(cov.unbuckled_km||0)}</b> · Door-ajar while moving <b>${cov.door_ajar_alerts||0}</b> alert(s)</td>`;
+    tbody.appendChild(safe);
+    if(!(c.trips||[]).length){
+      const tr=document.createElement('tr');
+      tr.innerHTML='<td colspan="10" class="muted" style="text-align:center">No trips in range — per-trip CAN rows appear here</td>';
+      tbody.appendChild(tr);
+    }
+    (c.trips||[]).forEach(t=>{
+      const tr=document.createElement('tr');
+      tr.innerHTML=`<td class="num"><b>${t.trip_no}</b></td><td>${fmtTime(t.start_ms)}</td><td>${fmtTime(t.end_ms)}</td><td class="num">${t.est_fuel_l!=null?Number(t.est_fuel_l).toFixed(2)+' L':'<span class="muted">—</span>'}</td><td class="num">${t.avg_rpm!=null?Math.round(t.avg_rpm).toLocaleString('en-US'):'<span class="muted">—</span>'}</td><td class="num">${t.max_rpm!=null?Number(t.max_rpm).toLocaleString('en-US'):'<span class="muted">—</span>'}</td><td class="num">${t.max_coolant_c!=null?t.max_coolant_c+' °C':'<span class="muted">—</span>'}</td><td class="num">${t.max_rail_bar!=null?t.max_rail_bar+' bar':'<span class="muted">—</span>'}</td><td class="num">${t.eco_pct!=null?Number(t.eco_pct).toFixed(1)+'%':'<span class="muted">—</span>'}</td><td class="num">${t.hard_brakes||0}</td>`;
       tbody.appendChild(tr);
     });
   } else {
@@ -510,6 +556,7 @@ document.getElementById('export').onclick = ()=>{
   else if(activeTab==='daily') url=`${API_BASE}/api/reports/daily?imei=${encodeURIComponent(imei)}&${base}`;
   else if(activeTab==='fleet') url=`${API_BASE}/api/reports/fleet?${base}`;
   else if(activeTab==='gps') url=`${API_BASE}/api/tracks?imei=${encodeURIComponent(imei)}&${base}`;
+  else if(activeTab==='can') url=`${API_BASE}/api/reports/can?imei=${encodeURIComponent(imei)}&${base}`;
   else url=`${API_BASE}/api/reports/summary?imei=${encodeURIComponent(imei)}&${base}`;
   if((activeTab!=='fleet' && activeTab!=='heatmap') && !imei){ alert('Select a device first'); return; }
   window.location.href=url;

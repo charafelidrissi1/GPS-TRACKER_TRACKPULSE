@@ -142,9 +142,9 @@ pub async fn summary(
         idle_secs(&state, q.idle_minutes),
     );
     if is_csv(&q) {
-        let mut out = String::from("imei,points,distance_km,odometer_km,driving_time,stopped_time,trips,stops,max_speed_kmh,avg_moving_kmh,overspeed_count,fuel_used_l,idle_count,idle_time,speeding_segments\n");
+        let mut out = String::from("imei,points,distance_km,odometer_km,driving_time,stopped_time,trips,stops,max_speed_kmh,avg_moving_kmh,overspeed_count,fuel_used_l,idle_count,idle_time,speeding_segments,fuel_maf_l,fuel_maf_per100km,max_rpm,avg_rpm,max_coolant_c,max_rail_bar,batt_min_v,batt_max_v,rpm_points\n");
         out.push_str(&format!(
-            "{},{},{:.3},{},{},{},{},{},{},{:.1},{},{},{},{},{}\n",
+            "{},{},{:.3},{},{},{},{},{},{},{:.1},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             s.imei,
             s.points,
             s.distance_km,
@@ -160,6 +160,15 @@ pub async fn summary(
             s.idle_count,
             fmt_secs(s.idle_secs),
             s.speeding_segments,
+            s.fuel_maf_l.map(|v| format!("{:.2}", v)).unwrap_or_default(),
+            s.fuel_maf_per100km.map(|v| format!("{:.1}", v)).unwrap_or_default(),
+            s.max_rpm.map(|v| v.to_string()).unwrap_or_default(),
+            s.avg_rpm.map(|v| format!("{:.0}", v)).unwrap_or_default(),
+            s.max_coolant_c.map(|v| v.to_string()).unwrap_or_default(),
+            s.max_rail_bar.map(|v| v.to_string()).unwrap_or_default(),
+            s.batt_min_mv.map(|v| format!("{:.2}", v as f64 / 1000.0)).unwrap_or_default(),
+            s.batt_max_mv.map(|v| format!("{:.2}", v as f64 / 1000.0)).unwrap_or_default(),
+            s.rpm_points,
         ));
         return csv_response(&format!("summary-{}.csv", imei), out);
     }
@@ -183,12 +192,37 @@ pub async fn trips(
     }
     let limit = clamp_limit(q.limit);
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
-    let list = reports::detect_trips(&pts);
+    let geofences = {
+        let storage = state.storage.lock().unwrap();
+        storage.get_geofences().unwrap_or_default()
+    };
+    let place_name = |lat: f64, lon: f64| -> Option<String> {
+        geofences
+            .iter()
+            .find(|g| crate::geo::point_in_geojson(lat, lon, &g.geojson))
+            .map(|g| g.name.clone())
+    };
+    let mut list = reports::detect_trips(&pts);
+    // Enrich with local geofence names + per-trip CAN aggregates. Positions
+    // arrive ascending, so index ranges slice each trip without cloning.
+    for t in &mut list {
+        t.start_place = place_name(t.start_lat, t.start_lon);
+        t.end_place = place_name(t.end_lat, t.end_lon);
+        let lo = pts.partition_point(|p| p.timestamp_ms < t.start_ms);
+        let hi = pts.partition_point(|p| p.timestamp_ms <= t.end_ms);
+        if lo < hi && hi <= pts.len() {
+            let stats = reports::can_trip_stats(&pts[lo..hi]);
+            t.est_fuel_l = stats.est_fuel_l;
+            t.avg_rpm = stats.avg_rpm;
+            t.max_rpm = stats.max_rpm;
+            t.max_coolant_c = stats.max_coolant_c;
+        }
+    }
     if is_csv(&q) {
-        let mut out = String::from("imei,start,end,duration, distance_km,avg_kmh,max_kmh,start_lat,start_lon,end_lat,end_lon,points\n");
+        let mut out = String::from("imei,start,end,duration, distance_km,avg_kmh,max_kmh,start_lat,start_lon,end_lat,end_lon,points,start_place,end_place,est_fuel_l,avg_rpm,max_coolant_c\n");
         for t in &list {
             out.push_str(&format!(
-                "{},{},{},{},{:.3},{:.1},{},{:.6},{:.6},{:.6},{:.6},{}\n",
+                "{},{},{},{},{:.3},{:.1},{},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{}\n",
                 t.imei,
                 chrono::DateTime::from_timestamp_millis(t.start_ms as i64)
                     .map(|d| d.to_rfc3339())
@@ -205,6 +239,11 @@ pub async fn trips(
                 t.end_lat,
                 t.end_lon,
                 t.points,
+                t.start_place.clone().unwrap_or_default().replace(',', " "),
+                t.end_place.clone().unwrap_or_default().replace(',', " "),
+                t.est_fuel_l.map(|v| format!("{:.2}", v)).unwrap_or_default(),
+                t.avg_rpm.map(|v| format!("{:.0}", v)).unwrap_or_default(),
+                t.max_coolant_c.map(|v| v.to_string()).unwrap_or_default(),
             ));
         }
         return csv_response(&format!("trips-{}.csv", imei), out);
@@ -520,4 +559,48 @@ pub async fn heatmap(
             "limit_kmh": th, "points_scanned": pts.len() }),
     )
     .into_response()
+}
+
+// ---------------------------------------------------------------------------
+// CAN / Engine report (coverage, RPM bands, safety counters, per-trip rows)
+// ---------------------------------------------------------------------------
+
+pub async fn can(
+    Query(q): Query<ReportQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
+    let Some(imei) = q.imei.clone() else {
+        return axum::Json(serde_json::json!({"error": "imei is required"})).into_response();
+    };
+    if let Some(resp) = check_access(&state, &user, &imei) {
+        return resp;
+    }
+    let limit = clamp_limit(q.limit);
+    let pts = load_positions(&state, &imei, q.from, q.to, limit);
+    let report = reports::can_report(&imei, &pts);
+    if is_csv(&q) {
+        let mut out = String::from("trip_no,start,end,est_fuel_l,avg_rpm,max_rpm,max_coolant_c,max_rail_bar,eco_pct,hard_brakes\n");
+        for t in &report.trips {
+            out.push_str(&format!(
+                "{},{},{},{},{},{},{},{},{},{}\n",
+                t.trip_no,
+                chrono::DateTime::from_timestamp_millis(t.start_ms as i64)
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default(),
+                chrono::DateTime::from_timestamp_millis(t.end_ms as i64)
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default(),
+                t.est_fuel_l.map(|v| format!("{:.2}", v)).unwrap_or_default(),
+                t.avg_rpm.map(|v| format!("{:.0}", v)).unwrap_or_default(),
+                t.max_rpm.map(|v| v.to_string()).unwrap_or_default(),
+                t.max_coolant_c.map(|v| v.to_string()).unwrap_or_default(),
+                t.max_rail_bar.map(|v| v.to_string()).unwrap_or_default(),
+                t.eco_pct.map(|v| format!("{:.1}", v)).unwrap_or_default(),
+                t.hard_brakes,
+            ));
+        }
+        return csv_response(&format!("can-{}.csv", imei), out);
+    }
+    axum::Json(report).into_response()
 }
