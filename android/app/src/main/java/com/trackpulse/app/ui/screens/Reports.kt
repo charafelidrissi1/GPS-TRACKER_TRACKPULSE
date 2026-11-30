@@ -62,6 +62,7 @@ import com.trackpulse.app.ui.csvFileName
 import com.trackpulse.app.ui.fmtDoorsPos
 import com.trackpulse.app.ui.fmtFuelPos
 import com.trackpulse.app.ui.fmtIgn
+import com.trackpulse.app.ui.fmtLightsPos
 import com.trackpulse.app.ui.fmtOdoPos
 import com.trackpulse.app.ui.fmtVoltPos
 import com.trackpulse.app.ui.formatDateTime
