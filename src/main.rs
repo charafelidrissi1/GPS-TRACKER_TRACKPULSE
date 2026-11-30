@@ -5,6 +5,7 @@ mod api;
 mod ws;
 mod geo;
 mod reports;
+mod can_mqtt;
 
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
@@ -51,7 +52,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // Pass the broadcast sender to the TCP server so it can notify clients
-    server::run(storage, tx).await?;
+    // Server-side CAN bridge: read-only MQTT subscriber. Disabled when
+    // GPS_TRACKER_MQTT_URL is unset (zero overhead, existing behavior).
+    let can_cache = can_mqtt::CanCache::new();
+    if can_mqtt::mqtt_url().is_some() {
+        let cache = can_cache.clone();
+        tokio::spawn(async move {
+            can_mqtt::run(cache).await;
+        });
+        println!(
+            "CAN bridge   : MQTT {} map {} max_age {}ms",
+            can_mqtt::mqtt_url().unwrap_or_default(),
+            std::env::var("GPS_TRACKER_CAN_MAP").unwrap_or_default(),
+            can_mqtt::can_max_age_ms()
+        );
+    } else {
+        println!("CAN bridge   : disabled (set GPS_TRACKER_MQTT_URL to enable)");
+    }
+    server::run(storage, tx, can_cache).await?;
 
     // If TCP server returns, wait for API task too
     let _ = api_handle.await;

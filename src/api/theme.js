@@ -152,8 +152,8 @@
     }
     // Cards, panels, sidebars, modals, menus, table wrappers.
     css += t + ' .card,' + t + ' .panel,' + t + ' .stat,' + t + ' .table-wrap,' +
-      t + ' .filters,' + t + ' .load-panel,' + t + ' .playback,' + t + ' #sidebar,' +
-      t + ' #sidebar header,' + t + ' .controls,' + t + ' .modal,' + t + ' .tp-user-menu,' +
+      t + ' .filters,' + t + ' .load-panel,' + t + ' .playback,' + t + ' #fleet-panel,' + t + ' #sidebar,' +
+      t + ' #fleet-panel header,' + t + ' #sidebar header,' + t + ' .controls,' + t + ' .modal,' + t + ' .tp-user-menu,' +
       t + ' .tp-modal,' + t + ' table{background:var(--panel);border-color:var(--border);color:var(--text)}';
     // Secondary headers / hover surfaces / table heads.
     css += t + ' .card-head,' + t + ' .panel-head,' + t + ' .tabs,' + t + ' thead th,' +
@@ -183,9 +183,9 @@
     css += t + ' #draw-hint{background:' + p.panel2 + ';color:var(--muted);border-color:var(--border)}';
     css += t + ' #toast,.toast{background:' + p.toastBg + ';color:' + p.toastText + '}';
     // Text colors that were hardcoded dark.
-    css += t + ' .track-time,' + t + ' #sidebar header,' + t + ' .gf-name,' +
+    css += t + ' .track-time,' + t + ' #fleet-panel header,' + t + ' #sidebar header,' + t + ' .gf-name,' +
       t + ' .imei,' + t + ' .info-list b{color:var(--text)}';
-    css += t + ' .track-meta,' + t + ' #sidebar h2,' + t + ' .controls label,' +
+    css += t + ' .track-meta,' + t + ' #fleet-panel h2,' + t + ' #sidebar h2,' + t + ' .controls label,' +
       t + ' #empty,' + t + ' .empty,' + t + ' .hint-pill,' + t + ' .field .hint b{color:var(--muted)}';
     css += t + ' .info-list li{color:var(--text)}';
     // Auth.js user menu + modal on dark surfaces.

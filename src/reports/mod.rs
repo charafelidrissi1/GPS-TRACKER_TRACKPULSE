@@ -590,6 +590,15 @@ mod tests {
             vehicle_battery_mv: None,
             gsm_signal: None,
             ignition: None,
+            rpm: None,
+            coolant_c: None,
+            tps_pct: None,
+            spd_can: None,
+            odo_can_km: None,
+            handbrake: None,
+            footbrake: None,
+            can_age_ms: None,
+            can: None,
         }
     }
 

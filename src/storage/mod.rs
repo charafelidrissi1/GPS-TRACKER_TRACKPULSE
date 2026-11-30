@@ -43,6 +43,38 @@ pub struct Position {
     /// AVL ID 239 — ignition (0 = off, 1 = on).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ignition: Option<i64>,
+    /// ESP32 CAN: engine RPM (UDS F40C). None when missing (0xFFFF).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rpm: Option<i64>,
+    /// ESP32 CAN: coolant temperature, degC (UDS PID 0x05).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coolant_c: Option<i64>,
+    /// ESP32 CAN: throttle position, % (UDS PID 0x11).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tps_pct: Option<f64>,
+    /// ESP32 CAN: wheel-speed, km/h (0x29C/200 smoothed). Informational:
+    /// detectors keep using GPS `speed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spd_can: Option<f64>,
+    /// ESP32 CAN: integrated odometer, km. Display/audit only — reports
+    /// stay bound to AVL `odometer_m`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub odo_can_km: Option<f64>,
+    /// ESP32 CAN: parking brake (0x4F8), 0/1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handbrake: Option<i64>,
+    /// ESP32 CAN: foot brake pressed (0x350 b5 == 0xC8), 0/1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footbrake: Option<i64>,
+    /// Freshness of the CAN snapshot attached to this row: subscriber
+    /// wall-clock `now - arrival_ms` at enrich time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_age_ms: Option<i64>,
+    /// Full normalized CAN snapshot (map/load/maf/rail/fuel_raw/batt/
+    /// lights/turn/hazard/doors/belts/can_ok/obd_ok/seq). Absent when no
+    /// fresh CAN frame existed at insert time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can: Option<serde_json::Value>,
 }
 
 /// A device with online/offline status.
@@ -195,6 +227,48 @@ fn row_to_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
     })
 }
 
+/// Read the 9 trailing CAN columns (`rpm` … `can_json`) starting at `base`.
+/// Returns `(rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake,
+/// footbrake, can_age_ms, can)`. `can_json` text is parsed leniently: invalid
+/// JSON becomes `None` rather than failing the whole row.
+#[allow(clippy::type_complexity)]
+fn read_can_fields(
+    row: &rusqlite::Row<'_>,
+    base: usize,
+) -> rusqlite::Result<(
+    Option<i64>,
+    Option<i64>,
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<serde_json::Value>,
+)> {
+    let rpm: Option<i64> = row.get(base)?;
+    let coolant_c: Option<i64> = row.get(base + 1)?;
+    let tps_pct: Option<f64> = row.get(base + 2)?;
+    let spd_can: Option<f64> = row.get(base + 3)?;
+    let odo_can_km: Option<f64> = row.get(base + 4)?;
+    let handbrake: Option<i64> = row.get(base + 5)?;
+    let footbrake: Option<i64> = row.get(base + 6)?;
+    let can_age_ms: Option<i64> = row.get(base + 7)?;
+    let can_json: Option<String> = row.get(base + 8)?;
+    let can = can_json.and_then(|s| serde_json::from_str(&s).ok());
+    Ok((
+        rpm,
+        coolant_c,
+        tps_pct,
+        spd_can,
+        odo_can_km,
+        handbrake,
+        footbrake,
+        can_age_ms,
+        can,
+    ))
+}
+
 /// Add a column to an existing table if it is missing (simple migration).
 fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
     let exists = {
@@ -337,6 +411,16 @@ impl SqliteStorage {
         ensure_column(conn, "positions", "gsm_signal", "INTEGER")?;
         ensure_column(conn, "positions", "ignition", "INTEGER")?;
         ensure_column(conn, "devices", "name", "TEXT")?;
+        // ESP32 CAN enrichment (hybrid: typed queryable columns + can_json).
+        ensure_column(conn, "positions", "rpm", "INTEGER")?;
+        ensure_column(conn, "positions", "coolant_c", "INTEGER")?;
+        ensure_column(conn, "positions", "tps_pct", "REAL")?;
+        ensure_column(conn, "positions", "spd_can", "REAL")?;
+        ensure_column(conn, "positions", "odo_can_km", "REAL")?;
+        ensure_column(conn, "positions", "handbrake", "INTEGER")?;
+        ensure_column(conn, "positions", "footbrake", "INTEGER")?;
+        ensure_column(conn, "positions", "can_age_ms", "INTEGER")?;
+        ensure_column(conn, "positions", "can_json", "TEXT")?;
 
         Ok(())
     }
@@ -382,8 +466,10 @@ impl SqliteStorage {
             "
             INSERT INTO positions
                 (imei, timestamp_ms, latitude, longitude, altitude, speed, angle, satellites,
-                 odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition,
+                 rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake, footbrake, can_age_ms, can_json)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                    ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
             ",
             params![
                 pos.imei,
@@ -400,6 +486,15 @@ impl SqliteStorage {
                 pos.vehicle_battery_mv,
                 pos.gsm_signal,
                 pos.ignition,
+                pos.rpm,
+                pos.coolant_c,
+                pos.tps_pct,
+                pos.spd_can,
+                pos.odo_can_km,
+                pos.handbrake,
+                pos.footbrake,
+                pos.can_age_ms,
+                pos.can.as_ref().map(|v| v.to_string()),
             ],
         )?;
 
@@ -418,7 +513,9 @@ impl SqliteStorage {
                    p.timestamp_ms, p.latitude, p.longitude,
                    p.altitude, p.speed, p.angle, p.satellites,
                    p.odometer_m, p.fuel_level, p.device_battery_mv,
-                   p.vehicle_battery_mv, p.gsm_signal, p.ignition
+                   p.vehicle_battery_mv, p.gsm_signal, p.ignition,
+                   p.rpm, p.coolant_c, p.tps_pct, p.spd_can, p.odo_can_km,
+                   p.handbrake, p.footbrake, p.can_age_ms, p.can_json
             FROM devices d
             LEFT JOIN positions p ON p.id = (
                 SELECT id FROM positions
@@ -442,7 +539,10 @@ impl SqliteStorage {
                 .unwrap_or(false);
 
             let latest = match row.get::<_, Option<i64>>(4)? {
-                Some(ts) => Some(Position {
+                Some(ts) => {
+                    let (rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake, footbrake, can_age_ms, can) =
+                        read_can_fields(row, 17)?;
+                    Some(Position {
                     imei: imei.clone(),
                     timestamp_ms: ts as u64,
                     latitude: row.get(5)?,
@@ -457,7 +557,17 @@ impl SqliteStorage {
                     vehicle_battery_mv: row.get(14)?,
                     gsm_signal: row.get(15)?,
                     ignition: row.get(16)?,
-                }),
+                    rpm,
+                    coolant_c,
+                    tps_pct,
+                    spd_can,
+                    odo_can_km,
+                    handbrake,
+                    footbrake,
+                    can_age_ms,
+                    can,
+                })
+                },
                 None => None,
             };
 
@@ -894,7 +1004,8 @@ impl SqliteStorage {
         let mut stmt = self.conn.prepare(
             "
             SELECT timestamp_ms, latitude, longitude, altitude, speed, angle, satellites,
-                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition
+                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition,
+                   rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake, footbrake, can_age_ms, can_json
             FROM positions
             WHERE imei = ?1
             ORDER BY timestamp_ms DESC
@@ -903,6 +1014,8 @@ impl SqliteStorage {
         )?;
 
         let rows = stmt.query_map(params![imei, limit as i64], |row| {
+            let (rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake, footbrake, can_age_ms, can) =
+                read_can_fields(row, 13)?;
             Ok(Position {
                 imei: imei.to_string(),
                 timestamp_ms: row.get(0)?,
@@ -918,6 +1031,15 @@ impl SqliteStorage {
                 vehicle_battery_mv: row.get(10)?,
                 gsm_signal: row.get(11)?,
                 ignition: row.get(12)?,
+                rpm,
+                coolant_c,
+                tps_pct,
+                spd_can,
+                odo_can_km,
+                handbrake,
+                footbrake,
+                can_age_ms,
+                can,
             })
         })?;
 
@@ -940,7 +1062,8 @@ impl SqliteStorage {
         let mut query = String::from(
             "
             SELECT timestamp_ms, latitude, longitude, altitude, speed, angle, satellites,
-                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition
+                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition,
+                   rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake, footbrake, can_age_ms, can_json
             FROM positions
             WHERE imei = ?1
             ",
@@ -965,6 +1088,8 @@ impl SqliteStorage {
         let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
 
         let rows = stmt.query_map(&param_refs[..], |row| {
+            let (rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake, footbrake, can_age_ms, can) =
+                read_can_fields(row, 13)?;
             Ok(Position {
                 imei: imei.to_string(),
                 timestamp_ms: row.get(0)?,
@@ -980,6 +1105,15 @@ impl SqliteStorage {
                 vehicle_battery_mv: row.get(10)?,
                 gsm_signal: row.get(11)?,
                 ignition: row.get(12)?,
+                rpm,
+                coolant_c,
+                tps_pct,
+                spd_can,
+                odo_can_km,
+                handbrake,
+                footbrake,
+                can_age_ms,
+                can,
             })
         })?;
 
@@ -1019,7 +1153,8 @@ impl SqliteStorage {
         let mut stmt = self.conn.prepare(
             "
             SELECT timestamp_ms, latitude, longitude, altitude, speed, angle, satellites,
-                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition
+                   odometer_m, fuel_level, device_battery_mv, vehicle_battery_mv, gsm_signal, ignition,
+                   rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake, footbrake, can_age_ms, can_json
             FROM positions
             WHERE imei = ?1
             ORDER BY timestamp_ms DESC
@@ -1028,6 +1163,8 @@ impl SqliteStorage {
         )?;
         let row = stmt
             .query_row(params![imei], |row| {
+                let (rpm, coolant_c, tps_pct, spd_can, odo_can_km, handbrake, footbrake, can_age_ms, can) =
+                    read_can_fields(row, 13)?;
                 Ok(Position {
                     imei: imei.to_string(),
                     timestamp_ms: row.get(0)?,
@@ -1043,6 +1180,15 @@ impl SqliteStorage {
                     vehicle_battery_mv: row.get(10)?,
                     gsm_signal: row.get(11)?,
                     ignition: row.get(12)?,
+                    rpm,
+                    coolant_c,
+                    tps_pct,
+                    spd_can,
+                    odo_can_km,
+                    handbrake,
+                    footbrake,
+                    can_age_ms,
+                    can,
                 })
             })
             .optional()?;
@@ -1282,6 +1428,15 @@ mod tests {
             vehicle_battery_mv: None,
             gsm_signal: None,
             ignition: None,
+            rpm: None,
+            coolant_c: None,
+            tps_pct: None,
+            spd_can: None,
+            odo_can_km: None,
+            handbrake: None,
+            footbrake: None,
+            can_age_ms: None,
+            can: None,
         }
     }
 
@@ -1295,6 +1450,15 @@ mod tests {
         pos.vehicle_battery_mv = Some(14_250);
         pos.gsm_signal = Some(4);
         pos.ignition = Some(1);
+        pos.rpm = Some(1980);
+        pos.coolant_c = Some(94);
+        pos.tps_pct = Some(32.0);
+        pos.spd_can = Some(74.0);
+        pos.odo_can_km = Some(141920.0);
+        pos.handbrake = Some(0);
+        pos.footbrake = Some(1);
+        pos.can_age_ms = Some(250);
+        pos.can = Some(serde_json::json!({"rpm":1980,"seq":1234}));
         storage.insert_position(&pos).unwrap();
 
         let positions = storage.get_positions("356913032041875", 10).unwrap();
@@ -1307,10 +1471,59 @@ mod tests {
         assert_eq!(positions[0].vehicle_battery_mv, Some(14_250));
         assert_eq!(positions[0].gsm_signal, Some(4));
         assert_eq!(positions[0].ignition, Some(1));
+        assert_eq!(positions[0].rpm, Some(1980));
+        assert_eq!(positions[0].coolant_c, Some(94));
+        assert_eq!(positions[0].tps_pct, Some(32.0));
+        assert_eq!(positions[0].spd_can, Some(74.0));
+        assert_eq!(positions[0].odo_can_km, Some(141920.0));
+        assert_eq!(positions[0].handbrake, Some(0));
+        assert_eq!(positions[0].footbrake, Some(1));
+        assert_eq!(positions[0].can_age_ms, Some(250));
+        assert_eq!(positions[0].can.as_ref().unwrap()["seq"], serde_json::json!(1234));
+
+        // Tracks + latest carry CAN too.
+        let tracks = storage.get_tracks("356913032041875", None, None, 10).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].rpm, Some(1980));
+        let latest = storage.latest_position("356913032041875").unwrap().unwrap();
+        assert_eq!(latest.rpm, Some(1980));
+        assert_eq!(latest.can_age_ms, Some(250));
 
         let devices = storage.get_devices().unwrap();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].imei, "356913032041875");
+        assert_eq!(devices[0].latest.as_ref().unwrap().rpm, Some(1980));
+    }
+
+    #[test]
+    fn legacy_rows_without_can_read_as_none() {
+        // Rows written before the CAN migration (NULL can_*) must read back
+        // as None and serialize without `can` keys (existing API unchanged).
+        let storage = SqliteStorage::open(":memory:").unwrap();
+        let mut pos = sample_position();
+        storage.insert_position(&pos).unwrap();
+        // Simulate a legacy row: clear CAN columns directly.
+        storage
+            .conn
+            .execute(
+                "UPDATE positions SET rpm=NULL, coolant_c=NULL, tps_pct=NULL, spd_can=NULL, odo_can_km=NULL, handbrake=NULL, footbrake=NULL, can_age_ms=NULL, can_json=NULL WHERE imei=?1",
+                params![pos.imei],
+            )
+            .unwrap();
+        let got = storage.get_positions(&pos.imei, 10).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].rpm, None);
+        assert_eq!(got[0].can, None);
+        assert_eq!(got[0].can_age_ms, None);
+        let json = serde_json::to_value(&got[0]).unwrap();
+        assert!(json.get("rpm").is_none());
+        assert!(json.get("can").is_none());
+        assert!(json.get("latitude").is_some());
+        // Enriched insert after migration still works on the same DB.
+        pos.rpm = Some(1500);
+        pos.timestamp_ms += 1000;
+        storage.insert_position(&pos).unwrap();
+        assert_eq!(storage.get_positions(&pos.imei, 10).unwrap().len(), 2);
     }
 
     #[test]

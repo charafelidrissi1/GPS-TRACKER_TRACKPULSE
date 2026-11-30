@@ -338,13 +338,13 @@ async fn get_tracks(
         .unwrap_or_default();
     drop(storage);
     if matches!(params.format.as_deref(), Some("csv") | Some("CSV")) {
-        let mut out = String::from("timestamp,latitude,longitude,speed_kmh,angle,altitude,satellites,odometer_m,fuel_level,device_battery_mv,vehicle_battery_mv,gsm_signal,ignition\n");
+        let mut out = String::from("timestamp,latitude,longitude,speed_kmh,angle,altitude,satellites,odometer_m,fuel_level,device_battery_mv,vehicle_battery_mv,gsm_signal,ignition,rpm,coolant_c,tps_pct,spd_can,odo_can_km,handbrake,footbrake,can_age_ms\n");
         for p in &positions {
             let ts = chrono::DateTime::from_timestamp_millis(p.timestamp_ms as i64)
                 .map(|d| d.to_rfc3339())
                 .unwrap_or_default();
             out.push_str(&format!(
-                "{},{:.6},{:.6},{},{},{},{},{},{},{},{},{},{}\n",
+                "{},{:.6},{:.6},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
                 ts,
                 p.latitude,
                 p.longitude,
@@ -358,6 +358,14 @@ async fn get_tracks(
                 p.vehicle_battery_mv.map(|v| v.to_string()).unwrap_or_default(),
                 p.gsm_signal.map(|v| v.to_string()).unwrap_or_default(),
                 p.ignition.map(|v| v.to_string()).unwrap_or_default(),
+                p.rpm.map(|v| v.to_string()).unwrap_or_default(),
+                p.coolant_c.map(|v| v.to_string()).unwrap_or_default(),
+                p.tps_pct.map(|v| v.to_string()).unwrap_or_default(),
+                p.spd_can.map(|v| v.to_string()).unwrap_or_default(),
+                p.odo_can_km.map(|v| v.to_string()).unwrap_or_default(),
+                p.handbrake.map(|v| v.to_string()).unwrap_or_default(),
+                p.footbrake.map(|v| v.to_string()).unwrap_or_default(),
+                p.can_age_ms.map(|v| v.to_string()).unwrap_or_default(),
             ));
         }
         let mut headers = axum::http::HeaderMap::new();

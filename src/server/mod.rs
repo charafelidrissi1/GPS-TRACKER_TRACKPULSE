@@ -49,6 +49,7 @@ type IdleState = Arc<Mutex<HashMap<String, (u64, f64, f64, usize, bool)>>>;
 pub async fn run(
     storage: Arc<Mutex<SqliteStorage>>,
     tx: broadcast::Sender<ServerMessage>,
+    can_cache: crate::can_mqtt::CanCache,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let listen_addr = listen_addr();
     let listener = TcpListener::bind(&listen_addr).await?;
@@ -63,8 +64,9 @@ pub async fn run(
         let tx = tx.clone();
         let gf_state = Arc::clone(&geofence_state);
         let id_state = Arc::clone(&idle_state);
+        let can_cache = can_cache.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_connection(socket, storage, tx, gf_state, id_state).await {
+            if let Err(e) = handle_connection(socket, storage, tx, gf_state, id_state, can_cache).await {
                 eprintln!("connection from {} error: {}", peer, e);
             }
         });
@@ -224,6 +226,36 @@ fn check_idle(
     }
 }
 
+/// Attach the latest fresh ESP32 CAN snapshot (if any) to a Teltonika GPS
+/// position. GPS fields (`lat/lon/alt/angle/sats/speed`, AVL `odometer_m`,
+/// `fuel_level`, voltages, `gsm_signal`) always win; CAN only fills the
+/// `can_*` columns + `can` JSON. AVL ignition (`239`) wins; when absent we
+/// fall back to `rpm > 0 || obd_ok` so stop/start is still visible.
+pub(crate) fn enrich_position(
+    pos: &mut crate::storage::Position,
+    imei: &str,
+    can_cache: &crate::can_mqtt::CanCache,
+) {
+    let max_age = crate::can_mqtt::can_max_age_ms();
+    let now = crate::can_mqtt::now_ms();
+    let Some((snap, age)) = can_cache.lookup_fresh(imei, now, max_age) else {
+        return;
+    };
+    pos.rpm = snap.rpm.map(|v| v as i64);
+    pos.coolant_c = Some(snap.coolant_c as i64);
+    pos.tps_pct = Some(snap.tps_pct as f64);
+    pos.spd_can = Some(snap.spd_can);
+    pos.odo_can_km = Some(snap.odo_can_km);
+    pos.handbrake = Some(if snap.handbrake { 1 } else { 0 });
+    pos.footbrake = Some(if snap.footbrake { 1 } else { 0 });
+    pos.can_age_ms = Some(age as i64);
+    pos.can = serde_json::to_value(&snap).ok();
+    if pos.ignition.is_none() {
+        let running = snap.rpm.map(|r| r > 0).unwrap_or(false) || snap.obd_ok;
+        pos.ignition = Some(if running { 1 } else { 0 });
+    }
+}
+
 /// Persist every record of a parsed AVL packet: store each position, run
 /// overspeed/idle/geofence detection, broadcast to WebSocket clients, then
 /// ACK the tracker once with the record count (Teltonika flow control).
@@ -237,13 +269,14 @@ async fn handle_records(
     idle_state: &IdleState,
     imei: &str,
     socket: &mut TcpStream,
+    can_cache: &crate::can_mqtt::CanCache,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let count = proto_positions.len().min(255) as u8;
     for proto_pos in &proto_positions {
         // Convert protocol::Position -> storage::Position,
         // extracting the telemetry IO elements we care about.
         let io = &proto_pos.io;
-        let pos = crate::storage::Position {
+        let mut pos = crate::storage::Position {
             imei: proto_pos.imei.clone(),
             timestamp_ms: proto_pos.timestamp_ms,
             latitude: proto_pos.latitude,
@@ -264,7 +297,18 @@ async fn handle_records(
             vehicle_battery_mv: io.get(&66).copied(),
             gsm_signal: io.get(&21).copied(),
             ignition: io.get(&239).copied(),
+            rpm: None,
+            coolant_c: None,
+            tps_pct: None,
+            spd_can: None,
+            odo_can_km: None,
+            handbrake: None,
+            footbrake: None,
+            can_age_ms: None,
+            can: None,
         };
+        // Server-side CAN merge: no hardware/firmware change required.
+        enrich_position(&mut pos, imei, can_cache);
 
         // Persist position (updates device heartbeat) and read the
         // current thresholds from platform settings. Invalid no-fix (0,0)
@@ -346,6 +390,7 @@ async fn handle_connection(
     tx: broadcast::Sender<ServerMessage>,
     gf_state: GeofenceState,
     idle_state: IdleState,
+    can_cache: crate::can_mqtt::CanCache,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut buf = BytesMut::new();
 
@@ -375,7 +420,7 @@ async fn handle_connection(
         match parse_avl_packet(&buf, &imei) {
             Ok((proto_positions, consumed)) => {
                 buf.advance(consumed);
-                handle_records(proto_positions, &storage, &tx, &gf_state, &idle_state, &imei, &mut socket)
+                handle_records(proto_positions, &storage, &tx, &gf_state, &idle_state, &imei, &mut socket, &can_cache)
                     .await?;
             }
             Err(ProtocolError::Incomplete) => {
@@ -405,7 +450,7 @@ async fn handle_connection(
                             }
                             handle_records(
                                 proto_positions, &storage, &tx, &gf_state, &idle_state, &imei,
-                                &mut socket,
+                                &mut socket, &can_cache,
                             )
                             .await?;
                             accepted = true;
@@ -426,7 +471,7 @@ async fn handle_connection(
                             buf.advance(consumed);
                             handle_records(
                                 proto_positions, &storage, &tx, &gf_state, &idle_state, &imei,
-                                &mut socket,
+                                &mut socket, &can_cache,
                             )
                             .await?;
                             accepted = true;
@@ -602,5 +647,105 @@ mod login_tests {
         // Must not parse, must not panic — caller keeps reading / errors on cap.
         assert!(parse_login_frame(b"\x00\x00").is_none());
         assert!(parse_login_frame(b"abc").is_none());
+    }
+}
+
+#[cfg(test)]
+mod enrich_tests {
+    use super::enrich_position;
+    use crate::can_mqtt::{now_ms, CanCache, CanSnapshot};
+
+    fn avl_position() -> crate::storage::Position {
+        crate::storage::Position {
+            imei: "867857031213783".to_string(),
+            timestamp_ms: 1_700_000_000_000,
+            latitude: 31.97,
+            longitude: -6.57,
+            altitude: 50,
+            speed: 42,
+            angle: 90,
+            satellites: 9,
+            odometer_m: Some(115_488_039),
+            fuel_level: Some(30.0),
+            device_battery_mv: Some(4000),
+            vehicle_battery_mv: Some(14200),
+            gsm_signal: Some(4),
+            ignition: None,
+            rpm: None,
+            coolant_c: None,
+            tps_pct: None,
+            spd_can: None,
+            odo_can_km: None,
+            handbrake: None,
+            footbrake: None,
+            can_age_ms: None,
+            can: None,
+        }
+    }
+
+    fn snap(arrival_ms: u64) -> CanSnapshot {
+        let mut s = crate::can_mqtt::decode_binary(&crate::can_mqtt::build_test_frame(), arrival_ms)
+            .expect("golden frame");
+        s.arrival_ms = arrival_ms;
+        s
+    }
+
+    #[test]
+    fn fresh_snapshot_enriches_and_falls_back_ignition() {
+        let cache = CanCache::new();
+        let t = now_ms();
+        cache.insert("867857031213783".to_string(), snap(t));
+        let mut pos = avl_position();
+        enrich_position(&mut pos, "867857031213783", &cache);
+        // GPS/AVL fields win.
+        assert_eq!(pos.latitude, 31.97);
+        assert_eq!(pos.speed, 42);
+        assert_eq!(pos.odometer_m, Some(115_488_039));
+        // CAN fills typed columns.
+        assert_eq!(pos.rpm, Some(1980));
+        assert_eq!(pos.coolant_c, Some(94));
+        assert_eq!(pos.tps_pct, Some(32.0));
+        assert_eq!(pos.spd_can, Some(74.0));
+        assert_eq!(pos.handbrake, Some(1));
+        assert_eq!(pos.footbrake, Some(0));
+        assert!(pos.can_age_ms.unwrap() < 5000);
+        assert!(pos.can.is_some());
+        // AVL 239 absent → rpm>0 derives ignition=1.
+        assert_eq!(pos.ignition, Some(1));
+        assert_eq!(pos.can.as_ref().unwrap()["seq"], serde_json::json!(1234));
+    }
+
+    #[test]
+    fn avl_ignition_wins_over_can() {
+        let cache = CanCache::new();
+        let t = now_ms();
+        cache.insert("867857031213783".to_string(), snap(t));
+        let mut pos = avl_position();
+        pos.ignition = Some(0);
+        enrich_position(&mut pos, "867857031213783", &cache);
+        assert_eq!(pos.ignition, Some(0));
+    }
+
+    #[test]
+    fn stale_snapshot_ignored() {
+        let cache = CanCache::new();
+        let t = now_ms().saturating_sub(60_000);
+        cache.insert("867857031213783".to_string(), snap(t));
+        let mut pos = avl_position();
+        enrich_position(&mut pos, "867857031213783", &cache);
+        assert_eq!(pos.rpm, None);
+        assert_eq!(pos.can, None);
+        assert_eq!(pos.can_age_ms, None);
+        assert_eq!(pos.ignition, None);
+    }
+
+    #[test]
+    fn unknown_imei_not_enriched() {
+        let cache = CanCache::new();
+        let t = now_ms();
+        cache.insert("other".to_string(), snap(t));
+        let mut pos = avl_position();
+        enrich_position(&mut pos, "867857031213783", &cache);
+        assert_eq!(pos.rpm, None);
     }
 }
