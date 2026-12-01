@@ -45,7 +45,6 @@
 pub(crate) mod auth;
 mod devices;
 mod settings;
-pub mod trakzee;
 mod users;
 pub mod reports;
 
@@ -198,12 +197,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/me", get(auth::me))
         .route("/api/auth/password", post(auth::change_password))
         .route("/api/settings/public", get(settings::public_settings))
-        // Trakzee (Uffizio VTS) app compatibility shim — public by design,
-        // gated at runtime by GPS_TRACKER_TRAKZEE (see api::trakzee).
-        .route(
-            "/mobileservice",
-            post(trakzee::mobileservice).get(trakzee::mobileservice),
-        )
         .route("/ws", get(ws::ws_handler))
         .route(
             "/api/devices",

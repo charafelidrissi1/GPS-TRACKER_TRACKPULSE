@@ -14,17 +14,6 @@ All notable changes are documented here. Dates are UTC.
   place-names use the viewer's own zones. Legacy zones (NULL owner) stay
   admin-visible. Web list shows the owner badge; Android `Geofence` gains
   `user_id`/`username`. Deleting a user removes their zones.
-- Trakzee app compatibility shim (`POST /mobileservice?method=X`, opt-in via
-  `GPS_TRACKER_TRAKZEE=1`, see `docs/TRAKZEE.md`): the proprietary Trakzee
-  Android app can log in (any credentials) and show TrackPulse devices, live
-  positions, fleet counts and dashboard stats. Implements `doLogin`,
-  `doLogout`, `getLiveTrackingData[V2]`, `getSingleVehicleLiveData`,
-  `getUserVehicle`, `getTrakzeeObjectList`, `getVehiclesCurrentPossition`,
-  `getDashboardLite`, `getAlertList`; anything else returns an honest
-  empty success. Stateless and intentionally open (LAN-only). Protocol
-  reverse-engineered from Trakzee 3.46.0 (`com.uffizio.trakzee`):
-  uppercase `RESULT`/`MSG`/`DATA` envelope, `EnumVehicleStatus` vocabulary,
-  cookie-jar sessions.
 
 ## [0.8.0] - 2026-11-27
 

@@ -182,7 +182,7 @@ pub async fn require_auth(
     if !has_users {
         if matches!(
             path.as_str(),
-            "/setup" | "/api/auth/setup" | "/api/auth/status" | "/api/settings/public" | "/auth.js" | "/theme.js" | "/lang.js" | "/tp-maps.js" | "/leaflet.js" | "/leaflet.css" | "/logo.svg" | "/favicon.ico" | "/mobileservice"
+            "/setup" | "/api/auth/setup" | "/api/auth/status" | "/api/settings/public" | "/auth.js" | "/theme.js" | "/lang.js" | "/tp-maps.js" | "/leaflet.js" | "/leaflet.css" | "/logo.svg" | "/favicon.ico"
         ) {
             return next.run(req).await;
         }
@@ -208,7 +208,7 @@ pub async fn require_auth(
         };
     }
 
-    let public = matches!(path.as_str(), "/auth.js" | "/theme.js" | "/lang.js" | "/tp-maps.js" | "/leaflet.js" | "/leaflet.css" | "/logo.svg" | "/favicon.ico" | "/mobileservice")
+    let public = matches!(path.as_str(), "/auth.js" | "/theme.js" | "/lang.js" | "/tp-maps.js" | "/leaflet.js" | "/leaflet.css" | "/logo.svg" | "/favicon.ico")
         || matches!(
             path.as_str(),
             "/api/auth/login" | "/api/auth/status" | "/api/settings/public"
