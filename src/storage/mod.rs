@@ -1342,6 +1342,19 @@ impl SqliteStorage {
         Ok(changes > 0)
     }
 
+    pub fn update_geofence(
+        &self,
+        id: i64,
+        name: &str,
+        geojson: &serde_json::Value,
+    ) -> rusqlite::Result<bool> {
+        let changes = self.conn.execute(
+            "UPDATE geofences SET name = ?1, geojson = ?2 WHERE id = ?3",
+            params![name, geojson.to_string(), id],
+        )?;
+        Ok(changes > 0)
+    }
+
     // ------------------------------------------------------------------
     // Events
     // ------------------------------------------------------------------
@@ -1709,6 +1722,17 @@ mod tests {
         assert_eq!(geofences.len(), 1);
         assert_eq!(geofences[0].id, Some(id));
         assert_eq!(geofences[0].name, "Zone A");
+
+        let geojson2 = serde_json::json!({
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[13.5, 52.5], [13.51, 52.5], [13.51, 52.51], [13.5, 52.51], [13.5, 52.5]]]
+            }
+        });
+        assert!(storage.update_geofence(id, "Zone B", &geojson2).unwrap());
+        let updated = storage.get_geofences().unwrap();
+        assert_eq!(updated[0].name, "Zone B");
 
         assert!(storage.delete_geofence(id).unwrap());
         assert_eq!(storage.get_geofences().unwrap().len(), 0);

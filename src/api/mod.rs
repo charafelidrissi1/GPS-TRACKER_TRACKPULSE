@@ -23,6 +23,7 @@
 //!   GET  /api/geofences             — list geofences (JSON)
 //!   POST /api/geofences             — create geofence {name, geojson} (JSON)
 //!   DELETE /api/geofences/{id}      — delete geofence
+//!   PUT  /api/geofences/{id}        — update geofence {name, geojson} (JSON)
 //!   GET  /api/events?imei=X&limit=N — event log (JSON)
 //!
 //! Admin endpoints:
@@ -220,7 +221,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/reports/speeding", get(reports::speeding))
         .route("/api/reports/heatmap", get(reports::heatmap))
         .route("/api/geofences", get(list_geofences).post(create_geofence))
-        .route("/api/geofences/{id}", delete(delete_geofence))
+        .route(
+            "/api/geofences/{id}",
+            delete(delete_geofence).put(update_geofence),
+        )
         .route("/api/events", get(list_events))
         .route("/api/users", get(users::list_users).post(users::create_user))
         .route(
@@ -430,6 +434,18 @@ async fn delete_geofence(
 ) -> Json<OkResponse> {
     let storage = state.storage.lock().unwrap();
     let ok = storage.delete_geofence(id).unwrap_or(false);
+    Json(OkResponse { ok })
+}
+
+async fn update_geofence(
+    Path(id): Path<i64>,
+    State(state): State<AppState>,
+    axum::extract::Json(payload): axum::extract::Json<CreateGeofence>,
+) -> Json<OkResponse> {
+    let storage = state.storage.lock().unwrap();
+    let ok = storage
+        .update_geofence(id, &payload.name, &payload.geojson)
+        .unwrap_or(false);
     Json(OkResponse { ok })
 }
 

@@ -53,6 +53,8 @@
   .gf-actions button { font-size: 0.7rem; padding: 0.2rem 0.5rem; border: none; border-radius: 4px; cursor: pointer; }
   .gf-actions .del { background: #ef4444; color: #fff; }
   .gf-actions .zoom { background: #2563eb; color: #fff; }
+  .gf-actions .edit { background: #f59e0b; color: #fff; }
+  #cancel-edit-btn { display: none; background: #6b7280; }
   #empty { padding: 1rem; color: #6b7280; font-size: 0.85rem; text-align: center; }
   #draw-hint { padding: 0.5rem 1rem; font-size: 0.75rem; color: #6b7280; border-top: 1px solid #f3f4f6; background: #fff; }
   #map-hint { display: none; position: absolute; z-index: 20; top: 12px; left: 12px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 0.7rem 0.9rem; font-size: 0.8rem; max-width: 420px; }
@@ -99,6 +101,7 @@
       <p style="font-size:0.7rem;color:#6b7280;margin-bottom:0.5rem" id="draw-help" data-i18n="geo.draw_help">Draw a polygon with the map toolbar, then click Save.</p>
       <button id="draw-btn" style="display:none" data-i18n="geo.draw_off">Draw: off</button>
       <button id="save-btn" disabled data-i18n="geo.save">Save Geofence</button>
+      <button id="cancel-edit-btn" data-i18n="geo.cancel">Cancel</button>
       <button id="clear-btn" class="secondary" data-i18n="geo.clear">Clear Drawing</button>
     </div>
     <div id="draw-hint" data-i18n="geo.hint">Use the polygon tool on the map to draw zones. Breach events appear on the Events page.</div>
@@ -127,8 +130,13 @@ const drawHelp = document.getElementById('draw-help');
 const nameInput = document.getElementById('gf-name');
 const saveBtn = document.getElementById('save-btn');
 const clearBtn = document.getElementById('clear-btn');
+const cancelEditBtn = document.getElementById('cancel-edit-btn');
 const gfList = document.getElementById('geofence-list');
 const emptyEl = document.getElementById('empty');
+// Edit mode: null = creating, otherwise the geofence id being edited.
+// editingOriginal holds the unchanged geojson so a rename-only save keeps geometry.
+let editingId = null;
+let editingOriginal = null;
 
 function polygonPathToGeoJSON(polygon) {
   const path = polygon.getPath().getArray().map(ll => [ll.lng(), ll.lat()]);
@@ -308,12 +316,18 @@ function renderGeofences(geofences) {
     zoomBtn.textContent = TPLang.t('geo.zoom');
     zoomBtn.addEventListener('click', () => zoomToGeofence(gf.geojson));
 
+    const editBtn = document.createElement('button');
+    editBtn.className = 'edit';
+    editBtn.textContent = TPLang.t('geo.edit');
+    editBtn.addEventListener('click', () => startEdit(gf));
+
     const delBtn = document.createElement('button');
     delBtn.className = 'del';
     delBtn.textContent = TPLang.t('geo.del');
     delBtn.addEventListener('click', () => deleteGeofence(gf.id));
 
     actions.appendChild(zoomBtn);
+    actions.appendChild(editBtn);
     actions.appendChild(delBtn);
     item.appendChild(name);
     item.appendChild(actions);
@@ -354,24 +368,47 @@ async function saveGeofence() {
   const name = nameInput.value.trim();
   if (!name) { alert(TPLang.t('geo.enter_name')); return; }
   let geojson = null;
+  let isNewDrawing = false;
   if (osmMode) {
-    if (draftRing.length < 3) { alert(TPLang.t('geo.need_corners')); return; }
-    geojson = ringToGeoJSON(draftRing);
+    if (draftRing.length >= 3) {
+      geojson = ringToGeoJSON(draftRing);
+      isNewDrawing = true;
+    } else if (editingId != null && editingOriginal) {
+      geojson = editingOriginal;
+    } else {
+      alert(TPLang.t('geo.need_corners')); return;
+    }
   } else {
-    if (!drawnPolygon) { alert(TPLang.t('geo.need_draw')); return; }
-    geojson = polygonPathToGeoJSON(drawnPolygon);
+    if (drawnPolygon) {
+      geojson = polygonPathToGeoJSON(drawnPolygon);
+      isNewDrawing = true;
+    } else if (editingId != null && editingOriginal) {
+      geojson = editingOriginal;
+    } else {
+      alert(TPLang.t('geo.need_draw')); return;
+    }
   }
   saveBtn.textContent = TPLang.t('geo.saving');
   saveBtn.disabled = true;
   saveBtn.dataset.busy = '1';
 
   try {
-    const res = await fetch(`${API_BASE}/api/geofences`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, geojson })
-    });
+    let res;
+    if (editingId != null) {
+      res = await fetch(`${API_BASE}/api/geofences/${editingId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, geojson })
+      });
+    } else {
+      res = await fetch(`${API_BASE}/api/geofences`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, geojson })
+      });
+    }
     if (!res.ok) throw new Error('Save failed');
+    cancelEdit();
     nameInput.value = '';
     if (osmMode) {
       clearDraft();
@@ -381,13 +418,54 @@ async function saveGeofence() {
       drawnPolygon = null;
     }
     saveBtn.textContent = TPLang.t('geo.save');
+    saveBtn.disabled = true;
     loadGeofences();
   } catch (e) {
     alert(TPLang.t('geo.fail_save') + ': ' + e.message);
-    saveBtn.textContent = TPLang.t('geo.save');
+    saveBtn.textContent = editingId != null ? TPLang.t('geo.update') : TPLang.t('geo.save');
     saveBtn.disabled = false;
   } finally {
     delete saveBtn.dataset.busy;
+  }
+}
+
+function startEdit(gf) {
+  editingId = gf.id;
+  editingOriginal = gf.geojson;
+  nameInput.value = gf.name || '';
+  nameInput.focus();
+  cancelEditBtn.style.display = '';
+  saveBtn.disabled = false;
+  saveBtn.textContent = TPLang.t('geo.update');
+  zoomToGeofence(gf.geojson);
+  // Preload geometry as editable draft so Save without redrawing keeps it.
+  try {
+    const paths = geoJSONToPaths(gf.geojson);
+    if (paths.length) {
+      if (osmMode) {
+        draftRing = paths[0].map(p => L.latLng(p.lat, p.lng));
+        redrawDraft();
+        setDrawing(true);
+      } else if (map && window.google) {
+        if (drawnPolygon) drawnPolygon.setMap(null);
+        drawnPolygon = new google.maps.Polygon({
+          paths: paths[0],
+          strokeColor: '#2563eb', strokeWeight: 2,
+          fillColor: '#2563eb', fillOpacity: 0.15,
+          editable: true, draggable: false,
+          map,
+        });
+      }
+    }
+  } catch (_) { /* keep original geojson fallback */ }
+}
+
+function cancelEdit() {
+  editingId = null;
+  editingOriginal = null;
+  cancelEditBtn.style.display = 'none';
+  if (!saveBtn.dataset.busy) {
+    saveBtn.textContent = TPLang.t('geo.save');
   }
 }
 
@@ -437,15 +515,28 @@ function setDrawing(on) {
 drawBtn.addEventListener('click', () => setDrawing(!drawing));
 
 saveBtn.addEventListener('click', saveGeofence);
-clearBtn.addEventListener('click', () => {
+cancelEditBtn.addEventListener('click', () => {
+  cancelEdit();
+  nameInput.value = '';
   if (osmMode) {
     clearDraft();
     setDrawing(false);
     saveBtn.disabled = true;
+  } else {
+    if (drawnPolygon) { drawnPolygon.setMap(null); drawnPolygon = null; }
+    saveBtn.disabled = true;
+  }
+});
+clearBtn.addEventListener('click', () => {
+  if (osmMode) {
+    clearDraft();
+    setDrawing(false);
+    // In edit mode keep Save enabled so a rename-only update still works.
+    saveBtn.disabled = editingId == null;
     return;
   }
   if (drawnPolygon) { drawnPolygon.setMap(null); drawnPolygon = null; }
-  saveBtn.disabled = true;
+  saveBtn.disabled = editingId == null;
 });
 
 initMap();
@@ -453,7 +544,7 @@ initMap();
 window.addEventListener('tp:lang', () => {
   drawHelp.textContent = TPLang.t('geo.draw_help');
   setDrawing(drawing);
-  if (!saveBtn.dataset.busy) saveBtn.textContent = TPLang.t('geo.save');
+  if (!saveBtn.dataset.busy) saveBtn.textContent = editingId != null ? TPLang.t('geo.update') : TPLang.t('geo.save');
   loadGeofences();
 });
 </script>
