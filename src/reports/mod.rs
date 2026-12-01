@@ -521,13 +521,18 @@ pub fn detect_trips(positions: &[Position]) -> Vec<Trip> {
         for &i in idxs {
             max_sp = max_sp.max(positions[i].speed);
         }
-        if dur < MIN_TRIP_DURATION_SECS && dist < MIN_TRIP_DISTANCE_KM {
-            return;
-        }
-        if dist < MIN_TRIP_DISTANCE_KM && max_sp <= STOP_SPEED_KMH {
-            return;
-        }
         let avg = if dur > 0 { dist / (dur as f64 / 3600.0) } else { 0.0 };
+        // GPS jitter / parked drift must never become a trip: hard 100 m
+        // floor regardless of duration (0.02 km / 8 min with max 7 km/h
+        // passed the old `dur && dist` gate). Short crawls (<0.5 km at
+        // <5 km/h avg, e.g. 0.119 km / 9 min @ 0.7 km/h) are stops, not
+        // trips — real short hops (0.47 km @ 20 km/h) still pass.
+        if dist < MIN_TRIP_DISTANCE_KM {
+            return;
+        }
+        if dist < 0.5 && avg < 5.0 {
+            return;
+        }
         out.push(Trip {
             imei: first.imei.clone(),
             start_ms: first.timestamp_ms,
@@ -654,16 +659,26 @@ pub fn summarize(
     let mut batt_min: Option<i64> = None;
     let mut batt_max: Option<i64> = None;
     for p in positions {
+        // Same engine-off guard as can_trip_stats: rpm 0 (key-on,
+        // engine off) must not drag averages or fake coverage.
         if let Some(r) = can_rpm(p) {
-            rpm_sum += r as u64;
-            rpm_n += 1;
-            max_rpm = Some(max_rpm.map_or(r, |m: u16| m.max(r)));
+            if r > RPM_RUNNING {
+                rpm_sum += r as u64;
+                rpm_n += 1;
+                max_rpm = Some(max_rpm.map_or(r, |m: u16| m.max(r)));
+            }
         }
         if let Some(c) = can_coolant_c(p) {
             max_clt = Some(max_clt.map_or(c, |m: i64| m.max(c)));
         }
         if let Some(r) = can_rail_bar(p) {
-            max_rail = Some(max_rail.map_or(r, |m: u16| m.max(r)));
+            let running = match can_rpm(p) {
+                Some(rpm) => rpm > RPM_RUNNING,
+                None => true,
+            };
+            if running {
+                max_rail = Some(max_rail.map_or(r, |m: u16| m.max(r)));
+            }
         }
         if let Some(m) = can_map_kpa(p) {
             peak_map = Some(peak_map.map_or(m, |x: u8| x.max(m)));
@@ -778,10 +793,13 @@ pub const RPM_RUNNING: u16 = 400;
 pub const MAF_AFR: f64 = 18.5;
 pub const DIESEL_DENSITY_G_L: f64 = 835.0;
 
-/// Hard-brake event: GPS speed drop of at least this much within the window
-/// while the CAN foot brake is pressed (rising edge counted once).
+/// Hard-brake event: GPS speed drop of at least this much while the CAN
+/// foot brake is pressed (rising edge counted once). Teltonika tracks
+/// typically report every 10-60 s, so a 5 s window never fires — allow up
+/// to 30 s and accept the brake flag on either endpoint of the interval.
+/// GPS and CAN wheel-speed drops are both accepted.
 pub const HARD_BRAKE_DV_KMH: f64 = 15.0;
-pub const HARD_BRAKE_DT_SECS: i64 = 5;
+pub const HARD_BRAKE_DT_SECS: i64 = 30;
 
 /// Speed above which an open seatbelt counts as unbuckled driving (CAN km/h).
 pub const UNBUCKLED_MIN_SPD_CAN: f64 = 10.0;
@@ -887,14 +905,25 @@ pub fn can_any_belt_open(p: &Position) -> bool {
 /// Diesel fuel integration window cap (seconds). MAF is an instantaneous
 /// rate, so a single stale reading must never be extrapolated across a
 /// multi-minute tracking gap; longer intervals are clamped to this.
-pub const MAF_MAX_DT_SECS: f64 = 60.0;
+/// 15 s (not 60 s) matches typical 10-30 s Teltonika reporting and bounds
+/// the error from one bad MAF sample to a fraction of a litre.
+pub const MAF_MAX_DT_SECS: f64 = 15.0;
+
+/// Plausible MAF ceiling for a ~1.5 L diesel (g/s). A 1.5 dCi peaks near
+/// 100-150 g/s; anything above this is a scaling/unit fault (e.g. kg/h
+/// misread as g/s, raw ADC) and must not be integrated — it produced
+/// 400+ L "trip fuel" in production (trip 25: 413 L in 51 min).
+pub const MAF_MAX_G_S: f64 = 350.0;
 
 /// Estimate diesel used from mass-air-flow telemetry:
-/// `sum(maf_g_s * min(dt_s, 60)) / (AFR * density)`. Intervals with
+/// `sum(maf_g_s * min(dt_s, 15)) / (AFR * density)`. Intervals with
 /// non-positive or over-gap dt are skipped, as are intervals whose leading
-/// point does not show a running engine (`rpm > 0`) — a parked engine moves
-/// no air, so a stale MAF reading must not be integrated. Returns None when
-/// no coverable interval exists.
+/// point does not show a running engine (`rpm > RPM_RUNNING`) or whose
+/// MAF is missing/out of range — a parked engine moves no air, so a stale
+/// MAF reading must not be integrated. Both endpoints must carry a
+/// running-engine RPM reading so one stale snapshot cannot be stretched
+/// across an engine-off stretch. Returns None when no coverable interval
+/// exists.
 pub fn maf_fuel_liters(positions: &[Position]) -> Option<f64> {
     let mut grams_air = 0.0;
     let mut covered = false;
@@ -903,11 +932,27 @@ pub fn maf_fuel_liters(positions: &[Position]) -> Option<f64> {
         if dt <= 0.0 || dt > GAP_SECS as f64 {
             continue;
         }
-        if !matches!(can_rpm(&w[0]), Some(r) if r > 0) {
+        // Engine must be running on the leading point (and not stopped on
+        // the trailing one) — otherwise skip stale MAF.
+        if !matches!(can_rpm(&w[0]), Some(r) if r > RPM_RUNNING) {
+            continue;
+        }
+        if matches!(can_rpm(&w[1]), Some(0)) {
             continue;
         }
         if let Some(maf) = can_maf(&w[0]) {
-            grams_air += maf as f64 * dt.min(MAF_MAX_DT_SECS);
+            let g_s = maf as f64;
+            if !(0.0..=MAF_MAX_G_S).contains(&g_s) {
+                continue;
+            }
+            // Trailing MAF present but out of range also invalidates the
+            // interval (sensor fault, not driving).
+            if let Some(m1) = can_maf(&w[1]) {
+                if (m1 as f64) > MAF_MAX_G_S {
+                    continue;
+                }
+            }
+            grams_air += g_s * dt.min(MAF_MAX_DT_SECS);
             covered = true;
         }
     }
@@ -934,18 +979,26 @@ pub struct CanTripStats {
     pub hard_brakes: usize,
 }
 
-/// Count hard-brake events: GPS speed drop of at least HARD_BRAKE_DV_KMH
+/// Count hard-brake events: speed drop of at least HARD_BRAKE_DV_KMH
 /// within HARD_BRAKE_DT_SECS while the CAN foot brake is pressed.
+/// GPS and CAN wheel-speed drops are both accepted; the brake flag on
+/// either endpoint counts (snapshots may sit on the leading point only).
 /// Consecutive qualifying pairs count as a single event (rising edge).
 pub fn count_hard_brakes(positions: &[Position]) -> usize {
     let mut n = 0;
     let mut in_event = false;
     for w in positions.windows(2) {
         let dt = (w[1].timestamp_ms as i64 - w[0].timestamp_ms as i64) / 1000;
+        let gps_drop = w[0].speed as f64 - w[1].speed as f64;
+        let can_drop = match (can_spd(&w[0]), can_spd(&w[1])) {
+            (Some(a), Some(b)) => a - b,
+            _ => f64::NEG_INFINITY,
+        };
+        let drop = gps_drop.max(can_drop);
         let active = dt > 0
             && dt <= HARD_BRAKE_DT_SECS
-            && (w[0].speed as f64 - w[1].speed as f64) >= HARD_BRAKE_DV_KMH
-            && can_footbrake(&w[1]);
+            && drop >= HARD_BRAKE_DV_KMH
+            && (can_footbrake(&w[0]) || can_footbrake(&w[1]));
         if active && !in_event {
             n += 1;
         }
@@ -969,16 +1022,29 @@ pub fn can_trip_stats(positions: &[Position]) -> CanTripStats {
     let mut max_clt: Option<i64> = None;
     let mut max_rail: Option<u16> = None;
     for p in positions {
+        // Engine-off (rpm 0 / missing) carries no RPM signal: exclude it
+        // so key-on/engine-off stretches don't report avg_rpm 0 (trips
+        // 23/24 in production). Only running-engine readings count.
         if let Some(r) = can_rpm(p) {
-            rpm_sum += r as u64;
-            rpm_n += 1;
-            max_rpm = Some(max_rpm.map_or(r, |m: u16| m.max(r)));
+            if r > RPM_RUNNING {
+                rpm_sum += r as u64;
+                rpm_n += 1;
+                max_rpm = Some(max_rpm.map_or(r, |m: u16| m.max(r)));
+            }
         }
         if let Some(c) = can_coolant_c(p) {
             max_clt = Some(max_clt.map_or(c, |m: i64| m.max(c)));
         }
+        // Residual rail (~50 bar) with the engine off is not fuel pressure:
+        // only record rail when the engine is running (or RPM unknown).
         if let Some(r) = can_rail_bar(p) {
-            max_rail = Some(max_rail.map_or(r, |m: u16| m.max(r)));
+            let running = match can_rpm(p) {
+                Some(rpm) => rpm > RPM_RUNNING,
+                None => true,
+            };
+            if running {
+                max_rail = Some(max_rail.map_or(r, |m: u16| m.max(r)));
+            }
         }
     }
     if rpm_n > 0 {
@@ -1260,6 +1326,43 @@ mod tests {
     }
 
     #[test]
+    fn jitter_and_crawl_are_not_trips() {
+        let imei = "1";
+        let base = 1_700_000_000_000u64;
+        // 20 m drift over 8 min, max 7 km/h (production trip #3): not a trip.
+        let mut pts = vec![];
+        for i in 0..9 {
+            pts.push(p(
+                imei,
+                base + i * 60_000,
+                52.52 + i as f64 * 0.000002,
+                13.405,
+                if i == 4 { 7 } else { 0 },
+            ));
+        }
+        assert!(detect_trips(&pts).is_empty(), "jitter became a trip");
+        // 119 m over 9 min @ 0.7 km/h avg (production trip #26): stop, not trip.
+        let mut crawl = vec![];
+        for i in 0..10 {
+            crawl.push(p(
+                imei,
+                base + i * 60_000,
+                52.52 + i as f64 * 0.00001,
+                13.405,
+                5,
+            ));
+        }
+        assert!(detect_trips(&crawl).is_empty(), "crawl became a trip");
+        // Real short hop: 470 m @ ~20 km/h avg must still count.
+        let hop = vec![
+            p(imei, base, 52.52, 13.405, 10),
+            p(imei, base + 60_000, 52.522, 13.407, 26),
+            p(imei, base + 82_000, 52.524, 13.409, 20),
+        ];
+        assert_eq!(detect_trips(&hop).len(), 1);
+    }
+
+    #[test]
     fn summary_counts() {
         let imei = "1";
         let base = 1_700_000_000_000u64;
@@ -1377,15 +1480,15 @@ mod tests {
 
     #[test]
     fn maf_fuel_estimate_math() {
-        // maf=835 g/s for 10 s with the engine turning
-        // => 8350 g air / (18.5*835) = 0.5405 L.
+        // maf=120 g/s for 10 s with the engine turning
+        // => 1200 g air / (18.5*835) = 0.0777 L.
         let a = can_pos(
             "1",
             1_700_000_000_000,
             52.52,
             13.405,
             50,
-            snap(Some(1500), Some(835), false, false, serde_json::json!({})),
+            snap(Some(1500), Some(120), false, false, serde_json::json!({})),
         );
         let b = can_pos(
             "1",
@@ -1393,10 +1496,28 @@ mod tests {
             52.521,
             13.406,
             50,
-            snap(Some(1500), Some(835), false, false, serde_json::json!({})),
+            snap(Some(1500), Some(120), false, false, serde_json::json!({})),
         );
         let l = maf_fuel_liters(&[a, b]).unwrap();
-        assert!((l - 8350.0 / (18.5 * 835.0)).abs() < 1e-9, "got {}", l);
+        assert!((l - 1200.0 / (18.5 * 835.0)).abs() < 1e-9, "got {}", l);
+        // Out-of-range MAF (unit fault, e.g. kg/h misread as g/s) -> None.
+        let o1 = can_pos(
+            "1",
+            1_700_000_000_000,
+            52.52,
+            13.405,
+            50,
+            snap(Some(1500), Some(2000), false, false, serde_json::json!({})),
+        );
+        let o2 = can_pos(
+            "1",
+            1_700_000_010_000,
+            52.521,
+            13.406,
+            50,
+            snap(Some(1500), Some(2000), false, false, serde_json::json!({})),
+        );
+        assert!(maf_fuel_liters(&[o1, o2]).is_none());
         // No MAF anywhere -> None.
         let c = p("1", 1_700_000_000_000, 52.52, 13.405, 50);
         let d = p("1", 1_700_000_010_000, 52.521, 13.406, 50);
@@ -1408,7 +1529,7 @@ mod tests {
             52.52,
             13.405,
             0,
-            snap(Some(0), Some(835), false, false, serde_json::json!({})),
+            snap(Some(0), Some(120), false, false, serde_json::json!({})),
         );
         let f = can_pos(
             "1",
@@ -1416,9 +1537,27 @@ mod tests {
             52.52,
             13.405,
             0,
-            snap(Some(0), Some(835), false, false, serde_json::json!({})),
+            snap(Some(0), Some(120), false, false, serde_json::json!({})),
         );
         assert!(maf_fuel_liters(&[e, f]).is_none());
+        // Cranking (rpm 200, below RPM_RUNNING) -> skipped.
+        let e2 = can_pos(
+            "1",
+            1_700_000_000_000,
+            52.52,
+            13.405,
+            0,
+            snap(Some(200), Some(120), false, false, serde_json::json!({})),
+        );
+        let f2 = can_pos(
+            "1",
+            1_700_000_010_000,
+            52.52,
+            13.405,
+            0,
+            snap(Some(200), Some(120), false, false, serde_json::json!({})),
+        );
+        assert!(maf_fuel_liters(&[e2, f2]).is_none());
         // Over-gap intervals are skipped entirely.
         let g = can_pos(
             "1",
@@ -1441,15 +1580,15 @@ mod tests {
 
     #[test]
     fn maf_long_interval_is_clamped() {
-        // 300 s at maf=500 with the engine on: only 60 s may count.
-        // 500*60/15447.5 = 1.9422 L (vs 9.711 L unclamped).
+        // 300 s at maf=200 with the engine on: only 15 s may count.
+        // 200*15/15447.5 = 0.1942 L (vs 3.8845 L unclamped).
         let a = can_pos(
             "1",
             1_700_000_000_000,
             52.52,
             13.405,
             0,
-            snap(Some(850), Some(500), false, false, serde_json::json!({})),
+            snap(Some(850), Some(200), false, false, serde_json::json!({})),
         );
         let b = can_pos(
             "1",
@@ -1457,10 +1596,10 @@ mod tests {
             52.52,
             13.405,
             0,
-            snap(Some(850), Some(500), false, false, serde_json::json!({})),
+            snap(Some(850), Some(200), false, false, serde_json::json!({})),
         );
         let l = maf_fuel_liters(&[a, b]).unwrap();
-        assert!((l - 500.0 * 60.0 / (18.5 * 835.0)).abs() < 1e-9, "got {}", l);
+        assert!((l - 200.0 * 15.0 / (18.5 * 835.0)).abs() < 1e-9, "got {}", l);
     }
 
     #[test]
@@ -1512,7 +1651,7 @@ mod tests {
             52.52,
             13.405,
             60,
-            snap(Some(1500), Some(500), true, false, serde_json::json!({"coolant_c": 80, "rail_bar": 300})),
+            snap(Some(1500), Some(120), true, false, serde_json::json!({"coolant_c": 80, "rail_bar": 300})),
         );
         let b = can_pos(
             "1",
@@ -1520,7 +1659,7 @@ mod tests {
             52.53,
             13.415,
             40,
-            snap(Some(3000), Some(500), false, true, serde_json::json!({"coolant_c": 90, "rail_bar": 1400})),
+            snap(Some(3000), Some(120), false, true, serde_json::json!({"coolant_c": 90, "rail_bar": 1400})),
         );
         let c = can_pos(
             "1",
@@ -1528,7 +1667,7 @@ mod tests {
             52.531,
             13.416,
             20,
-            snap(Some(3000), Some(500), false, true, serde_json::json!({"coolant_c": 90, "rail_bar": 1400})),
+            snap(Some(3000), Some(120), false, true, serde_json::json!({"coolant_c": 90, "rail_bar": 1400})),
         );
         let s = can_trip_stats(&[a, b, c]);
         assert_eq!(s.max_rpm, Some(3000));
@@ -1546,6 +1685,78 @@ mod tests {
         assert!(s2.est_fuel_l.is_none());
         assert!(s2.avg_rpm.is_none());
         assert_eq!(s2.hard_brakes, 0);
+    }
+
+    #[test]
+    fn engine_off_trip_reports_no_rpm_no_fuel_no_rail() {
+        // Trips 23/24 in production: key-on/engine-off (rpm 0, rail 57).
+        let base = 1_700_000_000_000u64;
+        let a = can_pos(
+            "1",
+            base,
+            52.52,
+            13.405,
+            0,
+            snap(Some(0), Some(120), false, false, serde_json::json!({"coolant_c": 65, "rail_bar": 57})),
+        );
+        let b = can_pos(
+            "1",
+            base + 60_000,
+            52.521,
+            13.406,
+            0,
+            snap(Some(0), Some(120), false, false, serde_json::json!({"coolant_c": 65, "rail_bar": 57})),
+        );
+        let s = can_trip_stats(&[a, b]);
+        assert!(s.avg_rpm.is_none());
+        assert!(s.max_rpm.is_none());
+        assert!(s.est_fuel_l.is_none());
+        // Residual rail with engine off must not be reported.
+        assert!(s.max_rail_bar.is_none());
+        // Coolant is still a valid temperature reading.
+        assert_eq!(s.max_coolant_c, Some(65));
+    }
+
+    #[test]
+    fn hard_brake_fires_on_sparse_gps_with_brake() {
+        // 20 km/h drop over 25 s with footbrake: sparse Teltonika sampling
+        // must still count (old 5 s window never fired -> always 0).
+        let base = 1_700_000_000_000u64;
+        let a = can_pos(
+            "1",
+            base,
+            52.52,
+            13.405,
+            60,
+            snap(Some(1500), None, false, true, serde_json::json!({})),
+        );
+        let b = can_pos(
+            "1",
+            base + 25_000,
+            52.521,
+            13.406,
+            40,
+            snap(Some(1500), None, false, true, serde_json::json!({})),
+        );
+        assert_eq!(count_hard_brakes(&[a, b]), 1);
+        // Same drop without brake -> no event.
+        let c = can_pos(
+            "1",
+            base,
+            52.52,
+            13.405,
+            60,
+            snap(Some(1500), None, false, false, serde_json::json!({})),
+        );
+        let d = can_pos(
+            "1",
+            base + 25_000,
+            52.521,
+            13.406,
+            40,
+            snap(Some(1500), None, false, false, serde_json::json!({})),
+        );
+        assert_eq!(count_hard_brakes(&[c, d]), 0);
     }
 
     #[test]
@@ -1610,7 +1821,7 @@ mod tests {
             52.521,
             13.406,
             60,
-            snap(Some(2500), Some(600), false, false, serde_json::json!({"coolant_c": 90, "rail_bar": 1400, "map_kpa": 180, "batt_mv": 14200})),
+            snap(Some(2500), Some(120), false, false, serde_json::json!({"coolant_c": 90, "rail_bar": 1400, "map_kpa": 180, "batt_mv": 14200})),
         );
         b.vehicle_battery_mv = Some(13800);
         // Point a has no battery reading at all; give it an AVL-only value
@@ -1621,7 +1832,7 @@ mod tests {
             52.52,
             13.405,
             0,
-            snap(Some(800), Some(600), false, false, serde_json::json!({"coolant_c": 85, "rail_bar": 900, "map_kpa": 120})),
+            snap(Some(800), Some(120), false, false, serde_json::json!({"coolant_c": 85, "rail_bar": 900, "map_kpa": 120})),
         );
         a.vehicle_battery_mv = Some(13500);
         let s = summarize("1", &[a, b], None, None, 80, DEFAULT_IDLE_SECS);

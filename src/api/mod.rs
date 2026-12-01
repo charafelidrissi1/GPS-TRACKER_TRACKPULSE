@@ -347,7 +347,8 @@ async fn get_tracks(
     drop(storage);
     if matches!(params.format.as_deref(), Some("csv") | Some("CSV")) {
         let mut out = String::from("timestamp,latitude,longitude,speed_kmh,angle,altitude,satellites,odometer_m,fuel_level,device_battery_mv,vehicle_battery_mv,gsm_signal,ignition,rpm,coolant_c,tps_pct,spd_can,odo_can_km,handbrake,footbrake,can_age_ms\n");
-        for p in &positions {
+        // Newest first, matching the GPS Data tab order.
+        for p in positions.iter().rev() {
             let ts = chrono::DateTime::from_timestamp_millis(p.timestamp_ms as i64)
                 .map(|d| d.to_rfc3339())
                 .unwrap_or_default();

@@ -485,13 +485,16 @@ impl SqliteStorage {
             return Ok(false);
         }
 
-        // De-duplicate tracker retransmits (same fix sent twice when a data
-        // ACK was lost): resends are byte-identical, so a matching row means
-        // this record is already stored.
+        // De-duplicate tracker retransmits: the same fix sometimes arrives
+        // twice ~10 ms apart with identical coordinates (lost data ACK or
+        // double record), defeating exact-timestamp matching. Collapse rows
+        // from the same second at the same spot — a real 1 Hz stream always
+        // moves between seconds when driving, and dropping one of two
+        // identical parked fixes loses nothing.
         let dup: i64 = self.conn.query_row(
             "
             SELECT COUNT(*) FROM positions
-            WHERE imei = ?1 AND timestamp_ms = ?2 AND latitude = ?3 AND longitude = ?4
+            WHERE imei = ?1 AND ABS(timestamp_ms - ?2) < 1000 AND latitude = ?3 AND longitude = ?4
             ",
             params![pos.imei, pos.timestamp_ms, pos.latitude, pos.longitude],
             |row| row.get(0),
@@ -1638,6 +1641,26 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].imei, "356913032041875");
         assert_eq!(devices[0].latest.as_ref().unwrap().rpm, Some(1980));
+    }
+
+    #[test]
+    fn jittered_retransmit_collapses() {
+        // Same fix re-sent ~10 ms later with identical coords (lost ACK /
+        // double record) must not create a second row.
+        let storage = SqliteStorage::open(":memory:").unwrap();
+        let mut pos = sample_position();
+        assert!(storage.insert_position(&pos).unwrap());
+        pos.timestamp_ms += 10;
+        assert!(!storage.insert_position(&pos).unwrap());
+        assert_eq!(storage.get_positions("356913032041875", 10).unwrap().len(), 1);
+        // ...but distinct fixes one second apart are kept, even parked.
+        pos.timestamp_ms += 1000;
+        assert!(storage.insert_position(&pos).unwrap());
+        // ...and a moved fix in the same second is kept too.
+        pos.timestamp_ms += 10;
+        pos.latitude += 0.001;
+        assert!(storage.insert_position(&pos).unwrap());
+        assert_eq!(storage.get_positions("356913032041875", 10).unwrap().len(), 3);
     }
 
     #[test]

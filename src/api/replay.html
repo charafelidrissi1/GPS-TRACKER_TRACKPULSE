@@ -788,17 +788,22 @@ function updateReplayBar(pos, idx) {
   const cursorMoving = pos.speed > 0;
   const B = (res, motion) => bounded(res, cursorTs, cursorMoving, motion);
 
-  // Odometer: AVL first, ESP32 CAN fallback (each with last-known fallback).
-  const odoRes = B(nearestKnown(i, (p) => p.odometer_m));
+  // Odometer: ESP32 CAN first (calibrated), AVL fallback (each with last-known fallback).
+  const odoRes = B(nearestKnown(i, (p) => p.odo_can_km));
   if (odoRes.v !== null && odoRes.v !== undefined) {
-    setField(vOdo, odoRes, fmtOdo, cursorTs);
+    setField(vOdo, odoRes, (v) => `${Number(v).toFixed(1)} km`, cursorTs);
   } else {
-    setField(vOdo, B(nearestKnown(i, (p) => p.odo_can_km)),
-      (v) => `${Number(v).toFixed(1)} km`, cursorTs);
+    setField(vOdo, B(nearestKnown(i, (p) => p.odometer_m)),
+      (v) => `${(v / 1000).toFixed(1)} km`, cursorTs);
   }
-  // Speed is always present on the point itself.
-  vSpeed.textContent = `${pos.speed} km/h`;
-  vSpeed.title = '';
+  // Speed: ESP32 CAN wheel-speed first, GPS fallback (point's own values).
+  if (pos.spd_can !== null && pos.spd_can !== undefined) {
+    vSpeed.textContent = `${Math.round(Number(pos.spd_can))} km/h`;
+    vSpeed.title = TPLang.t('map.can.spd_src_can');
+  } else {
+    vSpeed.textContent = `${pos.speed} km/h`;
+    vSpeed.title = TPLang.t('map.can.spd_src_gps');
+  }
   // Fuel: AVL litres first, ESP32 CAN raw fallback (each with last-known fallback).
   const fuelRes = B(nearestKnown(i, (p) => p.fuel_level));
   if (fuelRes.v !== null && fuelRes.v !== undefined) {
@@ -821,7 +826,9 @@ function updateReplayBar(pos, idx) {
     setField(vVolt, B(nearestKnown(i, (p) => p.device_battery_mv)),
       (mv) => `${(mv / 1000).toFixed(2)} V`, cursorTs);
   }
-  setField(vIgn, B(nearestKnown(i, (p) => p.ignition), true), (v) => (v === 1 ? 'ON' : v === 0 ? 'OFF' : '–'), cursorTs);
+  // Ignition: raw tracker AVL 239 only — never carried, never derived.
+  vIgn.textContent = pos.ignition === 1 ? 'ON' : pos.ignition === 0 ? 'OFF' : '–';
+  vIgn.title = '';
   setField(vRpm, B(nearestKnown(i, (p) => p.rpm), true), (v) => `${v} rpm`, cursorTs);
   setField(vClt, B(nearestKnown(i, (p) => p.coolant_c)), (v) => `${v}°C`, cursorTs);
   setField(vTps, B(nearestKnown(i, (p) => p.tps_pct), true), (v) => `${v}%`, cursorTs);

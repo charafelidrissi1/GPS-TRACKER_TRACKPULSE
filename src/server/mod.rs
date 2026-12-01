@@ -229,8 +229,9 @@ fn check_idle(
 /// Attach the latest fresh ESP32 CAN snapshot (if any) to a Teltonika GPS
 /// position. GPS fields (`lat/lon/alt/angle/sats/speed`, AVL `odometer_m`,
 /// `fuel_level`, voltages, `gsm_signal`) always win; CAN only fills the
-/// `can_*` columns + `can` JSON. AVL ignition (`239`) wins; when absent we
-/// fall back to `rpm > 0 || obd_ok` so stop/start is still visible.
+/// `can_*` columns + `can` JSON. AVL ignition (`239`) is authoritative and
+/// never synthesized: a missing 239 stays missing so no display ever shows
+/// a guessed ignition state.
 pub(crate) fn enrich_position(
     pos: &mut crate::storage::Position,
     imei: &str,
@@ -238,6 +239,13 @@ pub(crate) fn enrich_position(
 ) {
     let max_age = crate::can_mqtt::can_max_age_ms();
     let now = crate::can_mqtt::now_ms();
+    // Buffered AVL batches carry old GPS timestamps: a current CAN snapshot
+    // must not be fanned out across minutes of history (it froze
+    // avg_rpm to one value for whole trips, e.g. trip 25 avg==max==1845).
+    // Only live points get CAN; replayed history stays pure-GPS.
+    if now.saturating_sub(pos.timestamp_ms) > max_age {
+        return;
+    }
     let Some((snap, age)) = can_cache.lookup_fresh(imei, now, max_age) else {
         return;
     };
@@ -250,10 +258,6 @@ pub(crate) fn enrich_position(
     pos.footbrake = Some(if snap.footbrake { 1 } else { 0 });
     pos.can_age_ms = Some(age as i64);
     pos.can = serde_json::to_value(&snap).ok();
-    if pos.ignition.is_none() {
-        let running = snap.rpm.map(|r| r > 0).unwrap_or(false) || snap.obd_ok;
-        pos.ignition = Some(if running { 1 } else { 0 });
-    }
 }
 
 /// Persist every record of a parsed AVL packet: store each position, run
@@ -658,7 +662,7 @@ mod enrich_tests {
     fn avl_position() -> crate::storage::Position {
         crate::storage::Position {
             imei: "867857031213783".to_string(),
-            timestamp_ms: 1_700_000_000_000,
+            timestamp_ms: now_ms(),
             latitude: 31.97,
             longitude: -6.57,
             altitude: 50,
@@ -691,7 +695,7 @@ mod enrich_tests {
     }
 
     #[test]
-    fn fresh_snapshot_enriches_and_falls_back_ignition() {
+    fn fresh_snapshot_enriches_typed_columns() {
         let cache = CanCache::new();
         let t = now_ms();
         cache.insert("867857031213783".to_string(), snap(t));
@@ -708,10 +712,10 @@ mod enrich_tests {
         assert_eq!(pos.spd_can, Some(74.0));
         assert_eq!(pos.handbrake, Some(1));
         assert_eq!(pos.footbrake, Some(0));
-        assert!(pos.can_age_ms.unwrap() < 5000);
+        assert!(pos.can_age_ms.unwrap() < 30_000);
         assert!(pos.can.is_some());
-        // AVL 239 absent → rpm>0 derives ignition=1.
-        assert_eq!(pos.ignition, Some(1));
+        // AVL 239 absent → stays missing, never synthesized from CAN.
+        assert_eq!(pos.ignition, None);
         assert_eq!(pos.can.as_ref().unwrap()["seq"], serde_json::json!(1234));
     }
 
@@ -737,6 +741,20 @@ mod enrich_tests {
         assert_eq!(pos.can, None);
         assert_eq!(pos.can_age_ms, None);
         assert_eq!(pos.ignition, None);
+    }
+
+    #[test]
+    fn buffered_gps_batch_not_enriched_with_live_can() {
+        // Tracker replaying 10 min old fixes must not inherit the live
+        // CAN snapshot (previously froze avg_rpm for whole trips).
+        let cache = CanCache::new();
+        let t = now_ms();
+        cache.insert("867857031213783".to_string(), snap(t));
+        let mut pos = avl_position();
+        pos.timestamp_ms = t.saturating_sub(600_000);
+        enrich_position(&mut pos, "867857031213783", &cache);
+        assert_eq!(pos.rpm, None);
+        assert_eq!(pos.can, None);
     }
 
     #[test]

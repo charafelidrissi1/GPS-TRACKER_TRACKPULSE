@@ -29,9 +29,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Default freshness window: CAN snapshot must have arrived within 5 s of the
-/// Teltonika AVL record it enriches.
-pub const DEFAULT_MAX_AGE_MS: u64 = 5_000;
+/// Default freshness window: CAN snapshot must have arrived within 30 s of
+/// the Teltonika AVL record it enriches. 5 s was too tight for 10-60 s
+/// Teltonika reporting and produced ~77% pure-GPS trips (blank CAN
+/// columns in `can-*.csv`); 30 s matches the tracker period while still
+/// bounding stale reuse. Buffered/replayed AVL batches are additionally
+/// guarded on the GPS timestamp side in `enrich_position`.
+pub const DEFAULT_MAX_AGE_MS: u64 = 30_000;
 
 /// Binary frame constants.
 pub const TELEMETRY_MAGIC: u8 = 0xEB;
@@ -667,10 +671,10 @@ mod tests {
         let mut snap = decode_binary(&build_test_frame(), 1000).unwrap();
         snap.arrival_ms = 1000;
         cache.insert("imei1".to_string(), snap);
-        assert!(cache.lookup_fresh("imei1", 1000 + 4999, 5000).is_some());
-        assert!(cache.lookup_fresh("imei1", 1000 + 5000, 5000).is_none());
-        assert!(cache.lookup_fresh("imei1", 999, 5000).is_some()); // clock skew → age 0
-        assert!(cache.lookup_fresh("unknown", 2000, 5000).is_none());
+        assert!(cache.lookup_fresh("imei1", 1000 + DEFAULT_MAX_AGE_MS - 1, DEFAULT_MAX_AGE_MS).is_some());
+        assert!(cache.lookup_fresh("imei1", 1000 + DEFAULT_MAX_AGE_MS, DEFAULT_MAX_AGE_MS).is_none());
+        assert!(cache.lookup_fresh("imei1", 999, DEFAULT_MAX_AGE_MS).is_some()); // clock skew → age 0
+        assert!(cache.lookup_fresh("unknown", 2000, DEFAULT_MAX_AGE_MS).is_none());
     }
 
     #[test]

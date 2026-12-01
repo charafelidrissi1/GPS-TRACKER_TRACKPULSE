@@ -792,7 +792,7 @@ function renderDeviceList() {
   els.deviceList.innerHTML = '';
   for (const d of list) {
     const p = d.latest;
-    const speed = p ? p.speed : null;
+    const speed = p ? dispSpeed(p) : null;
     const speedClass = speed === null ? 'zero' : (speed > 80 ? 'fast' : (speed === 0 ? 'zero' : ''));
     const neverSeen = !p || !d.last_seen || d.last_seen.startsWith('1970-01-01');
     const lastSeen = neverSeen ? TPLang.t('map.never') : timeAgo(parseUtc(d.last_seen));
@@ -889,6 +889,14 @@ window.addEventListener('resize', () => {
 });
 placeVehicleBar();
 
+/// Display speed: ESP32 CAN wheel-speed first, GPS fallback.
+function hasCanSpeed(pos) {
+  return pos && pos.spd_can !== null && pos.spd_can !== undefined;
+}
+function dispSpeed(pos) {
+  if (hasCanSpeed(pos)) return Math.round(Number(pos.spd_can));
+  return pos.speed;
+}
 function fmtOdo(m) {
   if (m === null || m === undefined) return '–';
   return `${(m / 1000).toFixed(1)} km`;
@@ -1025,18 +1033,19 @@ function updateVehicleBar(pos) {
   const fixDate = new Date(pos.timestamp_ms);
   els.vTime.textContent = fixDate.toLocaleTimeString([], { hour12: false });
   els.vTime.title = fixDate.toLocaleString();
-  // Odometer: AVL first, ESP32 CAN fallback.
-  if (pos.odometer_m !== null && pos.odometer_m !== undefined) {
+  // Odometer: ESP32 CAN first (calibrated), AVL fallback.
+  if (pos.odo_can_km !== null && pos.odo_can_km !== undefined) {
+    els.vOdo.textContent = `${Number(pos.odo_can_km).toFixed(1)} km`;
+    els.vOdo.title = TPLang.t('map.can.odo_src_can');
+  } else if (pos.odometer_m !== null && pos.odometer_m !== undefined) {
     els.vOdo.textContent = fmtOdo(pos.odometer_m);
     els.vOdo.title = TPLang.t('map.can.odo_src_avl');
-  } else if (pos.odo_can_km !== null && pos.odo_can_km !== undefined) {
-    els.vOdo.textContent = `${pos.odo_can_km.toFixed(1)} km`;
-    els.vOdo.title = TPLang.t('map.can.odo_src_can');
   } else {
     els.vOdo.textContent = '–';
     els.vOdo.title = '';
   }
-  els.vSpeed.textContent = `${pos.speed} km/h`;
+  els.vSpeed.textContent = `${dispSpeed(pos)} km/h`;
+  els.vSpeed.title = hasCanSpeed(pos) ? TPLang.t('map.can.spd_src_can') : TPLang.t('map.can.spd_src_gps');
   // Fuel: AVL litres first, ESP32 CAN raw fallback (unscaled 0x6FB units).
   const fuelCan = pos.can && pos.can.fuel_can_raw !== undefined && pos.can.fuel_can_raw !== null
     ? pos.can.fuel_can_raw : null;

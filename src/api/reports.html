@@ -377,6 +377,12 @@ function stLights(p){
   if(c.eco_mode)t.push('ECO');
   return t.length?t.join(' '):T('map.li_off');
 }
+function stBelts(p){
+  const b=p.can&&p.can.belts; if(!b) return null;
+  const o=[];
+  if(b.drv)o.push(T('map.d_drv')); if(b.pas)o.push(T('map.d_pas'));
+  return o.length?o.join('/'):T('map.li_off');
+}
 
 const stAddrMem={};
 function stAddrKey(lat,lon){ return Number(lat).toFixed(4)+','+Number(lon).toFixed(4); }
@@ -468,18 +474,52 @@ function renderSummary(){
     ? `${(s.batt_min_mv/1000).toFixed(1)} V → ${(s.batt_max_mv/1000).toFixed(1)} V` : '—';
 }
 
-// Merged status timeline: GPS fixes + standalone ESP32 snapshots, newest
-// first, capped. CAN-only rows need no GPS fix at all.
+// Merged timeline: GPS fixes + standalone ESP32 snapshots, newest first.
+// A CAN snapshot close to a fix merges into ONE row (address + ignition
+// from GPS, telemetry from CAN, same timestamp). Snapshots with no nearby
+// fix stay as CAN-only rows — no GPS fix required at all. Motion gate: a
+// standstill snapshot never merges into a moving fix (parked handbrake=ON
+// must not leak into driving, the 09:36 class of bug).
 function statusRows(){
-  const hpts=cache.gps||[], hcan=cache.canhist||[];
-  const rows=[]; let gi=0, ci=0; const MAXH=150;
-  while(rows.length<MAXH && (gi<hpts.length||ci<hcan.length)){
-    const g=gi<hpts.length?hpts[gi]:null;
-    const c=ci<hcan.length?hcan[ci]:null;
-    if(c&&(!g||c.arrival_ms>=g.timestamp_ms)){ rows.push({kind:'can',s:c}); ci++; }
-    else if(g){ rows.push({kind:'gps',p:g}); gi++; }
+  const hcan=cache.canhist||[];
+  // Collapse tracker retransmits: same fix sent twice ~10 ms apart with
+  // identical coords (defeats exact-match dedup, doubles every row).
+  const seen={}, gh=[];
+  for(const p of (cache.gps||[])){
+    const k=Number(p.latitude).toFixed(5)+','+Number(p.longitude).toFixed(5)+':'+Math.round(p.timestamp_ms/1000);
+    if(!seen[k]){ seen[k]=1; gh.push(p); }
   }
-  return {rows,totalGps:hpts.length,totalCan:hcan.length};
+  const MAXH=150, WIN=5000, MERGE_WIN=15000;
+  const byBucket={};
+  for(let i=0;i<hcan.length;i++){
+    const k=Math.round(hcan[i].arrival_ms/WIN);
+    (byBucket[k]=byBucket[k]||[]).push(i);
+  }
+  const used=new Set(), rows=[];
+  // NOTE: no early cap here — GPS rows must not hog the table and lock out
+  // standalone CAN rows. The cap applies once, after the newest-first sort.
+  for(const p of gh){
+    const k0=Math.round(p.timestamp_ms/WIN);
+    let best=-1, bestDt=1e15;
+    for(let k=k0-3;k<=k0+3;k++){
+      const lst=byBucket[k]; if(!lst) continue;
+      for(const i of lst){
+        if(used.has(i)) continue;
+        const c=hcan[i], dt=Math.abs(c.arrival_ms-p.timestamp_ms);
+        if(dt>MERGE_WIN||dt>=bestDt) continue;
+        if(c.spd_can===0&&p.speed>0) continue; // motion gate
+        bestDt=dt; best=i;
+      }
+    }
+    if(best>=0){ used.add(best); rows.push({kind:'both',p,s:hcan[best]}); }
+    else rows.push({kind:'gps',p});
+  }
+  for(let i=0;i<hcan.length;i++){
+    if(!used.has(i)) rows.push({kind:'can',s:hcan[i]});
+  }
+  const trow=r=>r.kind==='can'?r.s.arrival_ms:r.p.timestamp_ms;
+  rows.sort((a,b)=>trow(b)-trow(a));
+  return {rows:rows.slice(0,MAXH),totalGps:gh.length,totalCan:hcan.length};
 }
 
 function renderTab(){
@@ -585,7 +625,7 @@ function renderTab(){
       tbody.appendChild(tr);
     });
   } else if(activeTab==='status'){
-    thead.innerHTML=`<tr><th>${T('rep.col_source')}</th><th>${T('rep.col_ts')}</th><th>${T('map.addr')}</th><th>${T('map.speed')}</th><th>${T('map.ign')}</th><th>${T('map.power')}</th><th>${T('map.odo')}</th><th>${T('map.fuel')}</th><th>${T('map.rpm')}</th><th>${T('map.clt')}</th><th>${T('map.tps')}</th><th>${T('map.hb')}</th><th>${T('map.brk')}</th><th>${T('map.doors')}</th><th>${T('map.lights')}</th></tr>`;
+    thead.innerHTML=`<tr><th>${T('rep.col_source')}</th><th>${T('rep.col_ts')}</th><th>${T('map.addr')}</th><th>${T('map.speed')}</th><th>${T('map.ign')}</th><th>${T('map.power')}</th><th>${T('map.odo')}</th><th>${T('map.fuel')}</th><th>${T('map.rpm')}</th><th>${T('map.clt')}</th><th>${T('map.tps')}</th><th>${T('map.hb')}</th><th>${T('map.brk')}</th><th>${T('map.doors')}</th><th>${T('map.lights')}</th><th>${T('rep.col_belts')}</th></tr>`;
     const imeiH=imeiSel.value;
     if(!imeiH){ showEmpty(T('rep.err_nodevice')); return; }
     if(!(cache.gps||[]).length && !(cache.canhist||[]).length){ showEmpty(T('rep.empty_status')); return; }
@@ -597,28 +637,38 @@ function renderTab(){
     for(const r of stRows){
       hown++;
       const tr=document.createElement('tr');
-      if(r.kind==='gps'){
-        const p=r.p;
-      const fuelCan=(p.can&&p.can.fuel_can_raw!==undefined&&p.can.fuel_can_raw!==null)?p.can.fuel_can_raw:null;
-      const fuel=p.fuel_level!=null?Number(p.fuel_level).toFixed(2)+' L':(fuelCan!==null?String(fuelCan):null);
-      const vb=(p.vehicle_battery_mv!==undefined&&p.vehicle_battery_mv!==null)?p.vehicle_battery_mv:p.device_battery_mv;
-      const odo=p.odometer_m!=null?(p.odometer_m/1000).toFixed(1)+' km':(p.odo_can_km!=null?Number(p.odo_can_km).toFixed(1)+' km':null);
-      tr.innerHTML=`<td><span class="badge gps">GPS</span></td><td>${fmtTime(p.timestamp_ms)}</td>`+
+      if(r.kind!=='can'){
+        const p=r.p, s=(r.kind==='both')?r.s:null;
+        // Merged row: address + ignition from GPS (same timestamp),
+        // telemetry from the matched CAN snapshot when present.
+        const effCan=s||p.can||null;
+       const dspSpd=s?Math.round(Number(s.spd_can)):(p.spd_can!=null&&p.spd_can!==undefined?Math.round(Number(p.spd_can)):p.speed);
+        const fuelCan=(effCan&&effCan.fuel_can_raw!==undefined&&effCan.fuel_can_raw!==null)?effCan.fuel_can_raw:null;
+        const fuel=p.fuel_level!=null?Number(p.fuel_level).toFixed(2)+' L':(fuelCan!==null?String(fuelCan):null);
+        const vb=(p.vehicle_battery_mv!==undefined&&p.vehicle_battery_mv!==null)?p.vehicle_battery_mv:((p.device_battery_mv!==undefined&&p.device_battery_mv!==null)?p.device_battery_mv:(s?s.batt_mv:null));
+        const odo=s?Number(s.odo_can_km).toFixed(1)+' km':(p.odo_can_km!=null?Number(p.odo_can_km).toFixed(1)+' km':(p.odometer_m!=null?(p.odometer_m/1000).toFixed(1)+' km':null));
+        const rpmV=s?(s.rpm!=null?s.rpm:p.rpm):p.rpm;
+        const cltV=s?s.coolant_c:p.coolant_c;
+        const tpsV=s?s.tps_pct:p.tps_pct;
+        const hbV=s?(s.handbrake?'ON':'OFF'):(p.handbrake===1?'ON':p.handbrake===0?'OFF':null);
+        const brV=s?(s.footbrake?'ON':'OFF'):(p.footbrake===1?'ON':p.footbrake===0?'OFF':null);
+        tr.innerHTML=`<td><span class="badge ${r.kind==='both'?'good':'gps'}">${r.kind==='both'?'GPS+CAN':'GPS'}</span></td><td>${fmtTime(p.timestamp_ms)}</td>`+
         `<td class="addr-cell"><span id="st-hist-addr-${hown}">${Number(p.latitude).toFixed(5)}, ${Number(p.longitude).toFixed(5)}</span></td>`+
-        `<td class="num"><b>${p.speed}</b> ${speedPill(p.speed)}</td>`+
+        `<td class="num"><b>${dspSpd}</b> ${speedPill(dspSpd)}</td>`+
         `<td>${p.ignition===1?'ON':p.ignition===0?'OFF':'<span class="muted">—</span>'}</td>`+
         `<td class="num">${vb!=null?(vb/1000).toFixed(2)+' V':'<span class="muted">—</span>'}</td>`+
         `<td class="num">${odo!=null?odo:'<span class="muted">—</span>'}</td>`+
         `<td class="num">${fuel!=null?fuel:'<span class="muted">—</span>'}</td>`+
-        `<td class="num">${p.rpm!=null?p.rpm+' rpm':'<span class="muted">—</span>'}</td>`+
-        `<td class="num">${p.coolant_c!=null?p.coolant_c+' °C':'<span class="muted">—</span>'}</td>`+
-        `<td class="num">${p.tps_pct!=null?p.tps_pct+'%':'<span class="muted">—</span>'}</td>`+
-        `<td>${p.handbrake===1?'ON':p.handbrake===0?'OFF':'<span class="muted">—</span>'}</td>`+
-        `<td>${p.footbrake===1?'ON':p.footbrake===0?'OFF':'<span class="muted">—</span>'}</td>`+
-        `<td>${esc(stDoors(p)||'—')}</td>`+
-        `<td>${esc(stLights(p)||'—')}</td>`;
-      tbody.appendChild(tr);
-      if(r.kind==='gps') fillHistAddr(hown,r.p.latitude,r.p.longitude);
+        `<td class="num">${rpmV!=null?rpmV+' rpm':'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${cltV!=null?cltV+' °C':'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${tpsV!=null?tpsV+'%':'<span class="muted">—</span>'}</td>`+
+        `<td>${hbV!=null?hbV:'<span class="muted">—</span>'}</td>`+
+        `<td>${brV!=null?brV:'<span class="muted">—</span>'}</td>`+
+        `<td>${esc(stDoors({can:effCan})||'—')}</td>`+
+        `<td>${esc(stLights({can:effCan})||'—')}</td>`+
+        `<td>${esc(stBelts({can:effCan})||'—')}</td>`;
+        tbody.appendChild(tr);
+        fillHistAddr(hown,p.latitude,p.longitude);
       } else {
         const s=r.s;
         tr.innerHTML=`<td><span class="badge good" title="${esc(T('rep.status_hint'))}">CAN</span></td>`+
@@ -635,11 +685,12 @@ function renderTab(){
         `<td>${s.handbrake?'ON':'OFF'}</td>`+
         `<td>${s.footbrake?'ON':'OFF'}</td>`+
         `<td>${esc(stDoors({can:s})||'—')}</td>`+
-        `<td>${esc(stLights({can:s})||'—')}</td>`;
+        `<td>${esc(stLights({can:s})||'—')}</td>`+
+        `<td>${esc(stBelts({can:s})||'—')}</td>`;
         tbody.appendChild(tr);
       }
     }
-    if(stTotG+stTotC>hown){ const tr=document.createElement('tr'); tr.innerHTML=`<td colspan="15" class="muted" style="text-align:center">${hown} / ${stTotG+stTotC} — ${T('rep.status_hint')}</td>`; tbody.appendChild(tr); }
+    if(stTotG+stTotC>hown){ const tr=document.createElement('tr'); tr.innerHTML=`<td colspan="16" class="muted" style="text-align:center">${hown} / ${stTotG+stTotC} — ${T('rep.status_hint')}</td>`; tbody.appendChild(tr); }
   } else {
     thead.innerHTML=`<tr><th>${T('rep.col_ts')}</th><th>${T('rep.col_event')}</th><th>${T('rep.col_loc')}</th><th>${T('rep.col_speed')}</th><th>${T('rep.col_heading')}</th><th>${T('rep.col_alt')}</th><th>${T('rep.col_odo')}</th><th>${T('rep.col_fuel')}</th><th>${T('rep.col_signal')}</th></tr>`;
     if(!cache.gps.length){ showEmpty(T('rep.empty_gps')); return; }
@@ -725,25 +776,31 @@ document.getElementById('export').onclick = ()=>{
 function downloadStatusCsv(){
   // Same merged rows as the history table (newest first).
   const {rows:stRows}=statusRows();
-  const rows=[['source','timestamp','address','latitude','longitude','speed_kmh','ignition','power_v','odometer_km','fuel','rpm','coolant_c','throttle_pct','hbrake','brake','doors','lights']];
+  const rows=[['source','timestamp','address','latitude','longitude','speed_kmh','ignition','power_v','odometer_km','fuel','rpm','coolant_c','throttle_pct','hbrake','brake','doors','lights','belts']];
   for(const r of stRows){
-    if(r.kind==='gps'){
-      const p=r.p;
+    if(r.kind!=='can'){
+      const p=r.p, s=(r.kind==='both')?r.s:null;
+      const effCan=s||p.can||null;
+      const dspSpd=s?Math.round(Number(s.spd_can)):(p.spd_can!=null&&p.spd_can!==undefined?Math.round(Number(p.spd_can)):p.speed);
       const k=stAddrGet(stAddrKey(p.latitude,p.longitude));
-      const fuelCan=(p.can&&p.can.fuel_can_raw!==undefined&&p.can.fuel_can_raw!==null)?p.can.fuel_can_raw:null;
+      const fuelCan=(effCan&&effCan.fuel_can_raw!==undefined&&effCan.fuel_can_raw!==null)?effCan.fuel_can_raw:null;
       const fuel=p.fuel_level!=null?Number(p.fuel_level).toFixed(2):(fuelCan!==null?String(fuelCan):'');
-      const vb=(p.vehicle_battery_mv!==undefined&&p.vehicle_battery_mv!==null)?p.vehicle_battery_mv:p.device_battery_mv;
-      const odo=p.odometer_m!=null?(p.odometer_m/1000):(p.odo_can_km!==undefined&&p.odo_can_km!==null?p.odo_can_km:'');
-      rows.push(['GPS',new Date(p.timestamp_ms).toISOString(),k||`${p.latitude},${p.longitude}`,
-        p.latitude,p.longitude,p.speed,
+      const vb=(p.vehicle_battery_mv!==undefined&&p.vehicle_battery_mv!==null)?p.vehicle_battery_mv:((p.device_battery_mv!==undefined&&p.device_battery_mv!==null)?p.device_battery_mv:(s?s.batt_mv:null));
+      const odo=s?Number(s.odo_can_km).toFixed(1):(p.odo_can_km!==undefined&&p.odo_can_km!==null?p.odo_can_km:(p.odometer_m!=null?(p.odometer_m/1000):''));
+      const rpmV=s?(s.rpm!=null?s.rpm:p.rpm):p.rpm;
+      const cltV=s?s.coolant_c:p.coolant_c;
+      const tpsV=s?s.tps_pct:p.tps_pct;
+      const hbV=s?(s.handbrake?'ON':'OFF'):(p.handbrake===1?'ON':p.handbrake===0?'OFF':'');
+      const brV=s?(s.footbrake?'ON':'OFF'):(p.footbrake===1?'ON':p.footbrake===0?'OFF':'');
+      rows.push([r.kind==='both'?'GPS+CAN':'GPS',new Date(p.timestamp_ms).toISOString(),k||`${p.latitude},${p.longitude}`,
+        p.latitude,p.longitude,dspSpd,
         p.ignition===1?'ON':p.ignition===0?'OFF':'',
         vb!=null?(vb/1000):'',odo,fuel,
-        p.rpm!==undefined&&p.rpm!==null?p.rpm:'',
-        p.coolant_c!==undefined&&p.coolant_c!==null?p.coolant_c:'',
-        p.tps_pct!==undefined&&p.tps_pct!==null?p.tps_pct:'',
-        p.handbrake===1?'ON':p.handbrake===0?'OFF':'',
-        p.footbrake===1?'ON':p.footbrake===0?'OFF':'',
-        stDoors(p)||'',stLights(p)||'']);
+        rpmV!==undefined&&rpmV!==null?rpmV:'',
+        cltV!==undefined&&cltV!==null?cltV:'',
+        tpsV!==undefined&&tpsV!==null?tpsV:'',
+        hbV,brV,
+        stDoors({can:effCan})||'',stLights({can:effCan})||'',stBelts({can:effCan})||'']);
     } else {
       const s=r.s;
       rows.push(['CAN',new Date(s.arrival_ms).toISOString(),'','','',
@@ -752,7 +809,7 @@ function downloadStatusCsv(){
         s.rpm!==undefined&&s.rpm!==null?s.rpm:'',
         s.coolant_c,s.tps_pct,
         s.handbrake?'ON':'OFF',s.footbrake?'ON':'OFF',
-        stDoors({can:s})||'',stLights({can:s})||'']);
+        stDoors({can:s})||'',stLights({can:s})||'',stBelts({can:s})||'']);
     }
   }
   const csv=rows.map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n');
