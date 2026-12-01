@@ -401,8 +401,9 @@ impl SqliteStorage {
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
-            CREATE INDEX IF NOT EXISTS idx_geofences_user
-                ON geofences (user_id);
+            -- NOTE: idx_geofences_user is created after the ensure_column
+            -- migration below: older databases lack the user_id column until
+            -- migrated, and creating the index first aborts startup there.
 
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1893,6 +1894,44 @@ mod tests {
         // Deleting a user removes their zones.
         storage.delete_user(alice).unwrap();
         assert!(storage.get_geofences().unwrap().is_empty());
+    }
+
+    #[test]
+    fn legacy_geofence_table_migrates() {
+        // Simulate a pre-0.9.0 database: geofences without user_id.
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("tp-legacy-geofence-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE devices (imei TEXT PRIMARY KEY,
+                    first_seen TEXT NOT NULL DEFAULT (datetime('now')),
+                    last_seen TEXT NOT NULL DEFAULT (datetime('now')));
+                 CREATE TABLE positions (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    imei TEXT NOT NULL, timestamp_ms INTEGER NOT NULL,
+                    latitude REAL NOT NULL, longitude REAL NOT NULL,
+                    altitude INTEGER NOT NULL, speed INTEGER NOT NULL,
+                    angle INTEGER NOT NULL, satellites INTEGER NOT NULL,
+                    received_at TEXT NOT NULL DEFAULT (datetime('now')));
+                 CREATE TABLE geofences (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL, geojson TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')));
+                 INSERT INTO geofences (name, geojson) VALUES ('Legacy zone', '{}');",
+            )
+            .unwrap();
+        }
+        // Opening with the new code must migrate (not fail on the index).
+        let storage = SqliteStorage::open(&path).unwrap();
+        let all = storage.get_geofences().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].name, "Legacy zone");
+        assert_eq!(all[0].user_id, None); // stays admin-visible
+        let admin = storage.create_user("root", "h", "admin").unwrap();
+        let viewer = storage.create_user("v", "h", "viewer").unwrap();
+        assert_eq!(storage.get_geofences_for_user(admin, true).unwrap().len(), 1);
+        assert!(storage.get_geofences_for_user(viewer, false).unwrap().is_empty());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
