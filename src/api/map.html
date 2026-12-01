@@ -151,6 +151,11 @@
   /* ---------- Toast ---------- */
   #toast { position: fixed; top: 70px; left: 50%; transform: translateX(-50%) translateY(-8px); padding: 0.6rem 1rem; background: #0f172a; color: #fff; border-radius: 12px; font-size: 0.82rem; font-weight: 600; pointer-events: none; opacity: 0; transition: all 0.25s; z-index: 2000; box-shadow: 0 8px 24px rgba(15,23,42,0.35); max-width: calc(100vw - 32px); text-align: center; }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.geofence-enter { background: #1d4ed8; border: 1px solid #93c5fd; box-shadow: 0 8px 28px rgba(29,78,216,.5); }
+  #toast.geofence-exit { background: #92400e; border: 1px solid #fcd34d; box-shadow: 0 8px 28px rgba(146,64,14,.5); }
+  .alert-btn { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.75rem; font-weight: 700; padding: 0.4rem 0.7rem; border-radius: 999px; border: 1px solid rgba(148,163,184,.25); background: rgba(255,255,255,.08); color: #e2e8f0; cursor: pointer; white-space: nowrap; }
+  .alert-btn.off { opacity: 0.55; }
+  .alert-btn:hover { background: rgba(255,255,255,.15); }
 
   /* ---------- Phones (<768px): single bottom-sheet layout (mobile-only, desktop untouched) ---------- */
   @media (max-width: 767px) {
@@ -268,6 +273,7 @@
     <a href="/events.html" data-i18n="nav.events">Events</a>
   </div>
   <div class="topbar-right">
+    <button class="alert-btn" id="alert-btn" type="button" data-i18n-title="map.alerts_title" title="Geofence alerts: sound + notifications">🔔 <span id="alert-btn-text">Alerts on</span></button>
     <span class="clock" id="clock">--:--:--</span>
     <span class="ws-pill" id="ws-pill"><span class="ws-dot"></span><span id="ws-text" data-i18n="map.ws_connecting">Connecting…</span></span>
   </div>
@@ -506,11 +512,106 @@ function compass(angle) {
   return dirs[Math.round((angle || 0) / 45) % 8];
 }
 
-function showToast(msg) {
+function showToast(msg, cls, ms) {
   els.toast.textContent = msg;
+  els.toast.className = cls || '';
+  // Force reflow so rapid consecutive alerts restart the animation.
+  void els.toast.offsetWidth;
   els.toast.classList.add('show');
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => els.toast.classList.remove('show'), 2800);
+  showToast._t = setTimeout(() => { els.toast.className = ''; }, ms || 2800);
+}
+
+// ---------------------------------------------------------------------------
+// Geofence in/out alerts: toast + beep + Browser Notification (opt-in).
+// Prefs persist in localStorage `tp_alerts` ({sound, notify}).
+// ---------------------------------------------------------------------------
+const alertPrefs = (() => {
+  try { return Object.assign({ sound: true, notify: false }, JSON.parse(localStorage.getItem('tp_alerts') || '{}')); }
+  catch (_) { return { sound: true, notify: false }; }
+})();
+function saveAlertPrefs() {
+  try { localStorage.setItem('tp_alerts', JSON.stringify(alertPrefs)); } catch (_) {}
+}
+function geofenceBeep(exit) {
+  if (!alertPrefs.sound) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    geofenceBeep._ctx = geofenceBeep._ctx || new Ctx();
+    const ctx = geofenceBeep._ctx;
+    if (ctx.state === 'suspended') ctx.resume();
+    const notes = exit ? [392, 311] : [523, 784];
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const t = ctx.currentTime + i * 0.16;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.16);
+    });
+  } catch (_) {}
+}
+function geofenceNotify(evt) {
+  if (!alertPrefs.notify) return;
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const label = deviceLabel(evt.imei);
+    const title = evt.type === 'geofence_enter'
+      ? (window.TPLang ? TPLang.t('map.geofence_in_title') : 'Entered geofence')
+      : (window.TPLang ? TPLang.t('map.geofence_out_title') : 'Exited geofence');
+    new Notification(`${title} — ${label}`, { body: evt.message || '', tag: `gf-${evt.imei}-${evt.timestamp_ms}` });
+  } catch (_) {}
+}
+function updateAlertBtn() {
+  const btn = document.getElementById('alert-btn');
+  const txt = document.getElementById('alert-btn-text');
+  if (!btn || !txt) return;
+  const on = alertPrefs.sound || alertPrefs.notify;
+  btn.classList.toggle('off', !on);
+  btn.textContent = '';
+  btn.appendChild(document.createTextNode(on ? '🔔 ' : '🔕 '));
+  const span = document.createElement('span');
+  span.id = 'alert-btn-text';
+  span.textContent = window.TPLang ? TPLang.t(on ? 'map.alerts_on' : 'map.alerts_off') : (on ? 'Alerts on' : 'Alerts off');
+  btn.appendChild(span);
+  btn.title = window.TPLang ? TPLang.t('map.alerts_title') : btn.title;
+}
+async function toggleAlerts() {
+  // First click: enable sound (no permission needed). Second: also try notifications.
+  if (!alertPrefs.sound && !alertPrefs.notify) {
+    alertPrefs.sound = true;
+  } else if (alertPrefs.sound && !alertPrefs.notify) {
+    try {
+      if ('Notification' in window) {
+        const p = await Notification.requestPermission();
+        alertPrefs.notify = (p === 'granted');
+        if (!alertPrefs.notify) { alertPrefs.sound = false; }
+      } else {
+        alertPrefs.sound = false;
+      }
+    } catch (_) { alertPrefs.sound = false; }
+  } else {
+    alertPrefs.sound = false;
+    alertPrefs.notify = false;
+  }
+  saveAlertPrefs();
+  updateAlertBtn();
+}
+function handleGeofenceAlert(evt) {
+  const isEnter = evt.type === 'geofence_enter';
+  const label = deviceLabel(evt.imei);
+  const msg = isEnter
+    ? `🟢 ${label}: ${evt.message}`
+    : `🟠 ${label}: ${evt.message}`;
+  showToast(msg, isEnter ? 'geofence-enter' : 'geofence-exit', 5200);
+  geofenceBeep(!isEnter);
+  geofenceNotify(evt);
 }
 
 /// 3D-style navigation cursor shared by all vehicle markers: an arrow
@@ -1266,7 +1367,11 @@ function connectWS() {
       } else if (msg.type === 'event') {
         const evt = msg.data;
         addActivity(evt);
-        showToast(`[${evt.type.toUpperCase()}] ${evt.imei}: ${evt.message}`);
+        if (evt.type === 'geofence_enter' || evt.type === 'geofence_exit') {
+          handleGeofenceAlert(evt);
+        } else {
+          showToast(`[${evt.type.toUpperCase()}] ${evt.imei}: ${evt.message}`);
+        }
         stats.events_today = (stats.events_today || 0) + 1;
         renderStats();
         loadDevices(); // online/offline status may have changed
@@ -1278,6 +1383,11 @@ function connectWS() {
 
   ws.onerror = () => ws.close();
 }
+
+// Alert toggle (sound + browser notifications for geofence in/out).
+document.getElementById('alert-btn').addEventListener('click', toggleAlerts);
+updateAlertBtn();
+window.addEventListener('tp:lang', updateAlertBtn);
 
 // ---------------------------------------------------------------------------
 // Speeding heatmap (last 7 days, all devices)

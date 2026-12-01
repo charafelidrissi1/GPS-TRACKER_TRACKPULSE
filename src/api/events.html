@@ -90,7 +90,16 @@
     <select id="imei"><option value="" data-i18n="ev.all">All devices</option></select>
     <label data-i18n="ev.limit">Limit</label>
     <select id="limit"><option value="50">50</option><option value="100">100</option><option value="500">500</option></select>
+    <label data-i18n="ev.type">Type</label>
+    <select id="etype">
+      <option value="" data-i18n="ev.all_types">All types</option>
+      <option value="geofence">Geofence in/out</option>
+      <option value="overspeed">Overspeed</option>
+      <option value="idle">Idle</option>
+      <option value="online">Online/offline</option>
+    </select>
     <button id="load" data-i18n="ev.refresh">Refresh</button>
+    <button id="alert-btn" class="live-pill" type="button" title="Geofence sound alerts">🔔 <span id="alert-btn-text">Sound on</span></button>
     <button id="live-pill" class="live-pill on" type="button" data-i18n-title="cmn.live" title="Live"><span class="live-dot"></span><span id="live-text">Live</span></button>
   </div>
   <div class="table-wrap">
@@ -116,6 +125,49 @@ const emptyEl = document.getElementById('empty');
 const imeiSel = document.getElementById('imei');
 const limitSel = document.getElementById('limit');
 const loadBtn = document.getElementById('load');
+const etypeSel = document.getElementById('etype');
+const alertBtn = document.getElementById('alert-btn');
+const alertBtnText = document.getElementById('alert-btn-text');
+let soundOn = true;
+try { soundOn = localStorage.getItem('tp_events_sound') !== 'off'; } catch (_) {}
+function updateAlertBtn() {
+  alertBtnText.textContent = soundOn ? 'Sound on' : 'Sound off';
+  alertBtn.classList.toggle('on', soundOn);
+}
+function typeMatches(type) {
+  const f = etypeSel.value;
+  if (!f) return true;
+  const t = String(type || '').toLowerCase();
+  if (f === 'geofence') return t.includes('geofence');
+  if (f === 'overspeed') return t.includes('over') || t.includes('speeding');
+  if (f === 'idle') return t === 'idle' || t === 'idle_end';
+  if (f === 'online') return t === 'online' || t === 'offline';
+  return true;
+}
+function geofenceBeep(exit) {
+  if (!soundOn) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    geofenceBeep._ctx = geofenceBeep._ctx || new Ctx();
+    const ctx = geofenceBeep._ctx;
+    if (ctx.state === 'suspended') ctx.resume();
+    const notes = exit ? [392, 311] : [523, 784];
+    notes.forEach((fr, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = fr;
+      const t = ctx.currentTime + i * 0.16;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.16);
+    });
+  } catch (_) {}
+}
 const livePill = document.getElementById('live-pill');
 const liveText = document.getElementById('live-text');
 const deviceNames = {};
@@ -158,6 +210,8 @@ function connectLive() {
       const e = msg.data;
       const f = imeiSel.value;
       if (f && e.imei !== f) return;
+      if (!typeMatches(e.type)) return;
+      if (e.type === 'geofence_enter' || e.type === 'geofence_exit') geofenceBeep(e.type === 'geofence_exit');
       emptyEl.style.display = 'none';
       tbody.prepend(eventRow(e));
       const limit = parseInt(limitSel.value, 10) || 50;
@@ -243,6 +297,7 @@ async function loadEvents() {
     }
 
     for (const e of events) {
+      if (!typeMatches(e.type)) continue;
       tbody.appendChild(eventRow(e));
     }
   } catch (e) {
@@ -258,6 +313,13 @@ async function loadEvents() {
 
 loadBtn.addEventListener('click', loadEvents);
 imeiSel.addEventListener('change', loadEvents);
+etypeSel.addEventListener('change', loadEvents);
+alertBtn.addEventListener('click', () => {
+  soundOn = !soundOn;
+  try { localStorage.setItem('tp_events_sound', soundOn ? 'on' : 'off'); } catch (_) {}
+  updateAlertBtn();
+});
+updateAlertBtn();
 limitSel.addEventListener('change', loadEvents);
 window.addEventListener('tp:lang', () => {
   loadBtn.textContent = loadBtn.disabled ? TPLang.t('cmn.loading') : TPLang.t('ev.refresh');
