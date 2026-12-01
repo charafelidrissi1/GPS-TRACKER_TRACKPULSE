@@ -25,7 +25,9 @@ with an optional switch to **Google Maps** in Settings → Maps (see
   (`Space`, `←`/`→`).
 - **Trip history** — draw a device's route for any time range, click points
   for details.
-- **Geofences** — draw polygons and receive enter/exit events.
+- **Per-user geofences** — each user draws their own polygons and receives
+  enter/exit events for them (viewers see only zones they created, admins see
+  every zone with its owner).
 - **Events** — overspeed, idle / idle-end, geofence breaches,
   online/offline, persisted to SQLite and broadcast over WebSocket.
 - **Themes** — Light / Dark / Ocean / Auto (follows OS). Admin default in
@@ -141,9 +143,10 @@ Environment variables override the defaults:
 | GET | `/api/reports/heatmap?from=&to=&kind=&grid=` | Hotspots (`kind=speeding\|all`) |
 | GET | `/api/reports/daily?imei=X&from=&to=` | Per-day rollup |
 | GET | `/api/reports/fleet?from=&to=` | All-devices comparison |
-| GET | `/api/geofences` | List geofences |
-| POST | `/api/geofences` | Create (`{name, geojson}`) |
-| DELETE | `/api/geofences/{id}` | Delete geofence |
+| GET | `/api/geofences` | List own geofences (admin: all, with owner) |
+| POST | `/api/geofences` | Create owned geofence (`{name, geojson}`) |
+| PUT | `/api/geofences/{id}` | Rename/reshape own geofence (admin: any) |
+| DELETE | `/api/geofences/{id}` | Delete own geofence (admin: any) |
 | GET | `/api/events?imei=X&limit=N` | Event log |
 | GET | `/api/users` | List users (admin) |
 | POST | `/api/users` | Create user (admin) |
@@ -210,4 +213,4 @@ CHANGELOG.md      release history
   (SQLite); no restart needed except a page reload for maps/theme default.
 - Reporting rules + CSV examples: `docs/REPORTS.md`.
 - Maps: `docs/MAPS.md`.
-- Releases: `CHANGELOG.md`. Current version: `0.8.0` (`Cargo.toml`).
+- Releases: `CHANGELOG.md`. Current version: `0.9.0` (`Cargo.toml`).

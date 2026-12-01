@@ -2,6 +2,19 @@
 
 All notable changes are documented here. Dates are UTC.
 
+## [0.9.0] - 2026-12-01
+
+### Added
+
+- Per-user geofences: `geofences.user_id` ownership, viewers list/create/edit
+  only zones they created (`GET /api/geofences` is scoped, `POST` stamps the
+  owner, `PUT`/`DELETE /api/geofences/{id}` return 403 for other users'
+  zones). Admins see every zone with its owner `username` and may edit any.
+  Detection stays global (enter/exit still fires against all zones) and trip
+  place-names use the viewer's own zones. Legacy zones (NULL owner) stay
+  admin-visible. Web list shows the owner badge; Android `Geofence` gains
+  `user_id`/`username`. Deleting a user removes their zones.
+
 ## [0.8.0] - 2026-11-27
 
 ### Added

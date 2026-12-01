@@ -105,12 +105,20 @@ pub struct Stats {
     pub events_today: i64,
 }
 
-/// A geofence zone.
+/// A geofence zone. Each zone is owned by the user who created it
+/// (`user_id`); admins can see every zone, viewers only their own.
+/// `user_id` is `None` only for rows created before per-user ownership
+/// existed (legacy global zones, visible to admins).
+/// `username` is populated on reads (owner login, if still present).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Geofence {
     pub id: Option<i64>,
     pub name: String,
     pub geojson: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub created_at: String,
 }
 
@@ -389,8 +397,12 @@ impl SqliteStorage {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 geojson TEXT NOT NULL,
+                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+
+            CREATE INDEX IF NOT EXISTS idx_geofences_user
+                ON geofences (user_id);
 
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -449,6 +461,12 @@ impl SqliteStorage {
         ensure_column(conn, "positions", "gsm_signal", "INTEGER")?;
         ensure_column(conn, "positions", "ignition", "INTEGER")?;
         ensure_column(conn, "devices", "name", "TEXT")?;
+        // Per-user geofences: zones created before this column existed keep
+        // user_id NULL (legacy global zones, admin-visible only).
+        ensure_column(conn, "geofences", "user_id", "INTEGER")?;
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_geofences_user ON geofences (user_id);",
+        )?;
         // ESP32 CAN enrichment (hybrid: typed queryable columns + can_json).
         ensure_column(conn, "positions", "rpm", "INTEGER")?;
         ensure_column(conn, "positions", "coolant_c", "INTEGER")?;
@@ -957,6 +975,11 @@ impl SqliteStorage {
     pub fn delete_user(&self, id: i64) -> rusqlite::Result<()> {
         self.conn
             .execute("DELETE FROM sessions WHERE user_id = ?1", params![id])?;
+        // Owned geofences go with the account (covers pre-FK databases where
+        // the column was added via ensure_column without a FK clause).
+        let _ = self
+            .conn
+            .execute("DELETE FROM geofences WHERE user_id = ?1", params![id]);
         self.conn
             .execute("DELETE FROM users WHERE id = ?1", params![id])?;
         Ok(())
@@ -1303,31 +1326,43 @@ impl SqliteStorage {
     // Geofences
     // ------------------------------------------------------------------
 
+    fn row_to_geofence(row: &rusqlite::Row<'_>) -> rusqlite::Result<Geofence> {
+        Ok(Geofence {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            geojson: serde_json::from_str(&row.get::<_, String>(2)?)
+                .unwrap_or(serde_json::json!({})),
+            user_id: row.get(3)?,
+            username: row.get(4).unwrap_or(None),
+            created_at: row.get(5)?,
+        })
+    }
+
+    /// Create a geofence owned by `user_id`. Ownership never changes afterwards.
     pub fn create_geofence(
         &self,
         name: &str,
         geojson: &serde_json::Value,
+        user_id: i64,
     ) -> rusqlite::Result<i64> {
         self.conn.execute(
-            "INSERT INTO geofences (name, geojson) VALUES (?1, ?2)",
-            params![name, geojson.to_string()],
+            "INSERT INTO geofences (name, geojson, user_id) VALUES (?1, ?2, ?3)",
+            params![name, geojson.to_string(), user_id],
         )?;
         let id = self.conn.last_insert_rowid();
         Ok(id)
     }
 
+    /// Every geofence in the database (all owners + legacy NULL rows).
+    /// Used by the TCP detector and trip place-name enrichment so a device
+    /// position is tested against all zones regardless of who drew them.
     pub fn get_geofences(&self) -> rusqlite::Result<Vec<Geofence>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, name, geojson, created_at FROM geofences ORDER BY id DESC")?;
-        let rows = stmt.query_map([], |row| {
-            Ok(Geofence {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                geojson: serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or(serde_json::json!({})),
-                created_at: row.get(3)?,
-            })
-        })?;
+        let mut stmt = self.conn.prepare(
+            "SELECT g.id, g.name, g.geojson, g.user_id, u.username, g.created_at
+             FROM geofences g LEFT JOIN users u ON u.id = g.user_id
+             ORDER BY g.id DESC",
+        )?;
+        let rows = stmt.query_map([], Self::row_to_geofence)?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);
@@ -1335,23 +1370,101 @@ impl SqliteStorage {
         Ok(out)
     }
 
-    pub fn delete_geofence(&self, id: i64) -> rusqlite::Result<bool> {
-        let changes = self
+    /// A single geofence by id (with owner info), if it exists.
+    pub fn get_geofence(&self, id: i64) -> rusqlite::Result<Option<Geofence>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT g.id, g.name, g.geojson, g.user_id, u.username, g.created_at
+             FROM geofences g LEFT JOIN users u ON u.id = g.user_id
+             WHERE g.id = ?1",
+        )?;
+        stmt.query_row(params![id], Self::row_to_geofence).optional()
+    }
+
+    /// Geofences visible to a user: everything (with owner names) for admins,
+    /// only `user_id`-owned rows for everyone else. Legacy NULL rows are
+    /// admin-visible only.
+    pub fn get_geofences_for_user(
+        &self,
+        user_id: i64,
+        is_admin: bool,
+    ) -> rusqlite::Result<Vec<Geofence>> {
+        if is_admin {
+            return self.get_geofences();
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT g.id, g.name, g.geojson, g.user_id, u.username, g.created_at
+             FROM geofences g LEFT JOIN users u ON u.id = g.user_id
+             WHERE g.user_id = ?1 ORDER BY g.id DESC",
+        )?;
+        let rows = stmt.query_map(params![user_id], Self::row_to_geofence)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Whether `requesting_user_id` may modify the geofence: admins may touch
+    /// any row, owners only their own. Legacy NULL rows are admin-only.
+    pub fn geofence_editable(
+        &self,
+        id: i64,
+        requesting_user_id: i64,
+        is_admin: bool,
+    ) -> rusqlite::Result<Option<bool>> {
+        let owner: Option<Option<i64>> = self
             .conn
-            .execute("DELETE FROM geofences WHERE id = ?1", params![id])?;
+            .query_row(
+                "SELECT user_id FROM geofences WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(owner.map(|o| is_admin || o == Some(requesting_user_id)))
+    }
+
+    /// Delete a geofence, enforcing ownership (admins: any row, others: own
+    /// rows only). Returns false when the row does not exist or is not
+    /// editable by the requester.
+    pub fn delete_geofence(
+        &self,
+        id: i64,
+        requesting_user_id: i64,
+        is_admin: bool,
+    ) -> rusqlite::Result<bool> {
+        let changes = if is_admin {
+            self.conn
+                .execute("DELETE FROM geofences WHERE id = ?1", params![id])?
+        } else {
+            self.conn.execute(
+                "DELETE FROM geofences WHERE id = ?1 AND user_id = ?2",
+                params![id, requesting_user_id],
+            )?
+        };
         Ok(changes > 0)
     }
 
+    /// Rename / reshape a geofence, enforcing ownership like
+    /// [`Self::delete_geofence`]. Ownership never changes.
     pub fn update_geofence(
         &self,
         id: i64,
         name: &str,
         geojson: &serde_json::Value,
+        requesting_user_id: i64,
+        is_admin: bool,
     ) -> rusqlite::Result<bool> {
-        let changes = self.conn.execute(
-            "UPDATE geofences SET name = ?1, geojson = ?2 WHERE id = ?3",
-            params![name, geojson.to_string(), id],
-        )?;
+        let changes = if is_admin {
+            self.conn.execute(
+                "UPDATE geofences SET name = ?1, geojson = ?2 WHERE id = ?3",
+                params![name, geojson.to_string(), id],
+            )?
+        } else {
+            self.conn.execute(
+                "UPDATE geofences SET name = ?1, geojson = ?2 WHERE id = ?3 AND user_id = ?4",
+                params![name, geojson.to_string(), id, requesting_user_id],
+            )?
+        };
         Ok(changes > 0)
     }
 
@@ -1710,6 +1823,7 @@ mod tests {
     #[test]
     fn geofence_crud() {
         let storage = SqliteStorage::open(":memory:").unwrap();
+        let owner = storage.create_user("owner", "h", "viewer").unwrap();
         let geojson = serde_json::json!({
             "type": "Feature",
             "geometry": {
@@ -1717,11 +1831,12 @@ mod tests {
                 "coordinates": [[[13.4, 52.5], [13.41, 52.5], [13.41, 52.51], [13.4, 52.51], [13.4, 52.5]]]
             }
         });
-        let id = storage.create_geofence("Zone A", &geojson).unwrap();
+        let id = storage.create_geofence("Zone A", &geojson, owner).unwrap();
         let geofences = storage.get_geofences().unwrap();
         assert_eq!(geofences.len(), 1);
         assert_eq!(geofences[0].id, Some(id));
         assert_eq!(geofences[0].name, "Zone A");
+        assert_eq!(geofences[0].user_id, Some(owner));
 
         let geojson2 = serde_json::json!({
             "type": "Feature",
@@ -1730,12 +1845,54 @@ mod tests {
                 "coordinates": [[[13.5, 52.5], [13.51, 52.5], [13.51, 52.51], [13.5, 52.51], [13.5, 52.5]]]
             }
         });
-        assert!(storage.update_geofence(id, "Zone B", &geojson2).unwrap());
+        assert!(storage.update_geofence(id, "Zone B", &geojson2, owner, false).unwrap());
         let updated = storage.get_geofences().unwrap();
         assert_eq!(updated[0].name, "Zone B");
 
-        assert!(storage.delete_geofence(id).unwrap());
+        assert!(storage.delete_geofence(id, owner, false).unwrap());
         assert_eq!(storage.get_geofences().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn geofences_are_per_user() {
+        let storage = SqliteStorage::open(":memory:").unwrap();
+        let alice = storage.create_user("alice", "h", "viewer").unwrap();
+        let bob = storage.create_user("bob", "h", "viewer").unwrap();
+        let admin = storage.create_user("root", "h", "admin").unwrap();
+        let geojson = serde_json::json!({
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[13.4, 52.5], [13.41, 52.5], [13.41, 52.51], [13.4, 52.51], [13.4, 52.5]]]
+            }
+        });
+        let id_a = storage.create_geofence("Alice zone", &geojson, alice).unwrap();
+        let id_b = storage.create_geofence("Bob zone", &geojson, bob).unwrap();
+
+        // Visibility: each viewer sees only their own, admins see everything.
+        assert_eq!(storage.get_geofences_for_user(alice, false).unwrap().len(), 1);
+        assert_eq!(storage.get_geofences_for_user(alice, false).unwrap()[0].id, Some(id_a));
+        assert_eq!(storage.get_geofences_for_user(bob, false).unwrap().len(), 1);
+        assert_eq!(storage.get_geofences_for_user(bob, false).unwrap()[0].id, Some(id_b));
+        assert_eq!(storage.get_geofences_for_user(admin, true).unwrap().len(), 2);
+        // Detector still sees all zones regardless of owner.
+        assert_eq!(storage.get_geofences().unwrap().len(), 2);
+
+        // Ownership enforcement: Bob cannot touch Alice's zone.
+        assert_eq!(storage.geofence_editable(id_a, bob, false).unwrap(), Some(false));
+        assert_eq!(storage.geofence_editable(id_a, alice, false).unwrap(), Some(true));
+        assert_eq!(storage.geofence_editable(id_a, admin, true).unwrap(), Some(true));
+        assert_eq!(storage.geofence_editable(99999, alice, false).unwrap(), None);
+        assert!(!storage.update_geofence(id_a, "Hijacked", &geojson, bob, false).unwrap());
+        assert!(!storage.delete_geofence(id_a, bob, false).unwrap());
+        // Owner and admins can.
+        assert!(storage.update_geofence(id_a, "Alice v2", &geojson, alice, false).unwrap());
+        assert!(storage.delete_geofence(id_b, admin, true).unwrap());
+        assert_eq!(storage.get_geofences_for_user(bob, false).unwrap().len(), 0);
+
+        // Deleting a user removes their zones.
+        storage.delete_user(alice).unwrap();
+        assert!(storage.get_geofences().unwrap().is_empty());
     }
 
     #[test]

@@ -194,7 +194,9 @@ pub async fn trips(
     let pts = load_positions(&state, &imei, q.from, q.to, limit);
     let geofences = {
         let storage = state.storage.lock().unwrap();
-        storage.get_geofences().unwrap_or_default()
+        storage
+            .get_geofences_for_user(user.id, user.is_admin())
+            .unwrap_or_default()
     };
     let place_name = |lat: f64, lon: f64| -> Option<String> {
         geofences

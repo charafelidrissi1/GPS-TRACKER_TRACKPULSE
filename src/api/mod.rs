@@ -20,10 +20,10 @@
 //!   GET  /api/reports/speeding — continuous overspeed segments
 //!   GET  /api/reports/idle — engine-on stationary periods
 //!   GET  /api/reports/heatmap — grid-clustered speeding/all hotspots
-//!   GET  /api/geofences             — list geofences (JSON)
-//!   POST /api/geofences             — create geofence {name, geojson} (JSON)
-//!   DELETE /api/geofences/{id}      — delete geofence
-//!   PUT  /api/geofences/{id}        — update geofence {name, geojson} (JSON)
+//!   GET  /api/geofences             — list own geofences (admin: all + owner) (JSON)
+//!   POST /api/geofences             — create owned geofence {name, geojson} (JSON)
+//!   DELETE /api/geofences/{id}      — delete own geofence (admin: any)
+//!   PUT  /api/geofences/{id}        — update own geofence {name, geojson} (admin: any)
 //!   GET  /api/events?imei=X&limit=N — event log (JSON)
 //!
 //! Admin endpoints:
@@ -413,40 +413,84 @@ async fn get_can_history(
     Json(CanHistoryResponse { snapshots }).into_response()
 }
 
-async fn list_geofences(State(state): State<AppState>) -> Json<GeofenceList> {
+async fn list_geofences(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<GeofenceList> {
     let storage = state.storage.lock().unwrap();
-    let geofences = storage.get_geofences().unwrap_or_default();
+    let geofences = storage
+        .get_geofences_for_user(user.id, user.is_admin())
+        .unwrap_or_default();
     Json(GeofenceList { geofences })
 }
 
 async fn create_geofence(
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
     axum::extract::Json(payload): axum::extract::Json<CreateGeofence>,
-) -> Json<OkResponse> {
+) -> Response {
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Zone name is required" })),
+        )
+            .into_response();
+    }
     let storage = state.storage.lock().unwrap();
-    let _ = storage.create_geofence(&payload.name, &payload.geojson);
-    Json(OkResponse { ok: true })
+    match storage.create_geofence(name, &payload.geojson, user.id) {
+        Ok(_) => Json(OkResponse { ok: true }).into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "Could not save geofence" })),
+        )
+            .into_response(),
+    }
 }
 
 async fn delete_geofence(
     Path(id): Path<i64>,
     State(state): State<AppState>,
-) -> Json<OkResponse> {
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let storage = state.storage.lock().unwrap();
-    let ok = storage.delete_geofence(id).unwrap_or(false);
-    Json(OkResponse { ok })
+    // Distinguish "not yours" (403) from "missing" (ok:false) so the UI can
+    // explain why a delete was refused.
+    match storage.geofence_editable(id, user.id, user.is_admin()) {
+        Ok(Some(false)) => return forbidden("no access to this geofence"),
+        Ok(None) => return Json(OkResponse { ok: false }).into_response(),
+        _ => {}
+    }
+    let ok = storage
+        .delete_geofence(id, user.id, user.is_admin())
+        .unwrap_or(false);
+    Json(OkResponse { ok }).into_response()
 }
 
 async fn update_geofence(
     Path(id): Path<i64>,
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
     axum::extract::Json(payload): axum::extract::Json<CreateGeofence>,
-) -> Json<OkResponse> {
+) -> Response {
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Zone name is required" })),
+        )
+            .into_response();
+    }
     let storage = state.storage.lock().unwrap();
+    match storage.geofence_editable(id, user.id, user.is_admin()) {
+        Ok(Some(false)) => return forbidden("no access to this geofence"),
+        Ok(None) => return Json(OkResponse { ok: false }).into_response(),
+        _ => {}
+    }
     let ok = storage
-        .update_geofence(id, &payload.name, &payload.geojson)
+        .update_geofence(id, name, &payload.geojson, user.id, user.is_admin())
         .unwrap_or(false);
-    Json(OkResponse { ok })
+    Json(OkResponse { ok }).into_response()
 }
 
 async fn list_events(

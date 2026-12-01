@@ -76,6 +76,8 @@ data class Geofence(
     val id: Long? = null,
     val name: String = "",
     val geojson: JsonElement? = null,
+    val user_id: Long? = null,
+    val username: String? = null,
     val created_at: String = ""
 )
 

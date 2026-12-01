@@ -346,7 +346,10 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
                             Column(Modifier.weight(1f)) {
                                 Text(z.name, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "${geofenceRing(z).size} points • ${z.created_at}",
+                                    buildString {
+                                        append("${geofenceRing(z).size} points • ${z.created_at}")
+                                        z.username?.takeIf { it.isNotBlank() }?.let { append(" • $it") }
+                                    },
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
