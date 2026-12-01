@@ -94,6 +94,7 @@ Environment variables override the defaults:
 | `GPS_TRACKER_DB` | `gps-tracker.db` | SQLite database path |
 | `GPS_TRACKER_HTTP_ADDR` | `0.0.0.0:8080` | HTTP + WebSocket bind address |
 | `GPS_TRACKER_TCP_ADDR` | `0.0.0.0:8082` | Teltonika TCP bind address |
+| `GPS_TRACKER_TRAKZEE` | _(unset)_ | Set to `1` to enable the Trakzee app compatibility shim (`POST /mobileservice`, see `docs/TRAKZEE.md`) |
 
 ## Authentication
 
