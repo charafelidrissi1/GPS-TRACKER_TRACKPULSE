@@ -57,8 +57,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let can_cache = can_mqtt::CanCache::new();
     if can_mqtt::mqtt_url().is_some() {
         let cache = can_cache.clone();
+        let storage_for_can = Arc::clone(&storage);
         tokio::spawn(async move {
-            can_mqtt::run(cache).await;
+            can_mqtt::run(cache, storage_for_can).await;
         });
         println!(
             "CAN bridge   : MQTT {} map {} max_age {}ms",

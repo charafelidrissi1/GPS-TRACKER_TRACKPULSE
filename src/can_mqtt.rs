@@ -407,12 +407,15 @@ pub fn decode_json(payload: &[u8], arrival_ms: u64) -> Result<CanSnapshot, &'sta
 
 /// Route one MQTT publish to the cache. Returns `true` when stored.
 /// A topic may fan out to several IMEIs (two trackers, one ESP32).
+/// When `storage` is present the snapshot is also archived standalone
+/// (no GPS fix required) for the Reports status history.
 pub fn handle_publish(
     cache: &CanCache,
     topic_map: &HashMap<String, Vec<String>>,
     topic: &str,
     payload: &[u8],
     arrival_ms: u64,
+    storage: Option<&crate::storage::SqliteStorage>,
 ) -> bool {
     let imeis = match topic_map.get(topic) {
         Some(list) if !list.is_empty() => list.clone(),
@@ -451,13 +454,18 @@ pub fn handle_publish(
             }
         }
         cache.insert(imei.clone(), snap.clone());
+        if let Some(storage) = storage {
+            if let Err(e) = storage.insert_can_snapshot(imei, &snap) {
+                eprintln!("[can_mqtt] snapshot archive failed ({}): {}", imei, e);
+            }
+        }
     }
     true
 }
 
 /// Long-running subscriber. Never panics; reconnects with backoff.
 /// Returns only on unrecoverable config error (empty map).
-pub async fn run(cache: CanCache) {
+pub async fn run(cache: CanCache, storage: std::sync::Arc<std::sync::Mutex<crate::storage::SqliteStorage>>) {
     use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
     let url = match mqtt_url() {
         Some(u) => u,
@@ -512,7 +520,10 @@ pub async fn run(cache: CanCache) {
         loop {
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::Publish(p))) => {
-                    handle_publish(&cache, &topic_map, &p.topic, &p.payload, now_ms());
+                    let now = now_ms();
+                    let storage = storage.lock().ok();
+                    let storage_ref = storage.as_deref();
+                    handle_publish(&cache, &topic_map, &p.topic, &p.payload, now, storage_ref);
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -666,7 +677,7 @@ mod tests {
     fn unmapped_topic_ignored() {
         let cache = CanCache::new();
         let map = parse_can_map_str("a/b=111");
-        assert!(!handle_publish(&cache, &map, "other/topic", &build_test_frame(), 0));
+        assert!(!handle_publish(&cache, &map, "other/topic", &build_test_frame(), 0, None));
         assert_eq!(cache.len(), 0);
     }
 
@@ -674,16 +685,23 @@ mod tests {
     fn mapped_topic_stored() {
         let cache = CanCache::new();
         let map = parse_can_map_str("renault/express/telemetry=867857031213783");
+        let storage = crate::storage::SqliteStorage::open(":memory:").unwrap();
         assert!(handle_publish(
             &cache,
             &map,
             "renault/express/telemetry",
             &build_test_frame(),
-            5000
+            5000,
+            Some(&storage)
         ));
         let (snap, age) = cache.lookup_fresh("867857031213783", 6000, 5000).unwrap();
         assert_eq!(age, 1000);
         assert_eq!(snap.rpm, Some(1980));
+        let hist = storage
+            .get_can_history("867857031213783", None, None, 10)
+            .unwrap();
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].seq, snap.seq);
     }
 
     #[test]
@@ -692,15 +710,31 @@ mod tests {
         let map = parse_can_map_str(
             "renault/express/telemetry=867857031213783,renault/express/telemetry=350317170767788",
         );
+        let storage = crate::storage::SqliteStorage::open(":memory:").unwrap();
         assert!(handle_publish(
             &cache,
             &map,
             "renault/express/telemetry",
             &build_test_frame(),
-            5000
+            5000,
+            Some(&storage)
         ));
         assert!(cache.lookup_fresh("867857031213783", 6000, 5000).is_some());
         assert!(cache.lookup_fresh("350317170767788", 6000, 5000).is_some());
+        assert_eq!(
+            storage
+                .get_can_history("867857031213783", None, None, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            storage
+                .get_can_history("350317170767788", None, None, 10)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

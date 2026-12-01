@@ -62,9 +62,13 @@
   .pill.stopped { background: #f1f5f9; color: #64748b; } .pill.slow { background: #dbeafe; color: #1d4ed8; }
   .pill.moderate { background: #dcfce7; color: #15803d; } .pill.fast { background: #fef3c7; color: #b45309; } .pill.overspeed { background: #fee2e2; color: #b91c1c; }
   .num { font-variant-numeric: tabular-nums; } .muted { color: #94a3b8; }
+  td.addr-cell { white-space: normal; min-width: 220px; max-width: 360px; line-height: 1.45; }
   .empty { padding: 48px 16px; text-align: center; color: var(--muted); font-size: 0.9rem; }
   .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
   .toolbar .spacer { flex: 1; }
+  .live-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 0.72rem; font-weight: 700; padding: 0.5rem 0.8rem; border-radius: 999px; border: 1px solid var(--border); background: #fff; color: var(--muted); cursor: pointer; }
+  .live-pill.on { background: rgba(16,185,129,0.12); color: #047857; border-color: rgba(16,185,129,0.35); }
+  .live-pill .live-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   #heatmap-map { height: 420px; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; margin-bottom: 10px; display: none; }
   .legend { display: flex; gap: 10px; align-items: center; font-size: 0.72rem; color: var(--muted); margin-bottom: 10px; flex-wrap: wrap; }
   .legend .sw { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
@@ -147,6 +151,7 @@
     <button class="tab" data-tab="heatmap" data-i18n="rep.tab_heat">Heatmap</button>
     <button class="tab" data-tab="daily" data-i18n="rep.tab_daily">Daily</button>
     <button class="tab" data-tab="fleet" data-i18n="rep.tab_fleet">Fleet</button>
+    <button class="tab" data-tab="status" data-i18n="rep.tab_status">Status</button>
     <button class="tab" data-tab="gps" data-i18n="rep.tab_gps">GPS Data</button>
     <button class="tab" data-tab="can" data-i18n="rep.tab_can">CAN / Engine</button>
   </div>
@@ -160,6 +165,7 @@
       <span id="heat-note"></span>
     </div>
     <div class="spacer"></div>
+    <button class="live-pill on" id="live-pill" type="button" data-i18n-title="cmn.live" title="Live"><span class="live-dot"></span><span id="live-text">Live</span></button>
     <button class="btn secondary" id="export" data-i18n="rep.export">Export this tab (CSV)</button>
   </div>
 
@@ -184,7 +190,7 @@ const emptyEl = document.getElementById('empty');
 const countNote = document.getElementById('count-note');
 const tabTitle = document.getElementById('tab-title');
 let activeTab = 'trips';
-let cache = { summary: null, trips: [], stops: [], speeding: [], idle: [], heatmap: [], daily: [], fleet: [], gps: [], can: null };
+let cache = { summary: null, trips: [], stops: [], speeding: [], idle: [], heatmap: [], daily: [], fleet: [], gps: [], can: null, canhist: [], devices: [] };
 let heatMeta = { kind: 'speeding', points_scanned: 0 };
 let deviceNames = {};
 let heatMap = null;
@@ -218,7 +224,7 @@ function rangeMs(){
 }
 function devLabel(imei){ return deviceNames[imei] ? deviceNames[imei]+' — '+imei : imei; }
 
-const VALID_TABS = ['trips','stops','speeding','idle','heatmap','daily','fleet','gps','can'];
+const VALID_TABS = ['trips','stops','speeding','idle','heatmap','daily','fleet','status','gps','can'];
 function setTab(name, push) {
   if (!VALID_TABS.includes(name)) return;
   activeTab = name;
@@ -286,6 +292,7 @@ function initOsmHeatMap(){
 async function loadDevices(){
   const res = await fetch(`${API_BASE}/api/devices`);
   const data = await res.json();
+  cache.devices = data.devices||[];
   imeiSel.innerHTML='';
   for(const d of (data.devices||[])){
     deviceNames[d.imei]=d.name||'';
@@ -316,7 +323,7 @@ async function loadAll(){
     const base = `from=${f}&to=${t}&limit=${limit}`;
     const get = async (url)=>{ const r=await fetch(url); return r.json(); };
     if(imei){
-      const [sum, tr, st, sp, id, hm, da, gps, can] = await Promise.all([
+      const [sum, tr, st, sp, id, hm, da, gps, can, ch] = await Promise.all([
         get(`${API_BASE}/api/reports/summary?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/reports/trips?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/reports/stops?imei=${encodeURIComponent(imei)}&${base}`),
@@ -326,16 +333,17 @@ async function loadAll(){
         get(`${API_BASE}/api/reports/daily?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/tracks?imei=${encodeURIComponent(imei)}&${base}`),
         get(`${API_BASE}/api/reports/can?imei=${encodeURIComponent(imei)}&${base}`),
+        get(`${API_BASE}/api/can/history?imei=${encodeURIComponent(imei)}&from=${f}&to=${t}&limit=5000`),
       ]);
       cache.summary=sum; cache.trips=tr.trips||[]; cache.stops=st.stops||[];
       cache.speeding=sp.segments||[]; cache.idle=id.idle||[];
       cache.heatmap=hm.cells||[]; heatMeta={kind:hm.kind||'speeding',points_scanned:hm.points_scanned||0};
       cache.daily=da.daily||[]; cache.gps=(gps.positions||[]).slice().reverse();
-      cache.can=can&&can.coverage?can:null;
+      cache.can=can&&can.coverage?can:null; cache.canhist=(ch&&ch.snapshots)||[];
     } else {
       const hm = await get(`${API_BASE}/api/reports/heatmap?${base}&kind=speeding`);
       cache.heatmap=hm.cells||[]; heatMeta={kind:hm.kind||'speeding',points_scanned:hm.points_scanned||0};
-      cache.summary=null; cache.trips=[]; cache.stops=[]; cache.speeding=[]; cache.idle=[]; cache.daily=[]; cache.gps=[]; cache.can=null;
+      cache.summary=null; cache.trips=[]; cache.stops=[]; cache.speeding=[]; cache.idle=[]; cache.daily=[]; cache.gps=[]; cache.can=null; cache.canhist=[];
       activeTab='fleet';
       document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='fleet'));
     }
@@ -345,6 +353,79 @@ async function loadAll(){
     countNote.textContent = imei ? `${devLabel(imei)} · ${fromInput.value} → ${toInput.value}` : `Fleet · ${fromInput.value} → ${toInput.value}`;
   }catch(e){ console.error(e); }
   finally{ loadBtn.textContent=TPLang.t('rep.generate'); loadBtn.disabled=false; }
+}
+
+// ---------------------------------------------------------------------------
+// Status tab: last stored fix per device — no date range, no live GPS wait.
+// Address resolves client-side (cached) from the stored coordinates.
+// ---------------------------------------------------------------------------
+function stDoors(p){
+  const d=p.can&&p.can.doors; if(!d) return null;
+  const o=[];
+  if(d.drv)o.push(T('map.d_drv')); if(d.pas)o.push(T('map.d_pas'));
+  if(d.slider)o.push(T('map.d_sld')); if(d.rear)o.push(T('map.d_rear'));
+  return o.length?o.join('/'):T('map.doors_shut');
+}
+function stLights(p){
+  const c=p.can; if(!c) return null;
+  const t=[];
+  if(c.hazard)t.push(T('map.li_haz'));
+  else{ if(c.turn_left)t.push('L'); if(c.turn_right)t.push('R'); }
+  if(c.high_beam)t.push(T('map.li_high'));
+  else if(c.low_beam)t.push(T('map.li_low'));
+  if(c.fog_rear)t.push(T('map.li_fog'));
+  if(c.eco_mode)t.push('ECO');
+  return t.length?t.join(' '):T('map.li_off');
+}
+
+const stAddrMem={};
+function stAddrKey(lat,lon){ return Number(lat).toFixed(4)+','+Number(lon).toFixed(4); }
+function stAddrGet(k){
+  if(stAddrMem[k]) return stAddrMem[k];
+  try{ const s=JSON.parse(localStorage.getItem('tp_addr_cache')||'{}'); return s[k]||null; }catch(_){ return null; }
+}
+function stAddrSet(k,v){
+  stAddrMem[k]=v;
+  try{
+    const s=JSON.parse(localStorage.getItem('tp_addr_cache')||'{}');
+    s[k]=v;
+    const ks=Object.keys(s);
+    if(ks.length>300) ks.slice(0,ks.length-300).forEach(x=>delete s[x]);
+    localStorage.setItem('tp_addr_cache',JSON.stringify(s));
+  }catch(_){}
+}
+const stAddrQ=[]; let stAddrBusy=false, stAddrLast=0;
+function fillHistAddr(n,lat,lon){
+  const elId='st-hist-addr-'+n;
+  const el=document.getElementById(elId);
+  if(!el) return;
+  const coords=`${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}`;
+  const k=stAddrKey(lat,lon);
+  const hit=stAddrGet(k);
+  if(hit){ el.textContent=hit; el.title=hit; return; }
+  el.textContent=coords; el.title=coords;
+  stAddrQ.push({elId,lat,lon,k});
+  stAddrPump();
+}
+async function stAddrPump(){
+  if(stAddrBusy) return;
+  stAddrBusy=true;
+  while(stAddrQ.length){
+    const {elId,lat,lon,k}=stAddrQ.shift();
+    const hit=stAddrGet(k);
+    if(hit){ const el=document.getElementById(elId); if(el){ el.textContent=hit; el.title=hit; } continue; }
+    const wait=1100-(Date.now()-stAddrLast);
+    if(wait>0) await new Promise(r=>setTimeout(r,wait));
+    try{
+      const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=16`);
+      const d=await r.json();
+      const label=(d&&d.display_name)?d.display_name:`${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}`;
+      stAddrSet(k,label); stAddrLast=Date.now();
+      const el=document.getElementById(elId);
+      if(el){ el.textContent=label; el.title=label; }
+    }catch(_){ /* coords stay */ }
+  }
+  stAddrBusy=false;
 }
 
 function renderSummary(){
@@ -387,6 +468,20 @@ function renderSummary(){
     ? `${(s.batt_min_mv/1000).toFixed(1)} V → ${(s.batt_max_mv/1000).toFixed(1)} V` : '—';
 }
 
+// Merged status timeline: GPS fixes + standalone ESP32 snapshots, newest
+// first, capped. CAN-only rows need no GPS fix at all.
+function statusRows(){
+  const hpts=cache.gps||[], hcan=cache.canhist||[];
+  const rows=[]; let gi=0, ci=0; const MAXH=150;
+  while(rows.length<MAXH && (gi<hpts.length||ci<hcan.length)){
+    const g=gi<hpts.length?hpts[gi]:null;
+    const c=ci<hcan.length?hcan[ci]:null;
+    if(c&&(!g||c.arrival_ms>=g.timestamp_ms)){ rows.push({kind:'can',s:c}); ci++; }
+    else if(g){ rows.push({kind:'gps',p:g}); gi++; }
+  }
+  return {rows,totalGps:hpts.length,totalCan:hcan.length};
+}
+
 function renderTab(){
   tbody.innerHTML='';
   const heatMapEl = document.getElementById('heatmap-map');
@@ -394,7 +489,7 @@ function renderTab(){
   const showHeat = activeTab==='heatmap';
   heatMapEl.style.display = showHeat ? 'block' : 'none';
   heatLegend.style.display = showHeat ? 'flex' : 'none';
-  const titles={trips:TPLang.t('rep.tab_trips'),stops:TPLang.t('rep.tab_stops_l'),speeding:TPLang.t('rep.tab_speeding_l'),idle:TPLang.t('rep.tab_idle_l'),heatmap:TPLang.t('rep.tab_heat_l'),daily:TPLang.t('rep.tab_daily_l'),fleet:TPLang.t('rep.tab_fleet_l'),gps:TPLang.t('rep.tab_gps'),can:TPLang.t('rep.tab_can')};
+  const titles={trips:TPLang.t('rep.tab_trips'),stops:TPLang.t('rep.tab_stops_l'),speeding:TPLang.t('rep.tab_speeding_l'),idle:TPLang.t('rep.tab_idle_l'),heatmap:TPLang.t('rep.tab_heat_l'),daily:TPLang.t('rep.tab_daily_l'),fleet:TPLang.t('rep.tab_fleet_l'),status:TPLang.t('rep.tab_status_l'),gps:TPLang.t('rep.tab_gps'),can:TPLang.t('rep.tab_can')};
   tabTitle.textContent=titles[activeTab]||activeTab;
   if(activeTab==='trips'){
     thead.innerHTML=`<tr><th>${T('rep.col_no')}</th><th>${T('rep.col_start')}</th><th>${T('rep.col_end')}</th><th>${T('rep.col_dur')}</th><th>${T('rep.col_dist')}</th><th>${T('rep.col_avg')}</th><th>${T('rep.col_max')}</th><th>${T('rep.col_fromto')}</th><th>${T('rep.col_estfuel')}</th><th>${T('rep.col_avgrpm')}</th><th>${T('rep.col_maxclt')}</th><th>${T('rep.col_points')}</th><th>${T('rep.col_replay')}</th></tr>`;
@@ -489,6 +584,62 @@ function renderTab(){
       tr.innerHTML=`<td class="num"><b>${t.trip_no}</b></td><td>${fmtTime(t.start_ms)}</td><td>${fmtTime(t.end_ms)}</td><td class="num">${t.est_fuel_l!=null?Number(t.est_fuel_l).toFixed(2)+' L':'<span class="muted">—</span>'}</td><td class="num">${t.avg_rpm!=null?Math.round(t.avg_rpm).toLocaleString(dateLoc()):'<span class="muted">—</span>'}</td><td class="num">${t.max_rpm!=null?Number(t.max_rpm).toLocaleString(dateLoc()):'<span class="muted">—</span>'}</td><td class="num">${t.max_coolant_c!=null?t.max_coolant_c+' °C':'<span class="muted">—</span>'}</td><td class="num">${t.max_rail_bar!=null?t.max_rail_bar+' bar':'<span class="muted">—</span>'}</td><td class="num">${t.eco_pct!=null?Number(t.eco_pct).toFixed(1)+'%':'<span class="muted">—</span>'}</td><td class="num">${t.hard_brakes||0}</td>`;
       tbody.appendChild(tr);
     });
+  } else if(activeTab==='status'){
+    thead.innerHTML=`<tr><th>${T('rep.col_source')}</th><th>${T('rep.col_ts')}</th><th>${T('map.addr')}</th><th>${T('map.speed')}</th><th>${T('map.ign')}</th><th>${T('map.power')}</th><th>${T('map.odo')}</th><th>${T('map.fuel')}</th><th>${T('map.rpm')}</th><th>${T('map.clt')}</th><th>${T('map.tps')}</th><th>${T('map.hb')}</th><th>${T('map.brk')}</th><th>${T('map.doors')}</th><th>${T('map.lights')}</th></tr>`;
+    const imeiH=imeiSel.value;
+    if(!imeiH){ showEmpty(T('rep.err_nodevice')); return; }
+    if(!(cache.gps||[]).length && !(cache.canhist||[]).length){ showEmpty(T('rep.empty_status')); return; }
+    hideEmpty();
+    // Merged timeline, newest first: GPS fixes + standalone ESP32 snapshots.
+    // CAN rows need no GPS fix at all. Capped so the table stays usable.
+    const {rows:stRows,totalGps:stTotG,totalCan:stTotC}=statusRows();
+    let hown=0;
+    for(const r of stRows){
+      hown++;
+      const tr=document.createElement('tr');
+      if(r.kind==='gps'){
+        const p=r.p;
+      const fuelCan=(p.can&&p.can.fuel_can_raw!==undefined&&p.can.fuel_can_raw!==null)?p.can.fuel_can_raw:null;
+      const fuel=p.fuel_level!=null?Number(p.fuel_level).toFixed(2)+' L':(fuelCan!==null?String(fuelCan):null);
+      const vb=(p.vehicle_battery_mv!==undefined&&p.vehicle_battery_mv!==null)?p.vehicle_battery_mv:p.device_battery_mv;
+      const odo=p.odometer_m!=null?(p.odometer_m/1000).toFixed(1)+' km':(p.odo_can_km!=null?Number(p.odo_can_km).toFixed(1)+' km':null);
+      tr.innerHTML=`<td><span class="badge gps">GPS</span></td><td>${fmtTime(p.timestamp_ms)}</td>`+
+        `<td class="addr-cell"><span id="st-hist-addr-${hown}">${Number(p.latitude).toFixed(5)}, ${Number(p.longitude).toFixed(5)}</span></td>`+
+        `<td class="num"><b>${p.speed}</b> ${speedPill(p.speed)}</td>`+
+        `<td>${p.ignition===1?'ON':p.ignition===0?'OFF':'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${vb!=null?(vb/1000).toFixed(2)+' V':'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${odo!=null?odo:'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${fuel!=null?fuel:'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${p.rpm!=null?p.rpm+' rpm':'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${p.coolant_c!=null?p.coolant_c+' °C':'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${p.tps_pct!=null?p.tps_pct+'%':'<span class="muted">—</span>'}</td>`+
+        `<td>${p.handbrake===1?'ON':p.handbrake===0?'OFF':'<span class="muted">—</span>'}</td>`+
+        `<td>${p.footbrake===1?'ON':p.footbrake===0?'OFF':'<span class="muted">—</span>'}</td>`+
+        `<td>${esc(stDoors(p)||'—')}</td>`+
+        `<td>${esc(stLights(p)||'—')}</td>`;
+      tbody.appendChild(tr);
+      if(r.kind==='gps') fillHistAddr(hown,r.p.latitude,r.p.longitude);
+      } else {
+        const s=r.s;
+        tr.innerHTML=`<td><span class="badge good" title="${esc(T('rep.status_hint'))}">CAN</span></td>`+
+        `<td>${fmtTime(s.arrival_ms)}</td>`+
+        `<td class="addr-cell"><span class="muted">—</span></td>`+
+        `<td class="num">${Number(s.spd_can).toFixed(1)}</td>`+
+        `<td><span class="muted">—</span></td>`+
+        `<td class="num">${(s.batt_mv/1000).toFixed(2)} V</td>`+
+        `<td class="num">${Number(s.odo_can_km).toFixed(1)} km</td>`+
+        `<td class="num">${s.fuel_can_raw}</td>`+
+        `<td class="num">${s.rpm!=null?s.rpm+' rpm':'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${s.coolant_c} °C</td>`+
+        `<td class="num">${s.tps_pct}%</td>`+
+        `<td>${s.handbrake?'ON':'OFF'}</td>`+
+        `<td>${s.footbrake?'ON':'OFF'}</td>`+
+        `<td>${esc(stDoors({can:s})||'—')}</td>`+
+        `<td>${esc(stLights({can:s})||'—')}</td>`;
+        tbody.appendChild(tr);
+      }
+    }
+    if(stTotG+stTotC>hown){ const tr=document.createElement('tr'); tr.innerHTML=`<td colspan="15" class="muted" style="text-align:center">${hown} / ${stTotG+stTotC} — ${T('rep.status_hint')}</td>`; tbody.appendChild(tr); }
   } else {
     thead.innerHTML=`<tr><th>${T('rep.col_ts')}</th><th>${T('rep.col_event')}</th><th>${T('rep.col_loc')}</th><th>${T('rep.col_speed')}</th><th>${T('rep.col_heading')}</th><th>${T('rep.col_alt')}</th><th>${T('rep.col_odo')}</th><th>${T('rep.col_fuel')}</th><th>${T('rep.col_signal')}</th></tr>`;
     if(!cache.gps.length){ showEmpty(T('rep.empty_gps')); return; }
@@ -565,10 +716,77 @@ document.getElementById('export').onclick = ()=>{
   else if(activeTab==='fleet') url=`${API_BASE}/api/reports/fleet?${base}`;
   else if(activeTab==='gps') url=`${API_BASE}/api/tracks?imei=${encodeURIComponent(imei)}&${base}`;
   else if(activeTab==='can') url=`${API_BASE}/api/reports/can?imei=${encodeURIComponent(imei)}&${base}`;
+  else if(activeTab==='status'){ downloadStatusCsv(); return; }
   else url=`${API_BASE}/api/reports/summary?imei=${encodeURIComponent(imei)}&${base}`;
-  if((activeTab!=='fleet' && activeTab!=='heatmap') && !imei){ alert(TPLang.t('rep.err_nodevice')); return; }
+  if((activeTab!=='fleet' && activeTab!=='heatmap' && activeTab!=='status') && !imei){ alert(TPLang.t('rep.err_nodevice')); return; }
   window.location.href=url;
 };
+
+function downloadStatusCsv(){
+  // Same merged rows as the history table (newest first).
+  const {rows:stRows}=statusRows();
+  const rows=[['source','timestamp','address','latitude','longitude','speed_kmh','ignition','power_v','odometer_km','fuel','rpm','coolant_c','throttle_pct','hbrake','brake','doors','lights']];
+  for(const r of stRows){
+    if(r.kind==='gps'){
+      const p=r.p;
+      const k=stAddrGet(stAddrKey(p.latitude,p.longitude));
+      const fuelCan=(p.can&&p.can.fuel_can_raw!==undefined&&p.can.fuel_can_raw!==null)?p.can.fuel_can_raw:null;
+      const fuel=p.fuel_level!=null?Number(p.fuel_level).toFixed(2):(fuelCan!==null?String(fuelCan):'');
+      const vb=(p.vehicle_battery_mv!==undefined&&p.vehicle_battery_mv!==null)?p.vehicle_battery_mv:p.device_battery_mv;
+      const odo=p.odometer_m!=null?(p.odometer_m/1000):(p.odo_can_km!==undefined&&p.odo_can_km!==null?p.odo_can_km:'');
+      rows.push(['GPS',new Date(p.timestamp_ms).toISOString(),k||`${p.latitude},${p.longitude}`,
+        p.latitude,p.longitude,p.speed,
+        p.ignition===1?'ON':p.ignition===0?'OFF':'',
+        vb!=null?(vb/1000):'',odo,fuel,
+        p.rpm!==undefined&&p.rpm!==null?p.rpm:'',
+        p.coolant_c!==undefined&&p.coolant_c!==null?p.coolant_c:'',
+        p.tps_pct!==undefined&&p.tps_pct!==null?p.tps_pct:'',
+        p.handbrake===1?'ON':p.handbrake===0?'OFF':'',
+        p.footbrake===1?'ON':p.footbrake===0?'OFF':'',
+        stDoors(p)||'',stLights(p)||'']);
+    } else {
+      const s=r.s;
+      rows.push(['CAN',new Date(s.arrival_ms).toISOString(),'','','',
+        Number(s.spd_can).toFixed(1),'',
+        (s.batt_mv/1000),Number(s.odo_can_km).toFixed(1),s.fuel_can_raw,
+        s.rpm!==undefined&&s.rpm!==null?s.rpm:'',
+        s.coolant_c,s.tps_pct,
+        s.handbrake?'ON':'OFF',s.footbrake?'ON':'OFF',
+        stDoors({can:s})||'',stLights({can:s})||'']);
+    }
+  }
+  const csv=rows.map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob=new Blob([csv],{type:'text/csv'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=`trackpulse-status-${imeiSel.value||'fleet'}-${isoDate(new Date())}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+
+// Realtime: re-run the reports every 30 s while the selected range covers
+// "now" — history stays frozen, live ranges refresh on their own.
+let liveOn = true;
+try { liveOn = localStorage.getItem('tp_live_reports') !== 'off'; } catch (_) {}
+const livePill = document.getElementById('live-pill');
+const liveText = document.getElementById('live-text');
+function applyLive() {
+  livePill.classList.toggle('on', liveOn);
+  liveText.textContent = T('cmn.live');
+  try { localStorage.setItem('tp_live_reports', liveOn ? 'on' : 'off'); } catch (_) {}
+}
+livePill.addEventListener('click', () => { liveOn = !liveOn; applyLive(); });
+applyLive();
+function rangeCoversNow() {
+  if (!toInput.value) return true;
+  return toInput.value >= isoDate(new Date());
+}
+setInterval(() => {
+  if (!liveOn || document.hidden) return;
+  if (!rangeCoversNow()) return;
+  if (loadBtn.disabled) return;
+  loadAll();
+}, 30000);
 
 document.getElementById('load').onclick = loadAll;
 imeiSel.onchange = loadAll;
@@ -580,13 +798,13 @@ limitSel.onchange = loadAll;
     if (VALID_TABS.includes(wanted)) {
       activeTab = wanted;
       document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===wanted));
-      tabTitle.textContent = TPLang.t({trips:'rep.tab_trips',stops:'rep.tab_stops_l',speeding:'rep.tab_speeding_l',idle:'rep.tab_idle_l',heatmap:'rep.tab_heat_l',daily:'rep.tab_daily_l',fleet:'rep.tab_fleet_l',gps:'rep.tab_gps',can:'rep.tab_can'}[wanted]||'rep.tab_trips');
+      tabTitle.textContent = TPLang.t({trips:'rep.tab_trips',stops:'rep.tab_stops_l',speeding:'rep.tab_speeding_l',idle:'rep.tab_idle_l',heatmap:'rep.tab_heat_l',daily:'rep.tab_daily_l',fleet:'rep.tab_fleet_l',status:'rep.tab_status_l',gps:'rep.tab_gps',can:'rep.tab_can'}[wanted]||'rep.tab_trips');
     }
   } catch (_) {}
   await loadDevices();
   if(imeiSel.value) loadAll(); else renderTab();
 })();
-window.addEventListener('tp:lang', ()=>{ renderSummary(); renderTab(); });
+window.addEventListener('tp:lang', ()=>{ renderSummary(); renderTab(); applyLive(); });
 </script>
 <script src="/auth.js"></script>
 </body>

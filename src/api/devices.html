@@ -105,6 +105,9 @@
   .modal-error { display: none; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 8px 10px; font-size: 0.76rem; line-height: 1.4; margin-bottom: 12px; }
   .modal-error.show { display: block; }
   .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+  .live-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 0.72rem; font-weight: 700; padding: 0.55rem 0.8rem; border-radius: 999px; border: 1px solid var(--border); background: #fff; color: var(--muted); cursor: pointer; }
+  .live-pill.on { background: rgba(16,185,129,0.12); color: #047857; border-color: rgba(16,185,129,0.35); }
+  .live-pill .live-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 
   @media (max-width: 900px) {
     .nav { display: none; }
@@ -143,6 +146,7 @@
       <div class="sub" data-i18n="dev.sub">Register trackers and name the vehicles they belong to</div>
     </div>
     <div class="spacer"></div>
+    <button class="live-pill on" id="live-pill" type="button" data-i18n-title="cmn.live" title="Live"><span class="live-dot"></span><span id="live-text">Live</span></button>
     <button class="btn" id="new-device" data-i18n="dev.add">+ Add device</button>
   </div>
 
@@ -421,7 +425,26 @@ modalForm.addEventListener('submit', async (event) => {
 });
 
 load();
-window.addEventListener('tp:lang', () => { render(); });
+let liveOn = true;
+try { liveOn = localStorage.getItem('tp_live_devices') !== 'off'; } catch (_) {}
+const livePill = document.getElementById('live-pill');
+const liveText = document.getElementById('live-text');
+const modalBackdrop = document.getElementById('modal-backdrop');
+function applyLive() {
+  livePill.classList.toggle('on', liveOn);
+  liveText.textContent = TPLang.t('cmn.live');
+  try { localStorage.setItem('tp_live_devices', liveOn ? 'on' : 'off'); } catch (_) {}
+}
+livePill.addEventListener('click', () => { liveOn = !liveOn; applyLive(); });
+applyLive();
+// Realtime registry: silent re-render every 15 s. Skipped while the
+// rename/add modal is open or the tab is hidden so edits never clash.
+setInterval(async () => {
+  if (!liveOn || document.hidden) return;
+  if (modalBackdrop && modalBackdrop.classList.contains('open')) return;
+  try { await load(); } catch (_) {}
+}, 15000);
+window.addEventListener('tp:lang', () => { render(); applyLive(); });
 </script>
 </body>
 </html>

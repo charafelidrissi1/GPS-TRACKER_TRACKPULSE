@@ -118,6 +118,11 @@ pub struct PositionResponse {
 }
 
 #[derive(Serialize)]
+pub struct CanHistoryResponse {
+    pub snapshots: Vec<crate::can_mqtt::CanSnapshot>,
+}
+
+#[derive(Serialize)]
 pub struct GeofenceList {
     pub geofences: Vec<crate::storage::Geofence>,
 }
@@ -204,6 +209,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/positions", get(get_positions))
         .route("/api/positions/{imei}", get(get_positions_by_imei))
         .route("/api/tracks", get(get_tracks))
+        .route("/api/can/history", get(get_can_history))
         .route("/api/reports/summary", get(reports::summary))
         .route("/api/reports/trips", get(reports::trips))
         .route("/api/reports/stops", get(reports::stops))
@@ -384,6 +390,22 @@ async fn get_tracks(
         return (headers, out).into_response();
     }
     Json(PositionResponse { positions }).into_response()
+}
+
+async fn get_can_history(
+    Query(params): Query<TracksQuery>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
+    let limit = params.limit.clamp(1, 50_000);
+    let storage = state.storage.lock().unwrap();
+    if !device_visible(&storage, &user, &params.imei) {
+        return forbidden("no access to this device");
+    }
+    let snapshots = storage
+        .get_can_history(&params.imei, params.from, params.to, limit)
+        .unwrap_or_default();
+    Json(CanHistoryResponse { snapshots }).into_response()
 }
 
 async fn list_geofences(State(state): State<AppState>) -> Json<GeofenceList> {

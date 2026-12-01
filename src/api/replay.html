@@ -68,9 +68,28 @@
   .route-arrow-wrap { background: none; border: none; }
   .route-arrow { width: 20px; height: 20px; }
 
-  /* ---------- Playback bar ---------- */
-  .playback { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 900; width: min(1120px, calc(100% - 110px)); background: rgba(255,255,255,0.97); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 10px 32px rgba(15,23,42,.18); padding: 11px 16px; display: none; align-items: center; gap: 13px; }
+  /* ---------- Playback bar (merged vehicle strip + timeline) ---------- */
+  .playback { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 900; width: min(1220px, calc(100% - 60px)); background: rgba(255,255,255,0.97); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 10px 32px rgba(15,23,42,.18); display: none; flex-direction: column; align-items: stretch; overflow: hidden; }
   .playback.visible { display: flex; }
+  /* Top strip: same fields as the dashboard vehicle bar (screenshot) */
+  .rpl-vbar { display: flex; align-items: center; gap: 0.9rem; padding: 0.65rem 0.9rem; border-bottom: 1px solid var(--border); background: var(--panel); min-width: 0; }
+  .rpl-vbar.hidden { display: none; }
+  .vbar-close { border: none; background: transparent; color: var(--muted); font-size: 1.1rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.4rem; border-radius: 8px; flex: 0 0 auto; }
+  .vbar-close:hover { background: var(--border); color: var(--text); }
+  .vbar-title { flex: 0 0 auto; min-width: 0; max-width: 190px; }
+  .vbar-title .vname { display: block; font-weight: 800; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vbar-title .vsub { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.64rem; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vbar-fields { flex: 1; display: flex; gap: 0.9rem; min-width: 0; overflow-x: auto; scrollbar-width: thin; align-items: flex-start; }
+  .vbar-fields > div { flex: 0 0 auto; min-width: 0; }
+  .vbar-fields .addr { flex: 2 1 170px; min-width: 150px; }
+  .vbar-fields label { display: block; font-size: 0.58rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 800; margin-bottom: 2px; white-space: nowrap; }
+  .vbar-fields span { font-size: 0.82rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .vbar-fields .addr span { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 300px; cursor: pointer; }
+  .vbar-fields .addr.expanded span { white-space: normal; }
+  .vbar-toggle { border: 1px solid var(--border); background: #f8fafc; color: var(--muted); border-radius: 8px; font-size: 0.7rem; font-weight: 800; padding: 0.3rem 0.55rem; cursor: pointer; flex: 0 0 auto; }
+  .vbar-toggle:hover { color: var(--text); }
+  /* Bottom row: transport controls + timeline */
+  .rpl-controls { display: flex; align-items: center; gap: 13px; padding: 11px 16px; min-width: 0; }
   .play-btn { width: 46px; height: 46px; border-radius: 50%; border: none; background: var(--accent); color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; box-shadow: 0 4px 12px rgba(37,99,235,.35); transition: 0.15s; }
   .play-btn:hover { background: #1d4ed8; transform: scale(1.04); }
   .play-btn svg { width: 20px; height: 20px; }
@@ -81,9 +100,6 @@
   .current-time { font-size: 0.72rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .timeline input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 18px; }
   .time-row { display: flex; justify-content: space-between; font-size: 0.66rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .telemetry { display: flex; gap: 14px; padding: 0 4px 0 13px; border-left: 1px solid var(--border); flex: 0 0 auto; }
-  .chip label { display: block; font-size: 0.56rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 800; }
-  .chip span { font-size: 0.8rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .speed-select { display: flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
   .speed-select label { font-size: 0.56rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 800; }
   .speed-select select { padding: 0.32rem 0.4rem; border: 1px solid var(--border); border-radius: 7px; font-size: 0.76rem; background: #fff; color: var(--text); font-weight: 700; outline: none; }
@@ -105,8 +121,15 @@
 
   @media (max-width: 900px) {
     .nav { display: none; }
-    .telemetry { display: none; }
-    .playback { width: calc(100% - 24px); bottom: 10px; gap: 9px; flex-wrap: wrap; max-height: 34%; overflow-y: auto; }
+    .playback { width: calc(100% - 24px); bottom: 10px; max-height: 42%; overflow-y: auto; }
+    .rpl-controls { gap: 9px; flex-wrap: wrap; padding: 9px 12px; }
+    .rpl-vbar { flex-wrap: wrap; gap: 0.55rem; max-height: 44%; overflow-y: auto; }
+    .vbar-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem 0.55rem; overflow: visible; flex: 1 1 100%; }
+    .vbar-fields .addr { grid-column: 1 / -1; }
+    .vbar-fields label { font-size: 0.56rem; }
+    .vbar-fields span { font-size: 0.76rem; white-space: normal; word-break: break-word; line-height: 1.3; }
+    .vbar-fields .addr span { max-width: none; white-space: nowrap; }
+    .vbar-fields .addr.expanded span { white-space: normal; }
     .timeline { flex: 1 1 150px; }
     .load-panel { width: calc(100% - 28px); max-width: 306px; max-height: calc(100vh - 160px); max-height: calc(100dvh - 160px); overflow-y: auto; }
     .hint-pill { display: none; }
@@ -173,6 +196,33 @@
 </div>
 
 <div class="playback" id="playback">
+  <!-- Merged vehicle strip: same fields as the dashboard bar in the screenshot -->
+  <div class="rpl-vbar" id="rpl-vbar">
+    <button class="vbar-close" id="vbar-close" title="Hide details">×</button>
+    <div class="vbar-title">
+      <span class="vname" id="v-name">—</span>
+      <span class="vsub" id="v-imei">—</span>
+    </div>
+    <div class="vbar-fields" id="vbar-fields">
+      <div class="addr"><label data-i18n="map.addr">Address</label><span id="v-addr" title="">–</span></div>
+      <div><label data-i18n="map.speed">Speed</label><span id="v-speed">–</span></div>
+      <div><label data-i18n="map.ign">Ignition</label><span id="v-ign">–</span></div>
+      <div><label data-i18n="map.power">Power</label><span id="v-volt">–</span></div>
+      <div><label data-i18n="map.odo">Odometer</label><span id="v-odo">–</span></div>
+      <div><label data-i18n="map.fuel">Fuel</label><span id="v-fuel">–</span></div>
+      <div><label data-i18n="map.fixtime">Fix time</label><span id="v-time">–</span></div>
+      <div><label data-i18n="map.rpm">RPM</label><span id="v-rpm">–</span></div>
+      <div><label data-i18n="map.clt">Coolant</label><span id="v-clt">–</span></div>
+      <div><label data-i18n="map.tps">Throttle</label><span id="v-tps">–</span></div>
+      <div><label data-i18n="map.hb">H-Brake</label><span id="v-hb">–</span></div>
+      <div><label data-i18n="map.brk">Brake</label><span id="v-brk">–</span></div>
+      <div><label data-i18n="map.doors">Doors</label><span id="v-doors">–</span></div>
+      <div><label data-i18n="map.lights">Lights</label><span id="v-lights">–</span></div>
+    </div>
+    <button class="vbar-toggle" id="vbar-toggle" title="Show / hide details">−</button>
+  </div>
+
+  <div class="rpl-controls">
   <button class="play-btn" id="play" data-i18n-title="rpl.tt_play" title="Play / pause (Space)">
     <svg id="play-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
   </button>
@@ -187,12 +237,6 @@
     <div class="current-time" id="current-time">—</div>
     <input type="range" id="seek" min="0" max="1000" value="0" />
     <div class="time-row"><span id="elapsed">0:00</span><span id="total">0:00</span></div>
-  </div>
-
-  <div class="telemetry">
-    <div class="chip"><label data-i18n="rpl.speed">Speed</label><span id="t-speed">–</span></div>
-    <div class="chip"><label data-i18n="rpl.heading">Heading</label><span id="t-heading">–</span></div>
-    <div class="chip"><label data-i18n="rpl.alt">Altitude</label><span id="t-alt">–</span></div>
   </div>
 
   <div class="speed-select">
@@ -210,6 +254,8 @@
   </div>
 
   <button class="follow-btn on" id="follow" data-i18n="map.following">Following</button>
+  <button class="follow-btn on" id="live-tail" data-i18n="cmn.live" data-i18n-title="cmn.live" title="Live">Live</button>
+  </div>
 </div>
 
 <script>
@@ -477,9 +523,28 @@ const elapsedEl = document.getElementById('elapsed');
 const totalEl = document.getElementById('total');
 const speedSel = document.getElementById('speed');
 const followBtn = document.getElementById('follow');
-const tSpeed = document.getElementById('t-speed');
-const tHeading = document.getElementById('t-heading');
-const tAlt = document.getElementById('t-alt');
+// Merged vehicle strip (same fields as dashboard vehicle bar)
+const rplVbar = document.getElementById('rpl-vbar');
+const vName = document.getElementById('v-name');
+const vImei = document.getElementById('v-imei');
+const vAddr = document.getElementById('v-addr');
+const vSpeed = document.getElementById('v-speed');
+const vIgn = document.getElementById('v-ign');
+const vVolt = document.getElementById('v-volt');
+const vOdo = document.getElementById('v-odo');
+const vFuel = document.getElementById('v-fuel');
+const vTime = document.getElementById('v-time');
+const vRpm = document.getElementById('v-rpm');
+const vClt = document.getElementById('v-clt');
+const vTps = document.getElementById('v-tps');
+const vHb = document.getElementById('v-hb');
+const vBrk = document.getElementById('v-brk');
+const vDoors = document.getElementById('v-doors');
+const vLights = document.getElementById('v-lights');
+const vbarToggle = document.getElementById('vbar-toggle');
+const vbarClose = document.getElementById('vbar-close');
+const vbarFields = document.getElementById('vbar-fields');
+const deviceNames = {}; // imei -> display name
 
 // ---------------------------------------------------------------------------
 // State
@@ -561,6 +626,233 @@ function setFollow(on) {
 followBtn.addEventListener('click', () => setFollow(!state.follow));
 
 // ---------------------------------------------------------------------------
+// Merged vehicle strip (mirrors dashboard #vehicle-bar formatting)
+// ---------------------------------------------------------------------------
+function fmtOdo(m) {
+  if (m === null || m === undefined) return '–';
+  return `${(m / 1000).toFixed(1)} km`;
+}
+function fmtVolt(pos) {
+  const mv = pos.vehicle_battery_mv ?? pos.device_battery_mv;
+  if (mv === null || mv === undefined) return '–';
+  return `${(mv / 1000).toFixed(2)} V`;
+}
+function fmtIgn(pos) {
+  if (pos.ignition === 1) return 'ON';
+  if (pos.ignition === 0) return 'OFF';
+  return '–';
+}
+function fmtOnOff(v) {
+  if (v === 1) return 'ON';
+  if (v === 0) return 'OFF';
+  return '–';
+}
+function fmtDoors(pos) {
+  const d = pos && pos.can && pos.can.doors;
+  if (!d) return '–';
+  const open = [];
+  if (d.drv) open.push(TPLang.t('map.d_drv'));
+  if (d.pas) open.push(TPLang.t('map.d_pas'));
+  if (d.slider) open.push(TPLang.t('map.d_sld'));
+  if (d.rear) open.push(TPLang.t('map.d_rear'));
+  return open.length ? open.join('/') : TPLang.t('map.doors_shut');
+}
+function fmtLights(pos) {
+  const c = pos && pos.can;
+  if (!c) return '–';
+  const t = [];
+  if (c.hazard) t.push(TPLang.t('map.li_haz'));
+  else {
+    if (c.turn_left) t.push('L');
+    if (c.turn_right) t.push('R');
+  }
+  if (c.high_beam) t.push(TPLang.t('map.li_high'));
+  else if (c.low_beam) t.push(TPLang.t('map.li_low'));
+  if (c.fog_rear) t.push(TPLang.t('map.li_fog'));
+  if (c.eco_mode) t.push('ECO');
+  return t.length ? t.join(' ') : TPLang.t('map.li_off');
+}
+
+const addrCache = {};
+let addrFor = '';
+let addrLastAt = 0;
+function setAddrText(label, title) {
+  if (!vAddr) return;
+  vAddr.textContent = label;
+  vAddr.title = title || label;
+}
+async function updateAddress(pos) {
+  if (!pos || !vAddr) return;
+  const key4 = `${pos.latitude.toFixed(4)},${pos.longitude.toFixed(4)}`;
+  const key3 = `${pos.latitude.toFixed(3)},${pos.longitude.toFixed(3)}`;
+  const hit = addrCache[key4] || addrCache[key3];
+  if (hit) { setAddrText(hit, hit); return; }
+  const coords = `${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`;
+  setAddrText(coords);
+  const now = Date.now();
+  if (now - addrLastAt < 15000) return;
+  addrLastAt = now;
+  const mine = `${pos.imei}@${key4}@${pos.timestamp_ms}`;
+  addrFor = mine;
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.latitude}&lon=${pos.longitude}&zoom=16`);
+    const data = await res.json();
+    const label = (data && data.display_name) ? data.display_name : '';
+    if (label) { addrCache[key4] = label; addrCache[key3] = label; }
+    if (addrFor === mine) setAddrText(label || coords, label || coords);
+  } catch (_) { /* keep coords fallback */ }
+}
+
+// ---------------------------------------------------------------------------
+// DB fallback: last-known value from the loaded track.
+// CAN snapshots and some AVL IOs are sparse (only a fraction of rows carry
+// them), so the point under the cursor often has nulls. Fall back to the
+// nearest known value in the already-loaded track (backward first, then
+// forward so the start of a range still shows data). 0/false are valid
+// values — only null/undefined trigger the fallback.
+//
+// Two guards keep stale data off the bar ("match timestamps"):
+//  1. TIME: a carried value older/newer than FALLBACK_MAX_AGE_MS from the
+//     cursor fix is hidden instead of shown stale (e.g. a parked snapshot
+//     from 8h ago must never appear next to a 49 km/h fix).
+//  2. MOTION: motion-sensitive fields are never carried from a standstill
+//     row (speed 0) into a moving point — e.g. parked handbrake=ON must not
+//     leak into driving. A point's OWN values are always shown untouched.
+const FALLBACK_MAX_AGE_MS = 60000;
+function nearestKnown(idx, get) {
+  const pts = state.points;
+  if (!pts.length) return { v: null, ts: null, carried: false, srcStopped: false };
+  const i0 = Math.min(Math.max(0, idx), pts.length - 1);
+  const cur = get(pts[i0]);
+  if (cur !== null && cur !== undefined) return { v: cur, ts: pts[i0].timestamp_ms, carried: false, srcStopped: pts[i0].speed === 0 };
+  for (let i = i0 - 1; i >= 0; i--) {
+    const v = get(pts[i]);
+    if (v !== null && v !== undefined) return { v, ts: pts[i].timestamp_ms, carried: true, srcStopped: pts[i].speed === 0 };
+  }
+  for (let i = i0 + 1; i < pts.length; i++) {
+    const v = get(pts[i]);
+    if (v !== null && v !== undefined) return { v, ts: pts[i].timestamp_ms, carried: true, ahead: true, srcStopped: pts[i].speed === 0 };
+  }
+  return { v: null, ts: null, carried: false, srcStopped: false };
+}
+// Enforce the timestamp + motion guards against the cursor fix at cursorTs.
+// motion=true for fields that are meaningless when carried from standstill
+// into driving (ignition, rpm, throttle, brakes).
+function bounded(res, cursorTs, cursorMoving, motion) {
+  if (!res || res.v === null || res.v === undefined) return { v: null, ts: null, carried: false };
+  if (!res.carried) return res;
+  if (res.ts === null || Math.abs(res.ts - cursorTs) > FALLBACK_MAX_AGE_MS) {
+    return { v: null, ts: null, carried: false };
+  }
+  if (motion && res.srcStopped && cursorMoving) {
+    return { v: null, ts: null, carried: false };
+  }
+  return res;
+}
+function fallbackTitle(res, cursorTs) {
+  if (!res || !res.carried || res.ts === null) return '';
+  try {
+    const t = new Date(res.ts).toLocaleTimeString([], { hour12: false });
+    let age = '';
+    if (cursorTs !== undefined && cursorTs !== null) {
+      const s = Math.round(Math.abs(res.ts - cursorTs) / 1000);
+      age = s < 60 ? ` (${s}s from fix)` : ` (${(s / 60).toFixed(1)}min from fix)`;
+    }
+    return (res.ahead ? 'Next known value · ' : 'Last known value · ') + t + age;
+  } catch (_) { return 'Carried value'; }
+}
+function setField(el, res, fmt, cursorTs) {
+  if (!el) return;
+  if (!res || res.v === null || res.v === undefined) {
+    el.textContent = '–';
+    el.title = '';
+    return;
+  }
+  el.textContent = fmt(res.v);
+  el.title = fallbackTitle(res, cursorTs);
+}
+
+function updateReplayBar(pos, idx) {
+  if (!pos) return;
+  const label = deviceNames[pos.imei] || pos.imei;
+  vName.textContent = label;
+  vImei.textContent = pos.imei;
+  vImei.style.display = '';
+  const fixDate = new Date(pos.timestamp_ms);
+  try {
+    vTime.textContent = fixDate.toLocaleTimeString([], { hour12: false });
+  } catch (_) { vTime.textContent = `${pos.timestamp_ms}`; }
+  vTime.title = fixDate.toLocaleString();
+  const i = (typeof idx === 'number' && idx >= 0) ? idx : 0;
+  const cursorTs = pos.timestamp_ms;
+  const cursorMoving = pos.speed > 0;
+  const B = (res, motion) => bounded(res, cursorTs, cursorMoving, motion);
+
+  // Odometer: AVL first, ESP32 CAN fallback (each with last-known fallback).
+  const odoRes = B(nearestKnown(i, (p) => p.odometer_m));
+  if (odoRes.v !== null && odoRes.v !== undefined) {
+    setField(vOdo, odoRes, fmtOdo, cursorTs);
+  } else {
+    setField(vOdo, B(nearestKnown(i, (p) => p.odo_can_km)),
+      (v) => `${Number(v).toFixed(1)} km`, cursorTs);
+  }
+  // Speed is always present on the point itself.
+  vSpeed.textContent = `${pos.speed} km/h`;
+  vSpeed.title = '';
+  // Fuel: AVL litres first, ESP32 CAN raw fallback (each with last-known fallback).
+  const fuelRes = B(nearestKnown(i, (p) => p.fuel_level));
+  if (fuelRes.v !== null && fuelRes.v !== undefined) {
+    setField(vFuel, fuelRes, (v) => `${v} L`, cursorTs);
+  } else {
+    const canRes = B(nearestKnown(i, (p) => (p.can && p.can.fuel_can_raw !== undefined && p.can.fuel_can_raw !== null) ? p.can.fuel_can_raw : null));
+    if (canRes.v !== null && canRes.v !== undefined) {
+      vFuel.textContent = `${canRes.v}`;
+      vFuel.title = fallbackTitle(canRes, cursorTs) + ' (ESP32 CAN, raw units — scale unproven)';
+    } else {
+      vFuel.textContent = '–';
+      vFuel.title = '';
+    }
+  }
+  // Power: vehicle battery first, device battery fallback.
+  const voltRes = B(nearestKnown(i, (p) => p.vehicle_battery_mv));
+  if (voltRes.v !== null && voltRes.v !== undefined) {
+    setField(vVolt, voltRes, (mv) => `${(mv / 1000).toFixed(2)} V`, cursorTs);
+  } else {
+    setField(vVolt, B(nearestKnown(i, (p) => p.device_battery_mv)),
+      (mv) => `${(mv / 1000).toFixed(2)} V`, cursorTs);
+  }
+  setField(vIgn, B(nearestKnown(i, (p) => p.ignition), true), (v) => (v === 1 ? 'ON' : v === 0 ? 'OFF' : '–'), cursorTs);
+  setField(vRpm, B(nearestKnown(i, (p) => p.rpm), true), (v) => `${v} rpm`, cursorTs);
+  setField(vClt, B(nearestKnown(i, (p) => p.coolant_c)), (v) => `${v}°C`, cursorTs);
+  setField(vTps, B(nearestKnown(i, (p) => p.tps_pct), true), (v) => `${v}%`, cursorTs);
+  setField(vHb, B(nearestKnown(i, (p) => p.handbrake), true), fmtOnOff, cursorTs);
+  setField(vBrk, B(nearestKnown(i, (p) => p.footbrake), true), fmtOnOff, cursorTs);
+  const canRes = B(nearestKnown(i, (p) => p.can || null));
+  setField(vDoors, canRes, fmtDoors, cursorTs);
+  setField(vLights, canRes, fmtLights, cursorTs);
+  updateAddress(pos);
+}
+
+if (vbarToggle && vbarFields) {
+  vbarToggle.addEventListener('click', () => {
+    const hidden = vbarFields.style.display === 'none';
+    vbarFields.style.display = hidden ? '' : 'none';
+    vbarToggle.textContent = hidden ? '−' : '+';
+  });
+}
+if (vbarClose && rplVbar) {
+  vbarClose.addEventListener('click', () => {
+    rplVbar.classList.add('hidden');
+  });
+}
+if (vAddr) {
+  vAddr.addEventListener('click', () => {
+    const box = vAddr.closest('.addr');
+    if (box) box.classList.toggle('expanded');
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Load route
 // ---------------------------------------------------------------------------
 async function loadDevices() {
@@ -576,6 +868,7 @@ async function loadDevices() {
       return;
     }
     for (const d of data.devices) {
+      deviceNames[d.imei] = d.name || d.imei;
       const opt = document.createElement('option');
       opt.value = d.imei;
       opt.textContent = (d.name ? d.name + ' — ' + d.imei : d.imei) + (d.online ? '  ● online' : '');
@@ -592,10 +885,7 @@ async function loadDevices() {
   }
 }
 
-function clearRoute() {
-  pause();
-  state.points = [];
-  state.lastTrailIdx = -1;
+function clearLayers() {
   if (osmMode) {
     for (const g of segGroups) {
       if (g.fullLayer) osmMap.removeLayer(g.fullLayer);
@@ -603,24 +893,88 @@ function clearRoute() {
     }
     for (const m of routeArrows) osmMap.removeLayer(m);
     for (const m of [startMarker, endMarker, carMarker]) if (m) osmMap.removeLayer(m);
-    startMarker = endMarker = carMarker = null;
   } else {
     for (const g of segGroups) {
       if (g.fullLayer) g.fullLayer.setMap(null);
       if (g.travLayer) g.travLayer.setMap(null);
     }
     for (const m of routeArrows) m.setMap(null);
-    if (startMarker) { startMarker.setMap(null); startMarker = null; }
-    if (endMarker) { endMarker.setMap(null); endMarker = null; }
-    if (carMarker) { carMarker.setMap(null); carMarker = null; }
+    if (startMarker) startMarker.setMap(null);
+    if (endMarker) endMarker.setMap(null);
+    if (carMarker) carMarker.setMap(null);
   }
   segGroups = [];
   routeArrows = [];
+  startMarker = endMarker = carMarker = null;
+}
+
+function clearRoute() {
+  pause();
+  state.points = [];
+  state.lastTrailIdx = -1;
+  clearLayers();
   playback.classList.remove('visible');
   routeStats.classList.remove('visible');
   emptyNote.classList.remove('visible');
   const legend = document.getElementById('speed-legend');
   if (legend) legend.style.display = 'none';
+}
+
+// Builds (or rebuilds) all map layers for state.points. refit=false keeps
+// the current camera — used by the live tail so the view never jumps.
+function buildRouteLayers({ refit }) {
+  const points = state.points;
+  const latlngs = points.map(p => ({ lat: p.latitude, lng: p.longitude }));
+  const latlngArr = latlngs.map(p => [p.lat, p.lng]);
+  const { groups, minS, maxS } = buildSegGroups(points);
+  segGroups = groups;
+  if (osmMode) {
+    for (const g of segGroups) {
+      g.osmPts = g.pts.map(p => [p.lat, p.lng]);
+      g.fullLayer = L.polyline(g.osmPts, { color: g.color, weight: 4, opacity: 0.35 }).addTo(osmMap);
+      g.travLayer = L.polyline([], { color: g.color, weight: 4, opacity: 0.95 }).addTo(osmMap);
+    }
+  } else {
+    for (const g of segGroups) {
+      g.fullLayer = new google.maps.Polyline({ path: g.pts, strokeColor: g.color, strokeWeight: 4, strokeOpacity: 0.35, map });
+      g.travLayer = new google.maps.Polyline({ path: [], strokeColor: g.color, strokeWeight: 4, strokeOpacity: 0.95, map });
+    }
+  }
+  updateSpeedLegend(minS, maxS);
+  buildRouteArrows(points, minS, maxS);
+
+  if (osmMode) {
+    startMarker = L.circleMarker(latlngArr[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(osmMap).bindTooltip(TPLang.t('rpl.mk_start'));
+    const last = latlngArr[latlngArr.length - 1];
+    endMarker = L.circleMarker(last, { radius: 7, color: '#fff', weight: 2, fillColor: '#ef4444', fillOpacity: 1 }).addTo(osmMap).bindTooltip(TPLang.t('rpl.mk_end'));
+    carMarker = L.marker(latlngArr[0], { icon: TPMaps.arrowIcon('#14b8a6', points[0].angle, 68), title: TPLang.t('rpl.mk_vehicle') }).addTo(osmMap);
+    carMarker.__tpSize = 68;
+  } else {
+    startMarker = new google.maps.Marker({
+      position: latlngs[0], map, label: 'S', title: TPLang.t('rpl.mk_start'),
+    });
+    endMarker = new google.maps.Marker({
+      position: latlngs[latlngs.length - 1], map, label: 'E', title: TPLang.t('rpl.mk_end'),
+    });
+    carMarker = new google.maps.Marker({
+      position: latlngs[0], map, icon: carArrowIcon(points[0].angle), title: TPLang.t('rpl.mk_vehicle'),
+    });
+  }
+
+  if (!refit) return;
+  if (latlngs.length === 1) {
+    if (osmMode) osmMap.setView(latlngArr[0], 15);
+    else {
+      map.setCenter(latlngs[0]);
+      map.setZoom(15);
+    }
+  } else if (osmMode) {
+    osmMap.fitBounds(L.latLngBounds(latlngArr), { padding: [90, 90] });
+  } else {
+    const bounds = new google.maps.LatLngBounds();
+    latlngs.forEach(p => bounds.extend(p));
+    map.fitBounds(bounds, 90);
+  }
 }
 
 async function loadRoute() {
@@ -657,67 +1011,18 @@ async function loadRoute() {
     state.cursorMs = state.startMs;
     state.lastTrailIdx = -1;
 
-    const latlngs = points.map(p => ({ lat: p.latitude, lng: p.longitude }));
-    const latlngArr = latlngs.map(p => [p.lat, p.lng]);
-    const { groups, minS, maxS } = buildSegGroups(points);
-    segGroups = groups;
-    if (osmMode) {
-      for (const g of segGroups) {
-        g.osmPts = g.pts.map(p => [p.lat, p.lng]);
-        g.fullLayer = L.polyline(g.osmPts, { color: g.color, weight: 4, opacity: 0.35 }).addTo(osmMap);
-        g.travLayer = L.polyline([], { color: g.color, weight: 4, opacity: 0.95 }).addTo(osmMap);
-      }
-    } else {
-      for (const g of segGroups) {
-        g.fullLayer = new google.maps.Polyline({ path: g.pts, strokeColor: g.color, strokeWeight: 4, strokeOpacity: 0.35, map });
-        g.travLayer = new google.maps.Polyline({ path: [], strokeColor: g.color, strokeWeight: 4, strokeOpacity: 0.95, map });
-      }
-    }
-    updateSpeedLegend(minS, maxS);
-    buildRouteArrows(points, minS, maxS);
+    buildRouteLayers({ refit: true });
 
-    if (osmMode) {
-      startMarker = L.circleMarker(latlngArr[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(osmMap).bindTooltip(TPLang.t('rpl.mk_start'));
-      const last = latlngArr[latlngArr.length - 1];
-      endMarker = L.circleMarker(last, { radius: 7, color: '#fff', weight: 2, fillColor: '#ef4444', fillOpacity: 1 }).addTo(osmMap).bindTooltip(TPLang.t('rpl.mk_end'));
-      carMarker = L.marker(latlngArr[0], { icon: TPMaps.arrowIcon('#14b8a6', points[0].angle, 68), title: TPLang.t('rpl.mk_vehicle') }).addTo(osmMap);
-      carMarker.__tpSize = 68;
-    } else {
-      startMarker = new google.maps.Marker({
-        position: latlngs[0], map, label: 'S', title: TPLang.t('rpl.mk_start'),
-      });
-      endMarker = new google.maps.Marker({
-        position: latlngs[latlngs.length - 1], map, label: 'E', title: TPLang.t('rpl.mk_end'),
-      });
-      carMarker = new google.maps.Marker({
-        position: latlngs[0], map, icon: carArrowIcon(points[0].angle), title: TPLang.t('rpl.mk_vehicle'),
-      });
-    }
-
-    if (latlngs.length === 1) {
-      if (osmMode) osmMap.setView(latlngArr[0], 15);
-      else {
-        map.setCenter(latlngs[0]);
-        map.setZoom(15);
-      }
-    } else if (osmMode) {
-      osmMap.fitBounds(L.latLngBounds(latlngArr), { padding: [90, 90] });
-    } else {
-      const bounds = new google.maps.LatLngBounds();
-      latlngs.forEach(p => bounds.extend(p));
-      map.fitBounds(bounds, 90);
-    }
-
-    const durationSec = Math.max(0, (state.endMs - state.startMs) / 1000);
     speedSel.value = '1';
     state.speed = 1;
 
-    const distanceKm = routeDistanceKm(points);
-    lastRouteSummary = { n: points.length, d: distanceKm.toFixed(2), t: fmtClock(durationSec * 1000) };
-    renderRouteSummary();
+    refreshRouteSummary();
     routeStats.classList.add('visible');
     emptyNote.classList.remove('visible');
     playback.classList.add('visible');
+    if (rplVbar) rplVbar.classList.remove('hidden');
+    if (vbarFields) vbarFields.style.display = '';
+    if (vbarToggle) vbarToggle.textContent = '−';
 
     renderAt(state.startMs);
     updatePlayButton();
@@ -812,9 +1117,7 @@ function renderAt(ms) {
     state.lastTrailIdx = loc.idx;
   }
 
-  tSpeed.textContent = `${loc.point.speed} km/h`;
-  tHeading.textContent = `${compass(loc.point.angle)} ${loc.point.angle}°`;
-  tAlt.textContent = `${loc.point.altitude} m`;
+  updateReplayBar(loc.point, loc.idx);
   currentTimeEl.textContent = fmtDateTime(ms);
 
   const span = Math.max(1, state.endMs - state.startMs);
@@ -895,6 +1198,50 @@ speedSel.addEventListener('change', () => {
   state.speed = Number(speedSel.value);
 });
 
+// Live tail: every 20 s, append fixes that arrived after the loaded route
+// so an active trip extends on its own — no reload, no camera jump, no
+// cursor jump (unless pinned to the live edge).
+let liveTail = true;
+try { liveTail = localStorage.getItem('tp_live_replay') !== 'off'; } catch (_) {}
+const liveTailBtn = document.getElementById('live-tail');
+function applyLiveTail() {
+  liveTailBtn.classList.toggle('on', liveTail);
+  try { localStorage.setItem('tp_live_replay', liveTail ? 'on' : 'off'); } catch (_) {}
+}
+liveTailBtn.addEventListener('click', () => { liveTail = !liveTail; applyLiveTail(); });
+applyLiveTail();
+
+function refreshRouteSummary() {
+  const durationSec = Math.max(0, (state.endMs - state.startMs) / 1000);
+  const distanceKm = routeDistanceKm(state.points);
+  lastRouteSummary = { n: state.points.length, d: distanceKm.toFixed(2), t: fmtClock(durationSec * 1000) };
+  renderRouteSummary();
+}
+
+async function pollLiveTail() {
+  if (!liveTail || document.hidden || state.seeking || !state.points.length) return;
+  const imei = imeiSel.value;
+  if (!imei) return;
+  try {
+    const url = `${API_BASE}/api/tracks?imei=${encodeURIComponent(imei)}&from=${state.endMs + 1}&limit=5000`;
+    const res = await fetch(url);
+    const data = await res.json();
+    const fresh = (data.positions || [])
+      .filter(p => p.timestamp_ms > state.endMs)
+      .sort((a, b) => a.timestamp_ms - b.timestamp_ms);
+    if (!fresh.length) return;
+    const wasAtEnd = state.cursorMs >= state.endMs - 1;
+    state.points = state.points.concat(fresh);
+    state.endMs = state.points[state.points.length - 1].timestamp_ms;
+    clearLayers();
+    buildRouteLayers({ refit: false });
+    refreshRouteSummary();
+    if (wasAtEnd) state.cursorMs = state.endMs;
+    renderAt(state.cursorMs);
+  } catch (e) { /* silent — next poll retries */ }
+}
+setInterval(pollLiveTail, 20000);
+
 document.addEventListener('keydown', (e) => {
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
@@ -939,6 +1286,10 @@ window.addEventListener('tp:lang', () => {
   const ek = emptyNote.dataset.key;
   if (emptyNote.classList.contains('visible') && ek) emptyNote.textContent = TPLang.t(ek);
   renderRouteSummary();
+  if (state.points.length) {
+    const loc = locate(state.cursorMs);
+    if (loc) updateReplayBar(loc.point, loc.idx);
+  }
 });
 </script>
 <script src="/auth.js"></script>

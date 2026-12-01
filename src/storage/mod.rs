@@ -14,6 +14,10 @@ pub fn db_path() -> String {
     std::env::var("GPS_TRACKER_DB").unwrap_or_else(|_| DB_PATH.to_string())
 }
 
+/// Standalone ESP32 snapshot retention: rows older than this are pruned on
+/// every insert, bounding the table despite the ~10/min publish rate.
+pub const CAN_HISTORY_DAYS: u64 = 7;
+
 /// A GPS position record.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Position {
@@ -370,6 +374,17 @@ impl SqliteStorage {
             CREATE INDEX IF NOT EXISTS idx_positions_imei_time
                 ON positions (imei, timestamp_ms DESC);
 
+            -- Standalone ESP32 snapshots (no GPS fix required).
+            CREATE TABLE IF NOT EXISTS can_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                imei TEXT NOT NULL,
+                arrival_ms INTEGER NOT NULL,
+                snapshot_json TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_can_imei_arrival
+                ON can_snapshots (imei, arrival_ms DESC);
+
             CREATE TABLE IF NOT EXISTS geofences (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -522,6 +537,65 @@ impl SqliteStorage {
         )?;
 
         Ok(true)
+    }
+
+    /// Standalone ESP32 CAN snapshots, stored per publish — no GPS fix
+    /// required. Lets Reports/Replay show telemetry even while the tracker
+    /// is asleep. Pruned to [`CAN_HISTORY_DAYS`].
+    pub fn insert_can_snapshot(
+        &self,
+        imei: &str,
+        snap: &crate::can_mqtt::CanSnapshot,
+    ) -> rusqlite::Result<()> {
+        let json = serde_json::to_string(snap).unwrap_or_default();
+        self.conn.execute(
+            "INSERT INTO can_snapshots (imei, arrival_ms, snapshot_json) VALUES (?1, ?2, ?3)",
+            params![imei, snap.arrival_ms, json],
+        )?;
+        let cutoff = snap.arrival_ms.saturating_sub(CAN_HISTORY_DAYS as u64 * 86_400_000);
+        self.conn.execute(
+            "DELETE FROM can_snapshots WHERE arrival_ms < ?1",
+            params![cutoff],
+        )?;
+        Ok(())
+    }
+
+    /// Newest-first standalone CAN snapshots for an IMEI in a time range.
+    pub fn get_can_history(
+        &self,
+        imei: &str,
+        from_ms: Option<u64>,
+        to_ms: Option<u64>,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<crate::can_mqtt::CanSnapshot>> {
+        let mut query = String::from(
+            "SELECT snapshot_json FROM can_snapshots WHERE imei = ?1",
+        );
+        let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(imei.to_string())];
+        if let Some(from) = from_ms {
+            query.push_str(" AND arrival_ms >= ?");
+            params.push(Box::new(from as i64));
+        }
+        if let Some(to) = to_ms {
+            query.push_str(" AND arrival_ms <= ?");
+            params.push(Box::new(to as i64));
+        }
+        query.push_str(" ORDER BY arrival_ms DESC LIMIT ?");
+        params.push(Box::new(limit as i64));
+        let mut stmt = self.conn.prepare(&query)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let rows = stmt.query_map(&param_refs[..], |row| {
+            let json: String = row.get(0)?;
+            Ok(json)
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let json: String = row?;
+            if let Ok(snap) = serde_json::from_str::<crate::can_mqtt::CanSnapshot>(&json) {
+                out.push(snap);
+            }
+        }
+        Ok(out)
     }
 
     /// Return all devices with online/offline status and their latest position.
@@ -1465,6 +1539,50 @@ mod tests {
             can_age_ms: None,
             can: None,
         }
+    }
+
+    #[test]
+    fn can_snapshots_store_without_gps_and_prune() {
+        let storage = SqliteStorage::open(":memory:").unwrap();
+        let mk = |arrival: u64| {
+            crate::can_mqtt::decode_binary(&crate::can_mqtt::build_test_frame(), arrival)
+                .unwrap()
+        };
+        // Two snapshots 10 minutes apart, no GPS rows at all.
+        storage
+            .insert_can_snapshot("356913032041875", &mk(1_700_000_000_000))
+            .unwrap();
+        storage
+            .insert_can_snapshot("356913032041875", &mk(1_700_000_600_000))
+            .unwrap();
+        let hist = storage
+            .get_can_history("356913032041875", None, None, 10)
+            .unwrap();
+        assert_eq!(hist.len(), 2);
+        assert_eq!(hist[0].arrival_ms, 1_700_000_600_000); // newest first
+        assert_eq!(hist[0].rpm, Some(1980));
+        // Range filter keeps only the older one.
+        let hist = storage
+            .get_can_history(
+                "356913032041875",
+                Some(1_700_000_000_000),
+                Some(1_700_000_000_000),
+                10,
+            )
+            .unwrap();
+        assert_eq!(hist.len(), 1);
+        // A much newer snapshot prunes everything older than 7 days.
+        storage
+            .insert_can_snapshot(
+                "356913032041875",
+                &mk(1_700_000_000_000 + 8 * 86_400_000),
+            )
+            .unwrap();
+        let hist = storage
+            .get_can_history("356913032041875", None, None, 10)
+            .unwrap();
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].arrival_ms, 1_700_000_000_000 + 8 * 86_400_000);
     }
 
     #[test]
