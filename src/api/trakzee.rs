@@ -289,6 +289,13 @@ pub(crate) async fn mobileservice(
 fn do_login() -> Response {
     let token = Uuid::new_v4().simple().to_string();
     let now_ms = chrono::Utc::now().timestamp_millis();
+    // SERVERURL/ IPADDRESS / SERVERNAME / LOGINTYPE mirror the keys the app
+    // reads from the login payload to (re)point itself at the serving host
+    // (see docs/TRAKZEE.md). Pointing at ourselves makes the setup
+    // self-healing even if the app ever resets its stored base URL.
+    let server_url = std::env::var("GPS_TRACKER_TRAKZEE_URL")
+        .unwrap_or_else(|_| "http://192.168.1.80:8080/".to_string());
+    let (server_name, ip_address) = split_server_url(&server_url);
     (
         StatusCode::OK,
         axum::Json(json!({
@@ -297,6 +304,10 @@ fn do_login() -> Response {
             "DATA": [{
                 "sessionToken": token,
                 "serverIp": "",
+                "SERVERURL": server_url,
+                "SERVERNAME": server_name,
+                "IPADDRESS": ip_address,
+                "LOGINTYPE": "basic",
                 "userid": 1,
                 "username": "trackpulse",
                 "userLevel": 1,
@@ -322,6 +333,17 @@ fn do_login() -> Response {
         })),
     )
         .into_response()
+}
+
+/// Split `http://host:port/` into a display name and a host:port pair for
+/// the legacy `SERVERNAME` / `IPADDRESS` login keys.
+fn split_server_url(url: &str) -> (String, String) {
+    let host_port = url
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/')
+        .to_string();
+    (host_port.clone(), host_port)
 }
 
 fn live_data(state: &AppState) -> Response {
