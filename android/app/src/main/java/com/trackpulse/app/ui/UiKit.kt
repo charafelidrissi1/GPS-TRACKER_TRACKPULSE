@@ -1,5 +1,6 @@
 package com.trackpulse.app.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,8 +28,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+
+/** Small status dot: solid green when online, soft grey when offline. */
+@Composable
+fun OnlineDot(online: Boolean, modifier: Modifier = Modifier) {
+    val color = if (online) Color(0xFF0E9F6E) else Color(0xFF9AA5B1)
+    Canvas(modifier = modifier.size(10.dp)) {
+        drawCircle(color = color)
+    }
+}
 
 @Composable
 fun LoadingRow(label: String = "Loading…") {

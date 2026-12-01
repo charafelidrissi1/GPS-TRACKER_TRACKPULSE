@@ -36,6 +36,13 @@ export ANDROID_HOME=/path/to/Android/Sdk
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Current version: **v0.2.0** (`versionCode 7`) — the "fast & elegant" release:
+pooled HTTP connections shared by REST + WebSocket, zero blocking I/O on
+network threads, concurrent dashboard loads, cancellable report loads,
+memoized device filtering, R8 full-mode shrinking, resConfigs `en/fr/ar`,
+and a refined Material3 theme (expanded color roles, rounded shapes,
+launch splash without the white flash).
+
 With a Google Maps key baked in (optional — also configurable server-side):
 
 ```bash

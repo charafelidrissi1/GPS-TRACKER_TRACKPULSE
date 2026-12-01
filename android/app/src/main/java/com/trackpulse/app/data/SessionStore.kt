@@ -69,6 +69,16 @@ class SessionStore(private val appContext: Context) {
         }
     }
 
+    /** Non-blocking memory write for OkHttp interceptors (persistence happens
+     *  separately via [setToken]). Never blocks a network thread. */
+    fun setTokenMemory(value: String?) {
+        token = value
+    }
+
+    /** Synchronous, allocation-free read for interceptors. Never touches disk:
+     *  the in-memory mirror is warmed at startup (see TrackPulseApp). */
+    fun peekToken(): String? = token
+
     /** Synchronous read for interceptors. */
     fun tokenBlocking(): String? = token ?: runBlocking {
         runCatching { appContext.dataStore.data.first()[tokenKey] }.getOrNull().also {

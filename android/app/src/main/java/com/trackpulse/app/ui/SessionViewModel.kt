@@ -82,7 +82,7 @@ class SessionViewModel(
         if (status != null) {
             _setupRequired.value = status.setup_required
             _user.value = status.user
-            if (status.authenticated && status.user != null && store.tokenBlocking() != null) {
+            if (status.authenticated && status.user != null && store.peekToken() != null) {
                 ensureWs()
             }
         }
@@ -175,7 +175,7 @@ class SessionViewModel(
     }
 
     private fun ensureWs() {
-        val token = store.tokenBlocking()
+        val token = store.peekToken()
         val url = _serverUrl.value
         try {
             ws.start(url, token)
@@ -185,7 +185,7 @@ class SessionViewModel(
 
     fun reconnectWs() {
         try {
-            ws.updateToken(_serverUrl.value, store.tokenBlocking())
+            ws.updateToken(_serverUrl.value, store.peekToken())
         } catch (_: Exception) {
         }
     }

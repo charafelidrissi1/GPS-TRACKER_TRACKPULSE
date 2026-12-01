@@ -1,7 +1,14 @@
 package com.trackpulse.app.data
 
 import android.content.Context
+import com.trackpulse.app.BuildConfig
 import com.google.gson.GsonBuilder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -12,11 +19,12 @@ import java.util.concurrent.TimeUnit
 
 private const val SESSION_COOKIE = "tp_session"
 
-/** Adds `Cookie: tp_session=...` to every request when logged in. */
+/** Adds `Cookie: tp_session=...` to every request when logged in.
+ *  Reads the in-memory token only — never blocks the network thread. */
 private class AuthInterceptor(private val store: SessionStore) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val token = store.tokenBlocking()
+        val token = store.peekToken()
         if (token.isNullOrBlank() || request.header("Cookie")?.contains(SESSION_COOKIE) == true) {
             return chain.proceed(request)
         }
@@ -26,8 +34,12 @@ private class AuthInterceptor(private val store: SessionStore) : Interceptor {
     }
 }
 
-/** Captures the session cookie from login/setup/password-change responses. */
+/** Captures the session cookie from login/setup/password-change responses.
+ *  The in-memory token is updated synchronously (so the very next request is
+ *  authenticated); DataStore persistence happens off the network thread. */
 private class SessionCaptureInterceptor(private val store: SessionStore) : Interceptor {
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val response = chain.proceed(chain.request())
         response.headers("Set-Cookie").forEach { header ->
@@ -36,13 +48,11 @@ private class SessionCaptureInterceptor(private val store: SessionStore) : Inter
                 ?.substringAfter("=")
             if (!token.isNullOrEmpty()) {
                 if (header.contains("Max-Age=0")) {
-                    runCatching {
-                        kotlinx.coroutines.runBlocking { store.setToken(null) }
-                    }
+                    store.setTokenMemory(null)
+                    io.launch { runCatching { store.setToken(null) } }
                 } else {
-                    runCatching {
-                        kotlinx.coroutines.runBlocking { store.setToken(token) }
-                    }
+                    store.setTokenMemory(token)
+                    io.launch { runCatching { store.setToken(token) } }
                 }
             }
         }
@@ -59,22 +69,34 @@ class ApiProvider(private val store: SessionStore) {
 
     val gson = GsonBuilder().create()
 
+    /** Shared pool/dispatcher so REST + WebSocket reuse keep-alive connections. */
+    private val pool = ConnectionPool(5, 5, TimeUnit.MINUTES)
+    private val dispatcher = Dispatcher().apply {
+        maxRequests = 12
+        maxRequestsPerHost = 6
+    }
+
     @Synchronized
     fun clientFor(base: String): OkHttpClient {
         val normalized = base.trim().trimEnd('/') + "/"
         val existing = http
         if (existing != null && baseUrl == normalized) return existing
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BASIC
-        }
-        val client = OkHttpClient.Builder()
+        val builder = OkHttpClient.Builder()
+            .connectionPool(pool)
+            .dispatcher(dispatcher)
+            .retryOnConnectionFailure(true)
             .addInterceptor(AuthInterceptor(store))
             .addInterceptor(SessionCaptureInterceptor(store))
-            .addInterceptor(logging)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+        // HTTP bodies only in debug builds: zero logging overhead in release.
+        if (BuildConfig.DEBUG) {
+            builder.addInterceptor(HttpLoggingInterceptor().apply {
+                level = HttpLoggingInterceptor.Level.BASIC
+            })
+        }
+        val client = builder.build()
         http = client
         baseUrl = normalized
         api = Retrofit.Builder()

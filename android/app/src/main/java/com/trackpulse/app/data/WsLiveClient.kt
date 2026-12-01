@@ -105,7 +105,10 @@ class WsLiveClient(
     private fun scheduleReconnect(serverUrl: String, token: String?) {
         if (!running) return
         reconnectAttempt++
-        val waitMs = (2000L * reconnectAttempt).coerceAtMost(30_000L)
+        // Exponential backoff with jitter: 2s, 4s, 8s… capped at 30s.
+        // Saves battery instead of hammering a dead server on a fixed delay.
+        val exp = (2000L shl (reconnectAttempt - 1).coerceAtMost(4)).coerceAtMost(30_000L)
+        val waitMs = exp + (Math.random() * 1000L).toLong()
         scope.launch {
             delay(waitMs)
             if (running) connect(serverUrl, token)

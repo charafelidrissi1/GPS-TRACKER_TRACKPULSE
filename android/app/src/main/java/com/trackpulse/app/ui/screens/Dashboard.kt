@@ -16,9 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -81,6 +78,7 @@ import com.trackpulse.app.data.Position
 import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
+import com.trackpulse.app.ui.OnlineDot
 import com.trackpulse.app.ui.StatChip
 import com.trackpulse.app.ui.briefAddr
 import com.trackpulse.app.ui.fmtDoorsPos
@@ -141,6 +139,21 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val wsMessage by session.ws.messages.collectAsState()
 
     val snackbar = remember { SnackbarHostState() }
+
+    // Filter once per input change — reused by the maps and the device list
+    // instead of re-filtering on every recomposition (e.g. each live tick).
+    val visibleDevices = remember(devices, query, onlineOnly) {
+        if (!onlineOnly && query.isBlank()) {
+            devices
+        } else {
+            devices.filter {
+                (!onlineOnly || it.online) &&
+                    (query.isBlank() ||
+                        it.imei.contains(query, true) ||
+                        (it.name ?: "").contains(query, true))
+            }
+        }
+    }
 
     val camera: CameraPositionState = rememberCameraPositionState()
     var mapReady by remember { mutableStateOf(false) }
@@ -353,15 +366,10 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
 
             // OSM overlay sync: mirrors devices/trails/heatmap into osmdroid.
             // Amber when selected (deselect refreshes tint, like web).
-            LaunchedEffect(devices, query, onlineOnly, showHeat, heat, selected) {
+            LaunchedEffect(devices, showHeat, heat, selected) {
                 val mv = osmViewRef ?: return@LaunchedEffect
                 if (useGoogle) return@LaunchedEffect
-                val visible = devices.filter {
-                    (!onlineOnly || it.online) &&
-                        (query.isBlank() ||
-                            it.imei.contains(query, true) ||
-                            (it.name ?: "").contains(query, true))
-                }
+                val visible = visibleDevices
                 val seen = mutableSetOf<String>()
                 for (d in visible) {
                     val pos = d.latest ?: continue
@@ -445,12 +453,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     onMapLoaded = { mapReady = true },
                     onMapClick = { _ -> vm.select(null) }
                 ) {
-                    val visible = devices.filter {
-                        (!onlineOnly || it.online) &&
-                            (query.isBlank() ||
-                                it.imei.contains(query, true) ||
-                                (it.name ?: "").contains(query, true))
-                    }
+                    val visible = visibleDevices
                     visible.forEach { d ->
                         val pos = d.latest ?: return@forEach
                         val isSel = selected?.imei == d.imei
@@ -524,35 +527,30 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                         )
                     }
                 }
-                items(devices, key = { it.imei }) { d ->
-                    if ((!onlineOnly || d.online) &&
-                        (query.isBlank() || d.imei.contains(query, true) ||
-                            (d.name ?: "").contains(query, true))
-                    ) {
-                        DeviceRow(
-                            device = d,
-                            isSelected = selected?.imei == d.imei,
-                            onClick = {
-                                vm.select(d)
-                                val pos = d.latest
-                                if (pos != null) {
-                                    scope.launch {
-                                        if (useGoogleMap) {
-                                            camera.animate(
-                                                CameraUpdateFactory.newLatLngZoom(
-                                                    LatLng(pos.latitude, pos.longitude), 14f
-                                                )
+                items(visibleDevices, key = { it.imei }) { d ->
+                    DeviceRow(
+                        device = d,
+                        isSelected = selected?.imei == d.imei,
+                        onClick = {
+                            vm.select(d)
+                            val pos = d.latest
+                            if (pos != null) {
+                                scope.launch {
+                                    if (useGoogleMap) {
+                                        camera.animate(
+                                            CameraUpdateFactory.newLatLngZoom(
+                                                LatLng(pos.latitude, pos.longitude), 14f
                                             )
-                                        } else {
-                                            osmViewRef?.controller?.animateTo(
-                                                org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude)
-                                            )
-                                        }
+                                        )
+                                    } else {
+                                        osmViewRef?.controller?.animateTo(
+                                            org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude)
+                                        )
                                     }
                                 }
                             }
-                        )
-                    }
+                        }
+                    )
                 }
                 if (devices.isEmpty() && !loading) {
                     item {
@@ -592,14 +590,8 @@ private fun DeviceRow(device: Device, isSelected: Boolean, onClick: () -> Unit) 
         }
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AssistChip(
-                onClick = {},
-                label = { Text(if (device.online) "●" else "○") },
-                colors = AssistChipDefaults.assistChipColors(
-                    labelColor = if (device.online) Color(0xFF0E9F6E) else Color.Gray
-                )
-            )
-            Spacer(Modifier.width(8.dp))
+            OnlineDot(online = device.online)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(device.displayName, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -714,34 +706,55 @@ private fun VehicleBarCard(
 @Composable
 private fun VBarGrid(pos: Position, showCan: Boolean) {
     data class Tile(val label: String, val value: String, val isCan: Boolean = false)
-    val tiles = buildList {
-        add(Tile(tr("live.speed"), "${pos.speed} km/h"))
-        add(Tile(tr("live.ign"), fmtIgn(pos)))
-        add(Tile(tr("live.power"), fmtVoltPos(pos)))
-        add(Tile(tr("live.odo"), fmtOdoPos(pos)))
-        add(Tile(tr("live.fuel"), fmtFuelPos(pos)))
-        add(Tile(tr("live.fixtime"), fixClock(pos.timestamp_ms)))
-        // CAN tiles (ESP32 merge; "–" without fresh CAN).
-        add(Tile(tr("live.rpm"), pos.rpm?.let { "$it" } ?: "–", isCan = true))
-        add(Tile(tr("live.clt"), pos.coolant_c?.let { "$it °C" } ?: "–", isCan = true))
-        add(Tile(tr("live.tps"), pos.tps_pct?.let { "%.0f %%".format(it) } ?: "–", isCan = true))
-        add(Tile("H-Brk", fmtOnOff(pos.handbrake), isCan = true))
-        add(Tile(tr("live.brk"), fmtOnOff(pos.footbrake), isCan = true))
-        add(Tile(tr("live.doors"), fmtDoorsPos(pos), isCan = true))
-        add(Tile(tr("live.lights"), fmtLightsPos(pos), isCan = true))
+    // Language is part of the key so switching EN/FR/AR rebuilds labels.
+    // (tr() itself is @Composable, so labels are read outside remember.)
+    val lang = com.trackpulse.app.ui.rememberAppLang()
+    val lSpeed = tr("live.speed")
+    val lIgn = tr("live.ign")
+    val lPower = tr("live.power")
+    val lOdo = tr("live.odo")
+    val lFuel = tr("live.fuel")
+    val lFix = tr("live.fixtime")
+    val lRpm = tr("live.rpm")
+    val lClt = tr("live.clt")
+    val lTps = tr("live.tps")
+    val lBrk = tr("live.brk")
+    val lDoors = tr("live.doors")
+    val lLights = tr("live.lights")
+    val visible = remember(pos, showCan, lang) {
+        buildList {
+            add(Tile(lSpeed, "${pos.speed} km/h"))
+            add(Tile(lIgn, fmtIgn(pos)))
+            add(Tile(lPower, fmtVoltPos(pos)))
+            add(Tile(lOdo, fmtOdoPos(pos)))
+            add(Tile(lFuel, fmtFuelPos(pos)))
+            add(Tile(lFix, fixClock(pos.timestamp_ms)))
+            // CAN tiles (ESP32 merge; "–" without fresh CAN).
+            add(Tile(lRpm, pos.rpm?.let { "$it" } ?: "–", isCan = true))
+            add(Tile(lClt, pos.coolant_c?.let { "$it °C" } ?: "–", isCan = true))
+            add(Tile(lTps, pos.tps_pct?.let { "%.0f %%".format(it) } ?: "–", isCan = true))
+            add(Tile("H-Brk", fmtOnOff(pos.handbrake), isCan = true))
+            add(Tile(lBrk, fmtOnOff(pos.footbrake), isCan = true))
+            add(Tile(lDoors, fmtDoorsPos(pos), isCan = true))
+            add(Tile(lLights, fmtLightsPos(pos), isCan = true))
+        }.filter { !it.isCan || showCan || it.value != "–" }
     }
-    val visible = tiles.filter { !it.isCan || showCan || it.value != "–" }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        modifier = Modifier.fillMaxWidth().height(((visible.size + 2) / 3 * 52).dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        userScrollEnabled = false
-    ) {
-        items(visible) { t ->
-            Column {
-                Text(t.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(t.value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Plain rows (not a lazy grid): no nested-scroll machinery, no fixed-height
+    // hack — cheaper to compose and it sizes itself.
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        visible.chunked(3).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                row.forEach { t ->
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(t.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(t.value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                // Keep 3-column alignment on the last row.
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

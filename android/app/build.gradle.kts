@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        // CAN-aware (ESP32 merge), Turbo replay, CAN reports, FR/AR, Ocean.
-        versionName = "0.1.0"
+        versionCode = 7
+        // v0.2.0 "fast & elegant": pooled networking, memoized UI, expressive theme.
+        versionName = "0.2.0"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).
@@ -26,12 +26,18 @@ android {
         manifestPlaceholders["MAPS_API_KEY"] = mapsKey
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsKey\"")
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:8080\"")
+        // The app is EN/FR/AR (see Lang.kt); drop other library translations.
+        resourceConfigurations.addAll(listOf("en", "fr", "ar"))
+        vectorDrawables {
+            useSupportLibrary = true
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -39,6 +45,8 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            // Debug stays unshrunk for fast incremental builds.
+            isMinifyEnabled = false
         }
     }
 

@@ -12,6 +12,9 @@ class TrackPulseApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Warm osmdroid early so the first map opens instantly (tile source,
+        // user agent and shared prefs are ready before any MapView exists).
+        com.trackpulse.app.ui.maps.initOsm(this)
         val (store, _) = ServiceLocator.init(this)
         scope.launch { store.load() }
     }

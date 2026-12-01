@@ -17,6 +17,7 @@ import com.trackpulse.app.data.SpeedSegment
 import com.trackpulse.app.data.Stop
 import com.trackpulse.app.data.Trip
 import com.trackpulse.app.data.safeCall
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,6 +86,7 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
 
     private var serverUrl = ""
     private var attached = false
+    private var loadJob: Job? = null
 
     fun attach(url: String) {
         serverUrl = url
@@ -150,7 +152,9 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
 
     fun reload() {
         if (serverUrl.isBlank()) return
-        viewModelScope.launch {
+        // Drop stale tab loads when the user switches tabs quickly.
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _loading.value = true
             _error.value = null
             val (from, to) = range()

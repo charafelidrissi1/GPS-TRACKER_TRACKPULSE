@@ -11,6 +11,8 @@ import com.trackpulse.app.data.Position
 import com.trackpulse.app.data.ServiceLocator
 import com.trackpulse.app.data.safeCall
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +69,7 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
 
     private var serverUrl: String = ""
     private var attached = false
+    private var refreshJob: Job? = null
 
     fun attach(url: String) {
         serverUrl = url
@@ -82,18 +85,21 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
 
     fun refresh() {
         if (serverUrl.isBlank()) return
-        viewModelScope.launch {
+        // Cancel an in-flight refresh (e.g. pull-to-refresh spam) and fetch
+        // devices + events concurrently — roughly halves load time.
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _loading.value = true
             _error.value = null
-            val dev = safeCall(provider, { it.devices() }, serverUrl)
-            dev.onSuccess { list ->
+            val devDeferred = async(Dispatchers.IO) { safeCall(provider, { it.devices() }, serverUrl) }
+            val evDeferred = async(Dispatchers.IO) { safeCall(provider, { it.events(limit = 30) }, serverUrl) }
+            devDeferred.await().onSuccess { list ->
                 _devices.value = list.devices
                 _selected.value?.let { sel ->
                     _selected.value = list.devices.find { it.imei == sel.imei }
                 }
             }.onFailure { _error.value = it.message }
-            val ev = safeCall(provider, { it.events(limit = 30) }, serverUrl)
-            ev.onSuccess { _feed.value = it.events }
+            evDeferred.await().onSuccess { _feed.value = it.events }
             if (_showHeat.value) loadHeat()
             _loading.value = false
         }

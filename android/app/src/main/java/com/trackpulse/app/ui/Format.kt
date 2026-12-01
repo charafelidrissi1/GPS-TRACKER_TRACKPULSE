@@ -109,7 +109,11 @@ fun rememberOceanTheme(): Boolean {
 // --- Navigation cursor markers ------------------------------------------------------
 // Same cursor as the web maps: an arrow pointing north, spun by GPS heading.
 // Rendered once per drawable and cached (rotation is applied by the map).
+// Navigation cursor markers (Google Maps): rendered once per drawable and cached
+// (rotation is applied by the map). Guarded + capped so background threads and
+// size variants can't grow it without bound.
 private val navIconCache = mutableMapOf<Int, com.google.android.gms.maps.model.BitmapDescriptor>()
+private val navIconLock = Any()
 
 fun navArrowIcon(
     context: Context,
@@ -126,22 +130,28 @@ fun navArrowIconSized(
 ): com.google.android.gms.maps.model.BitmapDescriptor {
     // Amber when selected (matches web deselect-refresh tint), else teal/grey.
     val key = (if (online) 1 else 0) * 1000 + (if (selected) 1 else 0) * 100 + sizeDp
-    return navIconCache.getOrPut(key) {
-        val res = if (online) com.trackpulse.app.R.drawable.ic_nav_arrow
-        else com.trackpulse.app.R.drawable.ic_nav_arrow_offline
-        val drawable = androidx.core.content.ContextCompat.getDrawable(context, res)!!.mutate()
-        if (selected) {
-            // Tint the teal arrow amber for the selected vehicle.
-            val amber = android.graphics.Color.rgb(0xF5, 0x9E, 0x0B)
-            drawable.setTint(amber)
-        }
-        val sizePx = (sizeDp * context.resources.displayMetrics.density).toInt()
-        val bitmap = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-        drawable.setBounds(0, 0, sizePx, sizePx)
-        drawable.draw(canvas)
-        com.google.android.gms.maps.model.BitmapDescriptorFactory.fromBitmap(bitmap)
+    synchronized(navIconLock) {
+        navIconCache[key]?.let { return it }
     }
+    val res = if (online) com.trackpulse.app.R.drawable.ic_nav_arrow
+    else com.trackpulse.app.R.drawable.ic_nav_arrow_offline
+    val drawable = androidx.core.content.ContextCompat.getDrawable(context, res)!!.mutate()
+    if (selected) {
+        // Tint the teal arrow amber for the selected vehicle.
+        val amber = android.graphics.Color.rgb(0xF5, 0x9E, 0x0B)
+        drawable.setTint(amber)
+    }
+    val sizePx = (sizeDp * context.resources.displayMetrics.density).toInt()
+    val bitmap = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    drawable.setBounds(0, 0, sizePx, sizePx)
+    drawable.draw(canvas)
+    val descriptor = com.google.android.gms.maps.model.BitmapDescriptorFactory.fromBitmap(bitmap)
+    synchronized(navIconLock) {
+        if (navIconCache.size > 24) navIconCache.clear()
+        navIconCache[key] = descriptor
+    }
+    return descriptor
 }
 
 // --- Traccar-style Turbo speed coloring ---------------------------------------
