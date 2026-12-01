@@ -16,6 +16,8 @@ pub const MIN_STOP_SECS: i64 = 300;
 pub const GAP_SECS: i64 = 600;
 /// Minimum trip to keep (filters GPS jitter).
 pub const MIN_TRIP_DISTANCE_KM: f64 = 0.1;
+/// Legacy minimum duration, kept for API compat (distance + crawl filter now govern).
+#[allow(dead_code)]
 pub const MIN_TRIP_DURATION_SECS: i64 = 60;
 /// Implied-speed sanity cap; segments faster than this are GPS jumps.
 pub const MAX_PLAUSIBLE_KMH: f64 = 300.0;
