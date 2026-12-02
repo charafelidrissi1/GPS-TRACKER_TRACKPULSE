@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        // v0.5.0 alerts + geofence editor + replay heatmap + web commands.
-        versionName = "0.5.0"
+        versionCode = 14
+        // v0.7.0 status filters + tile studio + navigate + charts + alarm.
+        versionName = "0.7.0"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

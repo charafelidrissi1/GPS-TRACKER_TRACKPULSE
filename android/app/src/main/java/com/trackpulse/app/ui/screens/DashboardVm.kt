@@ -52,6 +52,10 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
     private val _onlineOnly = MutableStateFlow(false)
     val onlineOnly: StateFlow<Boolean> = _onlineOnly.asStateFlow()
 
+    /** Null = All; otherwise filter map + list to this VehicleState. */
+    private val _statusFilter = MutableStateFlow<VehicleState?>(null)
+    val statusFilter: StateFlow<VehicleState?> = _statusFilter.asStateFlow()
+
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
@@ -162,6 +166,10 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
 
     fun toggleOnlineOnly() {
         _onlineOnly.value = !_onlineOnly.value
+    }
+
+    fun toggleStatusFilter(s: VehicleState?) {
+        _statusFilter.value = if (_statusFilter.value == s) null else s
     }
 
     fun toggleFollow() {

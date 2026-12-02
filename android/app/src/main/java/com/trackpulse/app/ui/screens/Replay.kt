@@ -522,6 +522,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
             // Speed legend: Turbo gradient (default) vs fixed brackets (heatmap).
             if (points.isNotEmpty()) {
                 if (heatMode) SpeedBracketLegend() else SpeedLegend(minS = minS, maxS = maxS)
+                SpeedTelemetryChart(points = points, index = index)
             }
             if (points.isNotEmpty()) {
                 val size = points.size

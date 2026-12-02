@@ -124,12 +124,22 @@ fun DeviceCommandSheet(
     var preset by remember { mutableStateOf(CMD_PRESETS[0]) }
     var custom by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(false) }
-    var confirmImmobilizer by remember { mutableStateOf(false) }
+    var confirmDestructive by remember { mutableStateOf(false) }
+    var challengeCode by remember { mutableStateOf("") }
+    var codeInput by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var reply by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val history = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, String>>() }
     val command = custom.ifBlank { preset }
-    val needsConfirm = command.trim().startsWith("setdigout", ignoreCase = true)
+    val destructive = command.trim().let {
+        it.startsWith("setdigout", ignoreCase = true) || it.equals("cpureset", ignoreCase = true)
+    }
+
+    fun record(cmd: String, result: String) {
+        history.add(0, cmd to result)
+        while (history.size > 5) history.removeAt(history.size - 1)
+    }
 
     fun doSend(cmd: String) {
         sending = true; reply = null; error = null
@@ -146,9 +156,11 @@ fun DeviceCommandSheet(
                     val body = res.body()
                     if (body != null && body.ok && body.response != null) {
                         reply = body.response
+                        record(cmd, body.response.take(160))
                         onSent(cmd)
                     } else {
                         error = body?.error ?: "empty response"
+                        record(cmd, "ERR: $error")
                     }
                 } else {
                     val raw = runCatching { res.errorBody()?.string() }.getOrNull() ?: ""
@@ -159,15 +171,17 @@ fun DeviceCommandSheet(
                         403 -> "admin access required"
                         else -> raw.ifBlank { "request failed (${res.code()})" }
                     }
+                    record(cmd, "ERR: $error")
                 }
             } catch (e: Exception) {
                 error = e.message ?: "request failed"
+                record(cmd, "ERR: $error")
             }
             sending = false
         }
     }
 
-    if (!confirmImmobilizer) {
+    if (!confirmDestructive) {
         Card(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             elevation = CardDefaults.cardElevation(2.dp)
@@ -214,13 +228,31 @@ fun DeviceCommandSheet(
                 if (error != null) {
                     Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
+                if (history.isNotEmpty()) {
+                    Text(
+                        "Last ${history.size} commands",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    history.forEach { (cmd, res) ->
+                        Text(
+                            "> $cmd\n$res",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = onDismiss) { Text("Close") }
                     Button(
                         onClick = {
-                            if (needsConfirm) confirmImmobilizer = true
-                            else doSend(command)
+                            if (destructive) {
+                                challengeCode = (1000..9999).random().toString()
+                                codeInput = ""
+                                confirmDestructive = true
+                            } else doSend(command)
                         },
                         enabled = command.isNotBlank() && !sending
                     ) { Text(if (sending) "Sending…" else "Send") }
@@ -229,11 +261,28 @@ fun DeviceCommandSheet(
         }
     } else {
         AlertDialog(
-            onDismissRequest = { confirmImmobilizer = false },
-            title = { Text("Confirm immobilizer command") },
-            text = { Text("“$command” can immobilize ${device.displayName}. Continue?") },
-            confirmButton = { Button(onClick = { confirmImmobilizer = false; doSend(command) }) { Text("Confirm") } },
-            dismissButton = { TextButton(onClick = { confirmImmobilizer = false }) { Text("Back") } }
+            onDismissRequest = { confirmDestructive = false },
+            title = { Text("Destructive command") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("“$command” can immobilize or restart ${device.displayName}. Type $challengeCode to confirm.")
+                    OutlinedTextField(
+                        value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(4) },
+                        label = { Text("Confirmation code") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { confirmDestructive = false; doSend(command) },
+                    enabled = codeInput == challengeCode
+                ) { Text("Confirm & send") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDestructive = false }) { Text("Back") } }
         )
     }
 }

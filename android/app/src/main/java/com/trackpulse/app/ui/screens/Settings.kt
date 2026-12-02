@@ -160,6 +160,7 @@ fun SettingsScreen(
     var langAdmin by remember(settings) { mutableStateOf(settings?.language ?: "en") }
     val appLang by session.store.appLang.collectAsState(initial = "system")
     val alertsEnabled by session.store.alertsEnabled.collectAsState(initial = true)
+    val criticalAlarm by session.store.criticalAlarm.collectAsState(initial = true)
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
@@ -227,6 +228,20 @@ fun SettingsScreen(
                             onCheckedChange = { scope.launch { session.store.setAlertsEnabled(it) } }
                         )
                         Text(if (alertsEnabled) "On" else "Off")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.Switch(
+                            checked = criticalAlarm,
+                            onCheckedChange = { scope.launch { session.store.setCriticalAlarm(it) } }
+                        )
+                        Column {
+                            Text(if (criticalAlarm) "Critical Alarm Tone: On" else "Critical Alarm Tone: Off")
+                            Text(
+                                "Siren-grade alarm sound for tow / vibration.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

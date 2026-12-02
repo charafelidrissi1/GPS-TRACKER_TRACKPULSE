@@ -24,6 +24,8 @@ class SessionStore(private val appContext: Context) {
     private val langKey = stringPreferencesKey("app_lang")
     private val alertsEnabledKey = booleanPreferencesKey("alerts_enabled")
     private val lastAlertTsKey = longPreferencesKey("last_alert_ts")
+    private val tilesConfigKey = stringPreferencesKey("tiles_config")
+    private val criticalAlarmKey = booleanPreferencesKey("critical_alarm")
 
     /** In-memory mirror so OkHttp interceptors can read the token synchronously. */
     @Volatile var token: String? = null
@@ -97,6 +99,23 @@ class SessionStore(private val appContext: Context) {
             val cur = prefs[lastAlertTsKey] ?: 0L
             if (ts > cur) prefs[lastAlertTsKey] = ts
         }
+    }
+
+    /** Telemetry tile layout: "id:1,id:0,..." in display order (1=visible).
+     *  Empty = app default. */
+    val tilesConfig: Flow<String> =
+        appContext.dataStore.data.map { prefs -> prefs[tilesConfigKey] ?: "" }
+
+    suspend fun setTilesConfig(v: String) {
+        appContext.dataStore.edit { it[tilesConfigKey] = v.take(2000) }
+    }
+
+    /** Critical alarm tone (tow/vibration) on a dedicated alarm channel. */
+    val criticalAlarm: Flow<Boolean> =
+        appContext.dataStore.data.map { prefs -> prefs[criticalAlarmKey] ?: true }
+
+    suspend fun setCriticalAlarm(v: Boolean) {
+        appContext.dataStore.edit { it[criticalAlarmKey] = v }
     }
 
     suspend fun setToken(value: String?) {

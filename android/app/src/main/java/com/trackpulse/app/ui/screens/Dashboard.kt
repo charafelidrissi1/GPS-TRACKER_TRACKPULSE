@@ -1,7 +1,9 @@
 package com.trackpulse.app.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -21,8 +23,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -131,6 +151,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val showGeofences by vm.showGeofences.collectAsState()
     val geofences by vm.geofences.collectAsState()
     val follow by vm.follow.collectAsState()
+    val statusFilter by vm.statusFilter.collectAsState()
     val onlineOnly by vm.onlineOnly.collectAsState()
     val query by vm.query.collectAsState()
     val address by vm.address.collectAsState()
@@ -138,6 +159,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val wsReconnecting by session.ws.reconnecting.collectAsState()
     val wsMessage by session.ws.messages.collectAsState()
     val alertsEnabled by session.store.alertsEnabled.collectAsState(initial = true)
+    val criticalAlarm by session.store.criticalAlarm.collectAsState(initial = true)
     val lastAlertTs by session.store.lastAlertTs.collectAsState(initial = 0L)
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -145,22 +167,30 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
 
     // Filter once per input change — reused by the maps and the device list
     // instead of re-filtering on every recomposition (e.g. each live tick).
-    val visibleDevices = remember(devices, query, onlineOnly) {
-        if (!onlineOnly && query.isBlank()) {
-            devices
-        } else {
-            devices.filter {
-                (!onlineOnly || it.online) &&
-                    (query.isBlank() ||
-                        it.imei.contains(query, true) ||
-                        (it.name ?: "").contains(query, true))
-            }
+    val visibleDevices = remember(devices, query, onlineOnly, statusFilter) {
+        devices.filter { d ->
+            (!onlineOnly || d.online) &&
+                (statusFilter == null || vehicleStateOf(d) == statusFilter) &&
+                (query.isBlank() ||
+                    d.imei.contains(query, true) ||
+                    (d.name ?: "").contains(query, true))
         }
+    }
+
+    // Live fleet status counts for the filter strip.
+    val statusCounts = remember(devices) {
+        val m = mutableMapOf<VehicleState, Int>()
+        for (d in devices) {
+            val s = vehicleStateOf(d)
+            m[s] = (m[s] ?: 0) + 1
+        }
+        m
     }
 
     val camera: CameraPositionState = rememberCameraPositionState()
     var mapReady by remember { mutableStateOf(false) }
     var osmViewRef by remember { mutableStateOf<org.osmdroid.views.MapView?>(null) }
+    var osmLocOverlay by remember { mutableStateOf<org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay?>(null) }
     var osmCentered by remember { mutableStateOf(false) }
 
     var locationGranted by remember {
@@ -263,7 +293,11 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     snackbar.showSnackbar(m.event.message)
                 }
                 if (alertsEnabled) {
-                    val shown = com.trackpulse.app.data.NotificationHelper.notifyIfNew(context, m.event)
+                    val shown = if (criticalAlarm && com.trackpulse.app.data.isCriticalAlarm(m.event)) {
+                        com.trackpulse.app.data.NotificationHelper.notifyCritical(context, m.event)
+                    } else {
+                        com.trackpulse.app.data.NotificationHelper.notifyIfNew(context, m.event)
+                    }
                     if (shown && m.event.timestamp_ms > lastAlertTs) {
                         session.store.setLastAlertTs(m.event.timestamp_ms)
                     }
@@ -274,13 +308,19 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     }
 
     // Refresh-delivered critical events newer than the last notified timestamp.
-    LaunchedEffect(feed, alertsEnabled) {
+    LaunchedEffect(feed, alertsEnabled, criticalAlarm) {
         if (!alertsEnabled || feed.isEmpty()) return@LaunchedEffect
         val fresh = feed.filter {
             com.trackpulse.app.data.isCriticalAlert(it) && it.timestamp_ms > lastAlertTs
         }.sortedBy { it.timestamp_ms }.takeLast(3)
         if (fresh.isNotEmpty()) {
-            fresh.forEach { com.trackpulse.app.data.NotificationHelper.notifyIfNew(context, it) }
+            fresh.forEach {
+                if (criticalAlarm && com.trackpulse.app.data.isCriticalAlarm(it)) {
+                    com.trackpulse.app.data.NotificationHelper.notifyCritical(context, it)
+                } else {
+                    com.trackpulse.app.data.NotificationHelper.notifyIfNew(context, it)
+                }
+            }
             session.store.setLastAlertTs(fresh.maxOf { it.timestamp_ms })
         }
     }
@@ -421,6 +461,38 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             }
             MapLayerPill(current = mapLayer, onPick = { mapLayer = it })
 
+            // Fleet status filter strip: All / Moving / Idle / Parked / Offline.
+            LazyRow(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = statusFilter == null,
+                        onClick = { vm.toggleStatusFilter(null) },
+                        label = { Text("All ${devices.size}") }
+                    )
+                }
+                val strips = listOf(
+                    VehicleState.MOVING to "Moving",
+                    VehicleState.IDLE to "Idle",
+                    VehicleState.PARKED to "Parked",
+                    VehicleState.OFFLINE to "Offline"
+                )
+                strips.forEach { (s, label) ->
+                    item(key = "status-$s") {
+                        FilterChip(
+                            selected = statusFilter == s,
+                            onClick = { vm.toggleStatusFilter(s) },
+                            label = { Text("$label ${statusCounts[s] ?: 0}") },
+                            leadingIcon = {
+                                Text("●", color = vehicleStateColor(s))
+                            }
+                        )
+                    }
+                }
+            }
+
             // Filters
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -463,6 +535,44 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                         selected = showGeofences,
                         onClick = { vm.toggleGeofences() },
                         label = { Text("Geofences") }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = {
+                            if (!locationGranted) {
+                                permLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            } else {
+                                runCatching {
+                                    LocationServices.getFusedLocationProviderClient(context)
+                                        .lastLocation.addOnSuccessListener { loc ->
+                                            if (loc != null) {
+                                                if (useGoogleMap) {
+                                                    scope.launch {
+                                                        camera.animate(
+                                                            CameraUpdateFactory.newLatLngZoom(
+                                                                LatLng(loc.latitude, loc.longitude), 14f
+                                                            )
+                                                        )
+                                                    }
+                                                } else {
+                                                    osmViewRef?.controller?.animateTo(
+                                                        org.osmdroid.util.GeoPoint(loc.latitude, loc.longitude)
+                                                    )
+                                                    osmViewRef?.controller?.setZoom(14.0)
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        },
+                        label = { Text("Me") },
+                        leadingIcon = { Icon(Icons.Filled.MyLocation, contentDescription = null) }
                     )
                 }
                 item {
@@ -642,11 +752,24 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                                 mv.controller.setZoom(12.0)
                                 osmViewRef = mv
                                 com.trackpulse.app.ui.maps.setOsmDark(mv, darkMap)
+                                // Blue "My Location" dot (osmdroid equivalent).
+                                runCatching {
+                                    val overlay = org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay(
+                                        org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider(ctx), mv
+                                    )
+                                    overlay.enableMyLocation()
+                                    mv.overlays.add(overlay)
+                                    osmLocOverlay = overlay
+                                }
                                 mapReady = true
                             }
                         },
                         update = { mv ->
                             com.trackpulse.app.ui.maps.setOsmDark(mv, darkMap)
+                            runCatching {
+                                if (locationGranted) osmLocOverlay?.enableMyLocation()
+                                else osmLocOverlay?.disableMyLocation()
+                            }
                         },
                         modifier = Modifier.fillMaxWidth().height(300.dp)
                     )
@@ -784,10 +907,11 @@ private fun VehicleBarCard(
     onClose: () -> Unit
 ) {
     var expandedAddr by remember { mutableStateOf(false) }
-    var showCan by remember { mutableStateOf(false) }
     var showCommands by remember { mutableStateOf(false) }
+    var showTiles by remember { mutableStateOf(false) }
     var cmdNotice by remember { mutableStateOf<String?>(null) }
     val state = vehicleStateOf(device)
+    val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -824,13 +948,33 @@ private fun VehicleBarCard(
                         color = vehicleStateColor(state)
                     )
                 }
+                IconButton(onClick = { showTiles = true }) {
+                    Icon(Icons.Filled.Settings, contentDescription = "Customize tiles")
+                }
                 IconButton(onClick = onClose) {
                     Icon(Icons.Filled.Close, contentDescription = tr("live.close"))
                 }
             }
-            // Quick actions: Follow / Replay / Trips / Commands.
+            // Quick actions: Follow / Navigate / Replay / Trips / Commands.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                 FilterChip(selected = following, onClick = onToggleFollow, label = { Text(if (following) "Following" else "Follow") })
+                AssistChip(
+                    onClick = {
+                        val pos = device.latest
+                        if (pos != null) {
+                            val gmm = "google.navigation:q=${pos.latitude},${pos.longitude}"
+                            val geo = "geo:${pos.latitude},${pos.longitude}?q=${pos.latitude},${pos.longitude}"
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(gmm)))
+                            }.onFailure {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geo)))
+                                }
+                            }
+                        }
+                    },
+                    label = { Text("Navigate") }
+                )
                 AssistChip(onClick = { cmdNotice = "Open Replay tab for ${device.displayName} — Today" }, label = { Text("Replay") })
                 AssistChip(onClick = { cmdNotice = "Open Trips tab for ${device.displayName}" }, label = { Text("Trips") })
                 AssistChip(onClick = { showCommands = true }, label = { Text("Commands") })
@@ -863,16 +1007,16 @@ private fun VehicleBarCard(
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(4.dp))
-                VBarGrid(pos = pos, showCan = showCan)
-                TextButton(onClick = { showCan = !showCan }) {
-                    Text(if (showCan) tr("live.can_hide") else tr("live.can_details"))
+                TelemetryTileGrid(pos = pos)
+                if (showTiles) {
+                    CustomizeTilesSheet(onDismiss = { showTiles = false })
                 }
             }
             if (showCommands) {
                 DeviceCommandSheet(
                     device = device,
                     onDismiss = { showCommands = false },
-                    onSent = { cmd -> cmdNotice = "Command “$cmd” validated locally — server has no command endpoint yet" }
+                    onSent = { cmd -> cmdNotice = "Command sent — reply below the console" }
                 )
             }
             if (feed.isNotEmpty()) {
@@ -884,11 +1028,11 @@ private fun VehicleBarCard(
 }
 
 @Composable
-private fun VBarGrid(pos: Position, showCan: Boolean) {
-    data class Tile(val label: String, val value: String, val isCan: Boolean = false)
-    // Language is part of the key so switching EN/FR/AR rebuilds labels.
-    // (tr() itself is @Composable, so labels are read outside remember.)
-    val lang = com.trackpulse.app.ui.rememberAppLang()
+private fun TelemetryTileGrid(pos: Position) {
+    val session = LocalSession.current
+    val tilesConfig by session.store.tilesConfig.collectAsState(initial = "")
+    // Labels are read in the composable scope (tr() is @Composable);
+    // the def list itself is built in a plain function for remember {}.
     val lSpeed = tr("live.speed")
     val lIgn = tr("live.ign")
     val lPower = tr("live.power")
@@ -901,43 +1045,283 @@ private fun VBarGrid(pos: Position, showCan: Boolean) {
     val lBrk = tr("live.brk")
     val lDoors = tr("live.doors")
     val lLights = tr("live.lights")
-    val visible = remember(pos, showCan, lang) {
-        buildList {
-            add(Tile(lSpeed, "${pos.speed} km/h"))
-            add(Tile(lIgn, fmtIgn(pos)))
-            add(Tile(lPower, fmtVoltPos(pos)))
-            add(Tile(lOdo, fmtOdoPos(pos)))
-            add(Tile(lFuel, fmtFuelPos(pos)))
-            add(Tile(lFix, fixClock(pos.timestamp_ms)))
-            add(Tile("Sats/GSM", "${pos.satellites} / ${pos.gsm_signal?.toString() ?: "–"}"))
-            add(Tile("Batt", fmtVoltMv(pos.device_battery_mv)))
-            // CAN tiles (ESP32 merge; "–" without fresh CAN).
-            add(Tile(lRpm, pos.rpm?.let { "$it rpm" } ?: "–", isCan = true))
-            add(Tile(lClt, pos.coolant_c?.let { "$it °C" } ?: "–", isCan = true))
-            add(Tile(lTps, pos.tps_pct?.let { "%.0f %%".format(it) } ?: "–", isCan = true))
-            add(Tile("CAN spd", pos.spd_can?.let { "%.0f km/h".format(it) } ?: "–", isCan = true))
-            add(Tile("H-Brk", fmtOnOff(pos.handbrake), isCan = true))
-            add(Tile(lBrk, fmtOnOff(pos.footbrake), isCan = true))
-            add(Tile(lDoors, fmtDoorsPos(pos), isCan = true))
-            add(Tile(lLights, fmtLightsPos(pos), isCan = true))
-        }.filter { !it.isCan || showCan || it.value != "–" }
+    val defs = remember(lSpeed, lIgn, lPower, lOdo, lFuel, lFix, lRpm, lClt, lTps, lBrk, lDoors, lLights) {
+        buildTelemetryTileDefs(lSpeed, lIgn, lPower, lOdo, lFuel, lFix, lRpm, lClt, lTps, lBrk, lDoors, lLights)
     }
-    // Clean 2-column telemetry grid (pro layout).
+    val ordered = remember(tilesConfig, defs, pos) {
+        val parsed = parseTilesConfig(tilesConfig)
+        val byId = defs.associateBy { it.id }
+        val list = if (parsed.isEmpty()) {
+            defs.filter { it.defaultVisible }
+        } else {
+            parsed.mapNotNull { (id, vis) ->
+                byId[id]?.takeIf { vis }?.let { it to vis }
+            }.map { it.first }
+        }
+        list.mapNotNull { def ->
+            val (v, u) = def.value(pos)
+            // Hide empty CAN tiles to keep the card compact.
+            if (def.isCan && v == "–") null else TileCell(def, v, u)
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        visible.chunked(2).forEach { row ->
+        ordered.chunked(2).forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 row.forEach { t ->
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(t.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(t.value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    SensorTile(
+                        icon = t.def.icon,
+                        label = t.def.label,
+                        value = t.value,
+                        unit = t.unit,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                // Keep 2-column alignment on the last row.
                 repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
             }
+        }
+    }
+}
+
+private data class TileCell(
+    val def: TelemetryTileDef,
+    val value: String,
+    val unit: String
+)
+
+private data class TelemetryTileDef(
+    val id: String,
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val isCan: Boolean = false,
+    val defaultVisible: Boolean = true,
+    val value: (Position) -> Pair<String, String>
+)
+
+private fun buildTelemetryTileDefs(
+    lSpeed: String,
+    lIgn: String,
+    lPower: String,
+    lOdo: String,
+    lFuel: String,
+    lFix: String,
+    lRpm: String,
+    lClt: String,
+    lTps: String,
+    lBrk: String,
+    lDoors: String,
+    lLights: String
+): List<TelemetryTileDef> {
+    fun volt(mv: Long?): Pair<String, String> =
+        if (mv == null) "–" to "" else "%.2f".format(mv / 1000.0) to "V"
+    return listOf(
+        TelemetryTileDef("speed", lSpeed, Icons.Filled.Speed,
+            value = { p -> "${p.speed}" to "km/h" }),
+        TelemetryTileDef("ign", lIgn, Icons.Filled.Key,
+            value = { p -> fmtIgn(p) to "" }),
+        TelemetryTileDef("volt", lPower, Icons.Filled.BatteryChargingFull,
+            value = { p -> volt(p.vehicle_battery_mv ?: p.device_battery_mv) }),
+        TelemetryTileDef("sats", "Sats / GSM", Icons.Filled.GpsFixed,
+            value = { p -> "${p.satellites} / ${p.gsm_signal?.toString() ?: "–"}" to "" }),
+        TelemetryTileDef("odo", lOdo, Icons.Filled.Route,
+            value = { p ->
+                val v = fmtOdoPos(p)
+                if (v == "–" || !v.endsWith(" km")) v to "" else v.removeSuffix(" km") to "km"
+            }),
+        TelemetryTileDef("fuel", lFuel, Icons.Filled.LocalGasStation,
+            value = { p ->
+                val v = fmtFuelPos(p)
+                if (v == "–" || !v.endsWith(" L")) v to "" else v.removeSuffix(" L") to "L"
+            }),
+        TelemetryTileDef("fix", lFix, Icons.Filled.Schedule,
+            value = { p -> fixClock(p.timestamp_ms) to "" }),
+        TelemetryTileDef("batt", "Batt", Icons.Filled.BatteryFull,
+            defaultVisible = false,
+            value = { p -> volt(p.device_battery_mv) }),
+        TelemetryTileDef("rpm", lRpm, Icons.Filled.Build, isCan = true,
+            value = { p -> (p.rpm?.toString() ?: "–") to if (p.rpm == null) "" else "rpm" }),
+        TelemetryTileDef("clt", lClt, Icons.Filled.Thermostat, isCan = true,
+            value = { p -> (p.coolant_c?.toString() ?: "–") to if (p.coolant_c == null) "" else "°C" }),
+        TelemetryTileDef("tps", lTps, Icons.Filled.TrendingUp, isCan = true,
+            defaultVisible = false,
+            value = { p -> (p.tps_pct?.let { "%.0f".format(it) } ?: "–") to if (p.tps_pct == null) "" else "%" }),
+        TelemetryTileDef("canspd", "CAN spd", Icons.Filled.Navigation, isCan = true,
+            defaultVisible = false,
+            value = { p -> (p.spd_can?.let { "%.0f".format(it) } ?: "–") to if (p.spd_can == null) "" else "km/h" }),
+        TelemetryTileDef("hbrk", "H-Brk", Icons.Filled.Lock, isCan = true,
+            defaultVisible = false,
+            value = { p -> fmtOnOff(p.handbrake) to "" }),
+        TelemetryTileDef("fbrk", lBrk, Icons.Filled.DirectionsCar, isCan = true,
+            defaultVisible = false,
+            value = { p -> fmtOnOff(p.footbrake) to "" }),
+        TelemetryTileDef("doors", lDoors, Icons.Filled.MeetingRoom, isCan = true,
+            defaultVisible = false,
+            value = { p -> fmtDoorsPos(p) to "" }),
+        TelemetryTileDef("lights", lLights, Icons.Filled.Lightbulb, isCan = true,
+            defaultVisible = false,
+            value = { p -> fmtLightsPos(p) to "" }),
+    )
+}
+
+/** Parse "id:1,id:0" into ordered (id, visible) pairs. */
+private fun parseTilesConfig(raw: String): List<Pair<String, Boolean>> {
+    if (raw.isBlank()) return emptyList()
+    return raw.split(",").mapNotNull { part ->
+        val kv = part.split(":")
+        if (kv.size != 2) null
+        else kv[0].takeIf { it.isNotBlank() }?.let { it to (kv[1] == "1") }
+    }
+}
+
+private fun serializeTilesConfig(items: List<Pair<String, Boolean>>): String =
+    items.joinToString(",") { (id, vis) -> "$id:${if (vis) 1 else 0}" }
+
+@Composable
+private fun SensorTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    unit: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(
+            Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(end = 4.dp))
+                Text(
+                    label.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (unit.isNotEmpty()) {
+                    Text(
+                        " $unit",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomizeTilesSheet(onDismiss: () -> Unit) {
+    val session = LocalSession.current
+    val scope = rememberCoroutineScope()
+    val tilesConfig by session.store.tilesConfig.collectAsState(initial = "")
+    val lSpeed = tr("live.speed")
+    val lIgn = tr("live.ign")
+    val lPower = tr("live.power")
+    val lOdo = tr("live.odo")
+    val lFuel = tr("live.fuel")
+    val lFix = tr("live.fixtime")
+    val lRpm = tr("live.rpm")
+    val lClt = tr("live.clt")
+    val lTps = tr("live.tps")
+    val lBrk = tr("live.brk")
+    val lDoors = tr("live.doors")
+    val lLights = tr("live.lights")
+    val defs = remember(lSpeed, lIgn, lPower, lOdo, lFuel, lFix, lRpm, lClt, lTps, lBrk, lDoors, lLights) {
+        buildTelemetryTileDefs(lSpeed, lIgn, lPower, lOdo, lFuel, lFix, lRpm, lClt, lTps, lBrk, lDoors, lLights)
+    }
+    val items = remember(tilesConfig, defs) {
+        val parsed = parseTilesConfig(tilesConfig)
+        if (parsed.isEmpty()) {
+            defs.map { it.id to it.defaultVisible }.toMutableList()
+        } else {
+            val known = defs.map { it.id }.toSet()
+            val ordered = parsed.filter { it.first in known }.toMutableList()
+            // Append any new tiles added by updates.
+            defs.forEach { d ->
+                if (ordered.none { it.first == d.id }) ordered.add(d.id to d.defaultVisible)
+            }
+            ordered
+        }
+    }
+    val byId = remember(defs) { defs.associateBy { it.id } }
+
+    fun persist(next: List<Pair<String, Boolean>>) {
+        scope.launch { session.store.setTilesConfig(serializeTilesConfig(next)) }
+    }
+
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text("Customize tiles", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Toggle and reorder the sensor tiles on your vehicle card.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.foundation.lazy.LazyColumn {
+                items(items.size) { idx ->
+                    val (id, vis) = items[idx]
+                    val def = byId[id] ?: return@items
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(def.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(def.label, modifier = Modifier.weight(1f),
+                            color = if (vis) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                        IconButton(
+                            onClick = {
+                                if (idx > 0) {
+                                    val next = items.toMutableList()
+                                    val tmp = next[idx - 1]; next[idx - 1] = next[idx]; next[idx] = tmp
+                                    persist(next)
+                                }
+                            },
+                            enabled = idx > 0
+                        ) { Text("↑") }
+                        IconButton(
+                            onClick = {
+                                if (idx < items.size - 1) {
+                                    val next = items.toMutableList()
+                                    val tmp = next[idx + 1]; next[idx + 1] = next[idx]; next[idx] = tmp
+                                    persist(next)
+                                }
+                            },
+                            enabled = idx < items.size - 1
+                        ) { Text("↓") }
+                        androidx.compose.material3.Switch(
+                            checked = vis,
+                            onCheckedChange = {
+                                val next = items.toMutableList()
+                                next[idx] = id to it
+                                persist(next)
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

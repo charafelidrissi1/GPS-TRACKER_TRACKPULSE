@@ -297,7 +297,23 @@ private fun TripsPane(trips: List<Trip>) {
         EmptyState(tr("rep.no_trips"), tr("rep.no_trips_hint"))
         return
     }
+    // 7-day distance rollup from the loaded trips (no extra API call).
+    val weekly = remember(trips) {
+        val zone = java.time.ZoneId.systemDefault()
+        trips.groupBy { t ->
+            java.time.Instant.ofEpochMilli(t.start_ms).atZone(zone).toLocalDate()
+        }.toSortedMap()
+            .map { (d, ts) ->
+                d.format(java.time.format.DateTimeFormatter.ofPattern("MMM d")) to
+                    ts.sumOf { it.distance_km }
+            }.takeLast(7)
+    }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
+        if (weekly.isNotEmpty()) {
+            item(key = "trips-weekly") {
+                WeeklyDistanceBarChart(entries = weekly)
+            }
+        }
         items(trips) { t ->
             Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Column(Modifier.padding(12.dp)) {

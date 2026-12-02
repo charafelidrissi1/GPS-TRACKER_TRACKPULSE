@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         handleFocusIntent(intent)
         com.trackpulse.app.data.NotificationHelper.ensureChannel(this)
+        com.trackpulse.app.data.NotificationHelper.ensureCriticalChannel(this)
         enableEdgeToEdge()
         val (store, provider) = ServiceLocator.init(this)
         setContent {
