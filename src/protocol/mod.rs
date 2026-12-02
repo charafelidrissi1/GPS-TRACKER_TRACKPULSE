@@ -821,6 +821,9 @@ pub fn parse_avl_packet_genuine(
     Err(last_err)
 }
 
+/// Teltonika Codec 12 GPRS commands (server → device 0x05, device → server 0x06).
+pub mod codec12;
+
 #[cfg(test)]
 mod tests {
     use super::*;

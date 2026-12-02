@@ -206,6 +206,10 @@ pub fn router(state: AppState) -> Router {
             "/api/devices/{imei}",
             patch(devices::update_device).delete(devices::delete_device),
         )
+        .route(
+            "/api/devices/{imei}/command",
+            post(devices::send_command),
+        )
         .route("/api/stats", get(get_stats))
         .route("/api/positions", get(get_positions))
         .route("/api/positions/{imei}", get(get_positions_by_imei))

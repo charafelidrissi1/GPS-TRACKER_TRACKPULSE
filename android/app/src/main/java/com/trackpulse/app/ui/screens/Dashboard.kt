@@ -67,8 +67,6 @@ import com.google.maps.android.compose.Circle
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.Marker
-import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.rememberCameraPositionState
 import com.trackpulse.app.LocalSession
@@ -87,11 +85,10 @@ import com.trackpulse.app.ui.fmtIgn
 import com.trackpulse.app.ui.fmtLightsPos
 import com.trackpulse.app.ui.fmtOdoPos
 import com.trackpulse.app.ui.fmtOnOff
+import com.trackpulse.app.ui.fmtVoltMv
 import com.trackpulse.app.ui.fmtVoltPos
 import com.trackpulse.app.ui.formatDateTime
-import com.trackpulse.app.ui.formatKm
 import com.trackpulse.app.ui.formatTime
-import com.trackpulse.app.ui.navArrowIcon
 import com.trackpulse.app.ui.rememberAppDarkTheme
 import com.trackpulse.app.ui.trackDistanceKm
 import com.trackpulse.app.ui.tr
@@ -444,8 +441,8 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                         }
                     }
                     val e = osmMarkers[d.imei] ?: continue
-                    e.marker.position = gp
-                    e.marker.rotation = pos.angle.toFloat()
+                    // Smooth 800ms position + bearing glide (cancels in-flight).
+                    com.trackpulse.app.ui.maps.animateOsmMarker(e, mv, gp, pos.angle.toFloat())
                     e.marker.snippet = "${pos.speed} km/h • ${if (d.online) "online" else "offline"}"
                     @Suppress("UNCHECKED_CAST")
                     val trailPts = (e.marker.relatedObject as? MutableList<org.osmdroid.util.GeoPoint>)
@@ -458,6 +455,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 for (id in gone) {
                     val e = osmMarkers.remove(id)
                     if (e != null) {
+                        e.animator?.cancel()
                         mv.overlays.remove(e.marker)
                         if (e.trail != null) mv.overlays.remove(e.trail)
                     }
@@ -504,15 +502,12 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 ) {
                     val visible = visibleDevices
                     visible.forEach { d ->
-                        val pos = d.latest ?: return@forEach
+                        if (d.latest == null) return@forEach
                         val isSel = selected?.imei == d.imei
-                        Marker(
-                            state = MarkerState(LatLng(pos.latitude, pos.longitude)),
-                            title = d.displayName,
-                            snippet = "${pos.speed} km/h • ${if (d.online) "online" else "offline"}",
-                            icon = navArrowIcon(context, d.online, isSel),
-                            rotation = pos.angle.toFloat(),
-                            anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                        SmoothDeviceMarker(
+                            device = d,
+                            isSelected = isSel,
+                            context = context,
                             onClick = { vm.select(d); false }
                         )
                     }
@@ -809,20 +804,22 @@ private fun VBarGrid(pos: Position, showCan: Boolean) {
             add(Tile(lOdo, fmtOdoPos(pos)))
             add(Tile(lFuel, fmtFuelPos(pos)))
             add(Tile(lFix, fixClock(pos.timestamp_ms)))
+            add(Tile("Sats/GSM", "${pos.satellites} / ${pos.gsm_signal?.toString() ?: "–"}"))
+            add(Tile("Batt", fmtVoltMv(pos.device_battery_mv)))
             // CAN tiles (ESP32 merge; "–" without fresh CAN).
-            add(Tile(lRpm, pos.rpm?.let { "$it" } ?: "–", isCan = true))
+            add(Tile(lRpm, pos.rpm?.let { "$it rpm" } ?: "–", isCan = true))
             add(Tile(lClt, pos.coolant_c?.let { "$it °C" } ?: "–", isCan = true))
             add(Tile(lTps, pos.tps_pct?.let { "%.0f %%".format(it) } ?: "–", isCan = true))
+            add(Tile("CAN spd", pos.spd_can?.let { "%.0f km/h".format(it) } ?: "–", isCan = true))
             add(Tile("H-Brk", fmtOnOff(pos.handbrake), isCan = true))
             add(Tile(lBrk, fmtOnOff(pos.footbrake), isCan = true))
             add(Tile(lDoors, fmtDoorsPos(pos), isCan = true))
             add(Tile(lLights, fmtLightsPos(pos), isCan = true))
         }.filter { !it.isCan || showCan || it.value != "–" }
     }
-    // Plain rows (not a lazy grid): no nested-scroll machinery, no fixed-height
-    // hack — cheaper to compose and it sizes itself.
+    // Clean 2-column telemetry grid (pro layout).
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        visible.chunked(3).forEach { row ->
+        visible.chunked(2).forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -833,8 +830,8 @@ private fun VBarGrid(pos: Position, showCan: Boolean) {
                         Text(t.value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                // Keep 3-column alignment on the last row.
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                // Keep 2-column alignment on the last row.
+                repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

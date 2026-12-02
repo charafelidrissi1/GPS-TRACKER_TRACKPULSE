@@ -24,10 +24,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -91,7 +94,6 @@ fun LiveBanner(connected: Boolean, reconnecting: Boolean) {
 // ---------------------------------------------------------------------------
 
 enum class MapLayer { STANDARD, SATELLITE, DARK }
-
 @Composable
 fun MapLayerPill(current: MapLayer, onPick: (MapLayer) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
@@ -102,8 +104,9 @@ fun MapLayerPill(current: MapLayer, onPick: (MapLayer) -> Unit) {
 }
 
 // ---------------------------------------------------------------------------
-// Teltonika GPRS command console (UI only: server has no command endpoint).
-// Presets + custom input, confirmation for immobilizer-class commands.
+// Teltonika GPRS command console (live): POST /api/devices/{imei}/command.
+// Presets + custom input, confirmation for immobilizer-class commands,
+// spinner while awaiting the device reply, raw response box, 409 handling.
 // ---------------------------------------------------------------------------
 
 private val CMD_PRESETS = listOf("getinfo", "getgps", "getio", "cpureset", "setdigout 1", "setdigout 0")
@@ -115,12 +118,54 @@ fun DeviceCommandSheet(
     onDismiss: () -> Unit,
     onSent: (String) -> Unit
 ) {
+    val session = com.trackpulse.app.LocalSession.current
+    val serverUrl by session.serverUrl.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var preset by remember { mutableStateOf(CMD_PRESETS[0]) }
     var custom by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(false) }
     var confirmImmobilizer by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var reply by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     val command = custom.ifBlank { preset }
     val needsConfirm = command.trim().startsWith("setdigout", ignoreCase = true)
+
+    fun doSend(cmd: String) {
+        sending = true; reply = null; error = null
+        scope.launch {
+            try {
+                val provider = com.trackpulse.app.data.ServiceLocator.provider
+                if (provider == null) {
+                    error = "API not ready"; sending = false; return@launch
+                }
+                val url = serverUrl.ifBlank { com.trackpulse.app.BuildConfig.DEFAULT_SERVER_URL }
+                val res = provider.apiFor(com.trackpulse.app.data.ApiProvider.normalizeServerUrl(url))
+                    .sendCommand(device.imei, mapOf("command" to cmd))
+                if (res.isSuccessful) {
+                    val body = res.body()
+                    if (body != null && body.ok && body.response != null) {
+                        reply = body.response
+                        onSent(cmd)
+                    } else {
+                        error = body?.error ?: "empty response"
+                    }
+                } else {
+                    val raw = runCatching { res.errorBody()?.string() }.getOrNull() ?: ""
+                    error = when (res.code()) {
+                        409 -> "device offline (no live TCP socket)"
+                        504 -> "device response timeout (10s)"
+                        503 -> "device busy (another command in flight)"
+                        403 -> "admin access required"
+                        else -> raw.ifBlank { "request failed (${res.code()})" }
+                    }
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "request failed"
+            }
+            sending = false
+        }
+    }
 
     if (!confirmImmobilizer) {
         Card(
@@ -130,7 +175,7 @@ fun DeviceCommandSheet(
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Send command — ${device.displayName}", fontWeight = FontWeight.Bold)
                 Text(
-                    "Teltonika GPRS commands. The Rust server currently has no command endpoint, so commands are validated locally and reported — nothing is transmitted yet.",
+                    "Live Teltonika Codec 12 GPRS via POST /api/devices/{imei}/command (admin, 10s timeout).",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -152,16 +197,33 @@ fun DeviceCommandSheet(
                     label = { Text("Custom command (optional override)") },
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
+                if (sending) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.padding(4.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Awaiting device reply…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (reply != null) {
+                    OutlinedTextField(
+                        value = reply!!, onValueChange = {}, readOnly = true,
+                        label = { Text("Device reply (raw)") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 3
+                    )
+                }
+                if (error != null) {
+                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    TextButton(onClick = onDismiss) { Text("Close") }
                     Button(
                         onClick = {
                             if (needsConfirm) confirmImmobilizer = true
-                            else { onSent(command); onDismiss() }
+                            else doSend(command)
                         },
-                        enabled = command.isNotBlank()
-                    ) { Text("Send") }
+                        enabled = command.isNotBlank() && !sending
+                    ) { Text(if (sending) "Sending…" else "Send") }
                 }
             }
         }
@@ -170,7 +232,7 @@ fun DeviceCommandSheet(
             onDismissRequest = { confirmImmobilizer = false },
             title = { Text("Confirm immobilizer command") },
             text = { Text("“$command” can immobilize ${device.displayName}. Continue?") },
-            confirmButton = { Button(onClick = { onSent(command); onDismiss() }) { Text("Confirm") } },
+            confirmButton = { Button(onClick = { confirmImmobilizer = false; doSend(command) }) { Text("Confirm") } },
             dismissButton = { TextButton(onClick = { confirmImmobilizer = false }) { Text("Back") } }
         )
     }
@@ -231,4 +293,55 @@ fun EventSeverityRow(imei: String, type: String, message: String, ts: Long) {
         }
         AssistChip(onClick = {}, label = { Text(type.take(12)) })
     }
+}
+
+// ---------------------------------------------------------------------------
+// Smooth marker animation: per-device 800ms lat/lng + bearing interpolation.
+// Cancels in-flight animation when a new WebSocket position arrives.
+// ---------------------------------------------------------------------------
+
+private fun lerp(a: Double, b: Double, t: Float): Double = a + (b - a) * t
+
+private fun shortestBearingDelta(from: Float, to: Float): Float =
+    ((to - from + 540f) % 360f) - 180f
+
+@Composable
+fun SmoothDeviceMarker(
+    device: Device,
+    isSelected: Boolean,
+    context: android.content.Context,
+    onClick: () -> Boolean
+) {
+    val pos = device.latest ?: return
+    val target = com.google.android.gms.maps.model.LatLng(pos.latitude, pos.longitude)
+    val targetRot = pos.angle.toFloat()
+    var current by remember(device.imei) { mutableStateOf(target) }
+    var rotation by remember(device.imei) { mutableStateOf(targetRot) }
+    androidx.compose.runtime.LaunchedEffect(target, targetRot) {
+        val start = current
+        val startRot = rotation
+        val dLat = target.latitude - start.latitude
+        val dLng = target.longitude - start.longitude
+        val dRot = shortestBearingDelta(startRot, targetRot)
+        // ~800ms, 16 frames.
+        repeat(16) { i ->
+            val t = (i + 1) / 16f
+            current = com.google.android.gms.maps.model.LatLng(
+                start.latitude + dLat * t, start.longitude + dLng * t
+            )
+            rotation = startRot + dRot * t
+            kotlinx.coroutines.delay(50)
+        }
+        current = target
+        rotation = targetRot
+    }
+    com.google.maps.android.compose.Marker(
+        state = com.google.maps.android.compose.MarkerState(position = current),
+        title = device.displayName,
+        snippet = "${pos.speed} km/h • ${if (device.online) "online" else "offline"}",
+        icon = com.trackpulse.app.ui.navArrowIcon(context, device.online, isSelected),
+        rotation = rotation,
+        anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+        onClick = { onClick() }
+    )
 }

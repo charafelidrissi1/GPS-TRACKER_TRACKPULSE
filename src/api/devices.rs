@@ -151,3 +151,82 @@ pub async fn delete_device(
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not delete device"),
     }
 }
+
+/// GPRS command request body.
+#[derive(Deserialize)]
+pub struct SendCommandRequest {
+    pub command: String,
+}
+
+/// POST /api/devices/{imei}/command — send a Teltonika Codec 12 GPRS command
+/// to the live tracker socket and await its `0x06` reply (10s timeout).
+/// Admin-only. Returns `{ok:true, response}` or `409` offline / `504` timeout.
+pub async fn send_command(
+    Path(imei): Path<String>,
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Json(body): Json<SendCommandRequest>,
+) -> Response {
+    if let Some(response) = admin_guard(&current) {
+        return response;
+    }
+    if let Err(message) = validate_imei(&imei) {
+        return error(StatusCode::BAD_REQUEST, &message);
+    }
+    let command = body.command.trim().to_string();
+    if command.is_empty() || command.len() > 500 {
+        return error(StatusCode::BAD_REQUEST, "command must be 1..=500 chars");
+    }
+    if !command.is_ascii() {
+        return error(StatusCode::BAD_REQUEST, "command must be ASCII");
+    }
+
+    let sender = {
+        state
+            .commands
+            .lock()
+            .unwrap()
+            .get(&imei)
+            .cloned()
+    };
+    let sender = match sender {
+        Some(s) => s,
+        None => return error(StatusCode::CONFLICT, "device offline"),
+    };
+
+    let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
+    let pending = crate::ws::PendingCommand {
+        command: command.clone(),
+        responder: resp_tx,
+    };
+    if sender.send(pending).is_err() {
+        return error(StatusCode::CONFLICT, "device offline");
+    }
+
+    // Log the outgoing command.
+    {
+        let now = chrono::Utc::now().timestamp_millis() as u64;
+        let guard = state.storage.lock().unwrap();
+        let _ = guard.create_event(&imei, "command", &format!("> {}", command), now);
+    }
+
+    match tokio::time::timeout(std::time::Duration::from_secs(10), resp_rx).await {
+        Ok(Ok(Ok(reply))) => {
+            let now = chrono::Utc::now().timestamp_millis() as u64;
+            let guard = state.storage.lock().unwrap();
+            let _ = guard.create_event(&imei, "command_response", &reply, now);
+            Json(json!({ "ok": true, "response": reply })).into_response()
+        }
+        Ok(Ok(Err(e))) => {
+            if e.contains("busy") {
+                error(StatusCode::SERVICE_UNAVAILABLE, &e)
+            } else if e.contains("disconnected") || e.contains("offline") {
+                error(StatusCode::CONFLICT, "device offline")
+            } else {
+                error(StatusCode::INTERNAL_SERVER_ERROR, &e)
+            }
+        }
+        Ok(Err(_)) => error(StatusCode::CONFLICT, "device offline"),
+        Err(_) => error(StatusCode::GATEWAY_TIMEOUT, "device response timeout"),
+    }
+}

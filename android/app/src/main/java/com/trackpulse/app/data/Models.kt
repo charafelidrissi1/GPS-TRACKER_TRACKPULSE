@@ -332,6 +332,11 @@ data class HeatmapResponse(
     val points_scanned: Int = 0
 )
 data class OkResponse(val ok: Boolean = false)
+data class CommandResult(
+    val ok: Boolean = false,
+    val response: String? = null,
+    val error: String? = null
+)
 data class DeviceResult(val ok: Boolean = false, val device: Device? = null)
 data class UserResult(val ok: Boolean = false, val user: User? = null)
 data class AssignedDevices(val devices: List<String> = emptyList())

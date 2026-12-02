@@ -148,8 +148,38 @@ fun speedArrowMarker(
 data class OsmDeviceOverlay(
     val marker: org.osmdroid.views.overlay.Marker,
     var trail: org.osmdroid.views.overlay.Polyline?,
-    var iconKey: String = ""
+    var iconKey: String = "",
+    var animator: android.animation.ValueAnimator? = null
 )
+
+/** Animate an OSM marker position + bearing over ~800ms (cancels in-flight). */
+fun animateOsmMarker(
+    entry: OsmDeviceOverlay,
+    map: org.osmdroid.views.MapView,
+    to: GeoPoint,
+    toBearing: Float
+) {
+    entry.animator?.cancel()
+    val from = GeoPoint(entry.marker.position.latitude, entry.marker.position.longitude)
+    val fromRot = entry.marker.rotation
+    // Shortest-arc bearing delta.
+    var dRot = ((toBearing - fromRot + 540f) % 360f) - 180f
+    val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 800
+        interpolator = android.view.animation.LinearInterpolator()
+        addUpdateListener { v ->
+            val t = (v.animatedValue as Float).coerceIn(0f, 1f)
+            entry.marker.position = GeoPoint(
+                from.latitude + (to.latitude - from.latitude) * t,
+                from.longitude + (to.longitude - from.longitude) * t
+            )
+            entry.marker.rotation = fromRot + dRot * t
+            map.invalidate()
+        }
+    }
+    entry.animator = anim
+    anim.start()
+}
 
 /** Approximate circle as a polygon (meters, WGS84). */
 fun circlePoints(center: GeoPoint, radiusM: Double, steps: Int = 48): List<GeoPoint> {

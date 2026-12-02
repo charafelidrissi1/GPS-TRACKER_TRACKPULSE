@@ -18,6 +18,22 @@ use tokio::sync::broadcast;
 use crate::api::auth::CurrentUser;
 use crate::storage::{Position, SqliteStorage};
 
+/// A GPRS command waiting to be written to a live tracker socket.
+/// The TCP connection task writes the Codec 12 packet and completes
+/// `responder` when the `0x06` reply arrives (or drops it on disconnect).
+pub struct PendingCommand {
+    pub command: String,
+    pub responder: tokio::sync::oneshot::Sender<Result<String, String>>,
+}
+
+/// Live tracker sockets by IMEI. The TCP server inserts on login and removes
+/// on disconnect; the HTTP API looks up entries to send Codec 12 commands.
+pub type CommandRegistry = Arc<
+    std::sync::Mutex<
+        std::collections::HashMap<String, tokio::sync::mpsc::UnboundedSender<PendingCommand>>,
+    >,
+>;
+
 /// Message broadcast from the server to all dashboard WebSocket clients.
 #[derive(Clone, Debug)]
 pub enum ServerMessage {
@@ -30,6 +46,7 @@ pub enum ServerMessage {
 pub struct AppState {
     pub storage: Arc<std::sync::Mutex<SqliteStorage>>,
     pub tx: broadcast::Sender<ServerMessage>,
+    pub commands: CommandRegistry,
 }
 
 /// Handle an incoming WebSocket upgrade request.

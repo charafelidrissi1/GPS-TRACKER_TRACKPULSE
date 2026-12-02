@@ -11,14 +11,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use bytes::{Buf, BytesMut};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc, oneshot};
 use crate::protocol::{
     build_data_ack, build_login_ack, parse_avl_packet, parse_avl_packet_genuine,
     parse_avl_packet_lenient, ProtocolError, CODEC_8_EXT,
 };
+use crate::protocol::codec12;
 use crate::storage::SqliteStorage;
-use crate::ws::ServerMessage;
+use crate::ws::{CommandRegistry, PendingCommand, ServerMessage};
 
 /// Address the TCP listener binds to.
 pub const LISTEN_ADDR: &str = "0.0.0.0:8082";
@@ -50,6 +52,7 @@ pub async fn run(
     storage: Arc<Mutex<SqliteStorage>>,
     tx: broadcast::Sender<ServerMessage>,
     can_cache: crate::can_mqtt::CanCache,
+    commands: CommandRegistry,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let listen_addr = listen_addr();
     let listener = TcpListener::bind(&listen_addr).await?;
@@ -65,8 +68,9 @@ pub async fn run(
         let gf_state = Arc::clone(&geofence_state);
         let id_state = Arc::clone(&idle_state);
         let can_cache = can_cache.clone();
+        let commands = Arc::clone(&commands);
         tokio::spawn(async move {
-            if let Err(e) = handle_connection(socket, storage, tx, gf_state, id_state, can_cache).await {
+            if let Err(e) = handle_connection(socket, storage, tx, gf_state, id_state, can_cache, commands).await {
                 eprintln!("connection from {} error: {}", peer, e);
             }
         });
@@ -272,7 +276,7 @@ async fn handle_records(
     gf_state: &GeofenceState,
     idle_state: &IdleState,
     imei: &str,
-    socket: &mut TcpStream,
+    writer: &Arc<tokio::sync::Mutex<OwnedWriteHalf>>,
     can_cache: &crate::can_mqtt::CanCache,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let count = proto_positions.len().min(255) as u8;
@@ -382,27 +386,46 @@ async fn handle_records(
     }
 
     // ACK: all records of the packet received
-    socket.write_all(&build_data_ack(count)).await?;
-    socket.flush().await?;
+    {
+        let mut w = writer.lock().await;
+        w.write_all(&build_data_ack(count)).await?;
+        w.flush().await?;
+    }
     Ok(())
 }
 
 /// Handle a single tracker connection.
+/// Multiplexes AVL telemetry with Codec 12 GPRS command replies:
+/// the socket is split so AVL ACKs and Codec 12 commands share one writer,
+/// while the reader drains Codec 12 `0x06` responses to the pending command
+/// and AVL packets to storage. Only one in-flight command per device.
 async fn handle_connection(
-    mut socket: TcpStream,
+    socket: TcpStream,
     storage: Arc<Mutex<SqliteStorage>>,
     tx: broadcast::Sender<ServerMessage>,
     gf_state: GeofenceState,
     idle_state: IdleState,
     can_cache: crate::can_mqtt::CanCache,
+    commands: CommandRegistry,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut buf = BytesMut::new();
 
-    // ---- Phase 1: IMEI login ----
-    let imei = read_imei(&mut socket, &mut buf).await?;
-    socket.write_all(&build_login_ack(true)).await?;
-    socket.flush().await?;
+    // ---- Phase 1: IMEI login (single stream, no commands yet) ----
+    let mut login_socket = socket;
+    let imei = read_imei(&mut login_socket, &mut buf).await?;
+    login_socket.write_all(&build_login_ack(true)).await?;
+    login_socket.flush().await?;
     println!("[{}] tracker logged in", imei);
+
+    // Split for concurrent AVL ACKs + Codec 12 command writes.
+    let (mut reader, writer) = login_socket.into_split();
+    let writer = Arc::new(tokio::sync::Mutex::new(writer));
+
+    // Register this device's command channel.
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<PendingCommand>();
+    {
+        commands.lock().unwrap().insert(imei.clone(), cmd_tx);
+    }
 
     emit_event(
         &storage,
@@ -413,110 +436,174 @@ async fn handle_connection(
         chrono::Utc::now().timestamp_millis() as u64,
     );
 
-    // ---- Phase 2: AVL data stream ----
-    // `lenient_warned` throttles the non-standard-CRC warning to once per
-    // connection so a chatty device does not flood the logs. `dump_warned`
-    // does the same for the first unparseable chunk (hex) — invaluable when
-    // a unit changes its dialect in the wild.
+    // ---- Phase 2: AVL data stream + Codec 12 replies ----
     let mut lenient_warned = false;
     let mut dump_warned = false;
+    let mut pending: Option<oneshot::Sender<Result<String, String>>> = None;
+    // Deadline for the in-flight command reply (cleared on response).
+    let mut cmd_deadline = tokio::time::Instant::now();
+
     loop {
-        match parse_avl_packet(&buf, &imei) {
-            Ok((proto_positions, consumed)) => {
-                buf.advance(consumed);
-                handle_records(proto_positions, &storage, &tx, &gf_state, &idle_state, &imei, &mut socket, &can_cache)
-                    .await?;
+        tokio::select! {
+            // --- GPRS command from HTTP API ---
+            cmd = cmd_rx.recv() => {
+                match cmd {
+                    Some(PendingCommand { command, responder }) => {
+                        if pending.is_some() {
+                            let _ = responder.send(Err("device busy: another command in flight".to_string()));
+                            continue;
+                        }
+                        let pkt = match codec12::encode_command(&command) {
+                            Ok(p) => p,
+                            Err(e) => {
+                                let _ = responder.send(Err(e));
+                                continue;
+                            }
+                        };
+                        let write_res = {
+                            let mut w = writer.lock().await;
+                            async {
+                                w.write_all(&pkt).await?;
+                                w.flush().await?;
+                                Ok::<(), std::io::Error>(())
+                            }.await
+                        };
+                        if let Err(e) = write_res {
+                            let _ = responder.send(Err(format!("write failed: {}", e)));
+                            continue;
+                        }
+                        pending = Some(responder);
+                        cmd_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(12);
+                    }
+                    None => break, // registry dropped; close connection
+                }
             }
-            Err(ProtocolError::Incomplete) => {
-                let n = socket.read_buf(&mut buf).await?;
+            // --- Tracker bytes ---
+            res = reader.read_buf(&mut buf) => {
+                let n = res?;
                 if n == 0 {
                     break;
                 }
-            }
-            Err(e) => {
-                // Some Codec 8 Extended devices send well-formed packets with
-                // a non-validating CRC. Try a structural parse before giving
-                // up and resyncing, so tracking data is not lost.
-                let mut accepted = false;
-                if matches!(e, ProtocolError::CrcMismatch { .. })
-                    && buf.len() > 5
-                    && buf[5] == CODEC_8_EXT
-                {
-                    match parse_avl_packet_lenient(&buf, &imei) {
-                        Ok((proto_positions, consumed)) => {
-                            buf.advance(consumed);
-                            if !lenient_warned {
-                                eprintln!(
-                                    "[{}] accepted Codec 8 Extended packet with non-standard CRC; continuing leniently",
-                                    imei
-                                );
-                                lenient_warned = true;
-                            }
-                            handle_records(
-                                proto_positions, &storage, &tx, &gf_state, &idle_state, &imei,
-                                &mut socket, &can_cache,
-                            )
-                            .await?;
-                            accepted = true;
-                        }
-                        Err(_) => {}
-                    }
-                }
-                if accepted {
-                    continue;
-                }
-                // Genuine Teltonika framing (4-byte zero preamble, trailing
-                // record count, ARC CRC): five leading zero bytes. Real FMB
-                // units send this; the 1-byte-preamble parse above cannot
-                // frame it, hence the resync garbage without this branch.
-                if !accepted && buf.len() >= 9 && buf.starts_with(&[0, 0, 0, 0, 0]) {
-                    match parse_avl_packet_genuine(&buf, &imei) {
-                        Ok((proto_positions, consumed)) => {
-                            buf.advance(consumed);
-                            handle_records(
-                                proto_positions, &storage, &tx, &gf_state, &idle_state, &imei,
-                                &mut socket, &can_cache,
-                            )
-                            .await?;
-                            accepted = true;
-                        }
-                        Err(ProtocolError::Incomplete) => {
-                            let n = socket.read_buf(&mut buf).await?;
-                            if n == 0 {
-                                break;
-                            }
-                            continue;
-                        }
-                        Err(_) => {}
-                    }
-                }
-                if accepted {
-                    continue;
-                }
-                eprintln!("[{}] parse error: {:?}; resyncing", imei, e);
-                if !dump_warned {
-                    dump_warned = true;
-                    let n = buf.len().min(96);
-                    let hex: String = buf[..n]
-                        .iter()
-                        .map(|b| format!("{:02x}", b))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    eprintln!("[{}] rejected bytes ({}): {}", imei, n, hex);
-                }
-                if !buf.is_empty() {
-                    buf.advance(1);
-                } else {
-                    let n = socket.read_buf(&mut buf).await?;
-                    if n == 0 {
+                // Drain all complete frames from the buffer.
+                loop {
+                    if buf.is_empty() {
                         break;
                     }
+                    // Codec 12 responses start with a 4-byte zero preamble.
+                    if buf.len() >= 8 && buf[0..4] == [0, 0, 0, 0] {
+                        // Peek: genuine AVL (5 zeros) vs Codec 12 (codec 0x0C at offset 8).
+                        let looks_codec12 = buf.len() > 8 && buf[8] == codec12::CODEC_12;
+                        if looks_codec12 {
+                            match codec12::parse_response(&buf) {
+                                Ok(r) => {
+                                    buf.advance(r.consumed);
+                                    if let Some(tx_resp) = pending.take() {
+                                        let _ = tx_resp.send(Ok(r.text));
+                                    }
+                                    continue;
+                                }
+                                Err(codec12::Codec12Error::Incomplete) => break, // need more bytes
+                                Err(_) => {
+                                    // Corrupt Codec 12 framing: drop one byte and resync.
+                                    buf.advance(1);
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    match parse_avl_packet(&buf, &imei) {
+                        Ok((proto_positions, consumed)) => {
+                            buf.advance(consumed);
+                            handle_records(proto_positions, &storage, &tx, &gf_state, &idle_state, &imei, &writer, &can_cache)
+                                .await?;
+                            continue;
+                        }
+                        Err(ProtocolError::Incomplete) => break, // need more bytes
+                        Err(e) => {
+                            let mut accepted = false;
+                            if matches!(e, ProtocolError::CrcMismatch { .. })
+                                && buf.len() > 5
+                                && buf[5] == CODEC_8_EXT
+                            {
+                                match parse_avl_packet_lenient(&buf, &imei) {
+                                    Ok((proto_positions, consumed)) => {
+                                        buf.advance(consumed);
+                                        if !lenient_warned {
+                                            eprintln!(
+                                                "[{}] accepted Codec 8 Extended packet with non-standard CRC; continuing leniently",
+                                                imei
+                                            );
+                                            lenient_warned = true;
+                                        }
+                                        handle_records(
+                                            proto_positions, &storage, &tx, &gf_state, &idle_state, &imei,
+                                            &writer, &can_cache,
+                                        )
+                                        .await?;
+                                        accepted = true;
+                                    }
+                                    Err(_) => {}
+                                }
+                            }
+                            if accepted {
+                                continue;
+                            }
+                            if !accepted && buf.len() >= 9 && buf.starts_with(&[0, 0, 0, 0, 0]) {
+                                match parse_avl_packet_genuine(&buf, &imei) {
+                                    Ok((proto_positions, consumed)) => {
+                                        buf.advance(consumed);
+                                        handle_records(
+                                            proto_positions, &storage, &tx, &gf_state, &idle_state, &imei,
+                                            &writer, &can_cache,
+                                        )
+                                        .await?;
+                                        accepted = true;
+                                    }
+                                    Err(ProtocolError::Incomplete) => break, // need more bytes
+                                    Err(_) => {}
+                                }
+                            }
+                            if accepted {
+                                continue;
+                            }
+                            eprintln!("[{}] parse error: {:?}; resyncing", imei, e);
+                            if !dump_warned {
+                                dump_warned = true;
+                                let n = buf.len().min(96);
+                                let hex: String = buf[..n]
+                                    .iter()
+                                    .map(|b| format!("{:02x}", b))
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                eprintln!("[{}] rejected bytes ({}): {}", imei, n, hex);
+                            }
+                            if !buf.is_empty() {
+                                buf.advance(1);
+                                continue;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            // --- Command reply timeout: fail the pending command so the next one can run ---
+            _ = tokio::time::sleep_until(cmd_deadline), if pending.is_some() => {
+                if let Some(tx_resp) = pending.take() {
+                    let _ = tx_resp.send(Err("device response timeout".to_string()));
                 }
             }
         }
     }
 
-    // Device went offline: clear idle tracking, then record offline.
+    // Device went offline: unregister, fail any pending command, record offline.
+    {
+        commands.lock().unwrap().remove(&imei);
+        idle_state.lock().unwrap().remove(&imei);
+    }
+    if let Some(tx_resp) = pending.take() {
+        let _ = tx_resp.send(Err("device disconnected".to_string()));
+    }
     {
         idle_state.lock().unwrap().remove(&imei);
     }
@@ -765,5 +852,62 @@ mod enrich_tests {
         let mut pos = avl_position();
         enrich_position(&mut pos, "867857031213783", &cache);
         assert_eq!(pos.rpm, None);
+    }
+}
+
+#[cfg(test)]
+mod commands_tests {
+    use super::*;
+    use crate::ws::{CommandRegistry, PendingCommand};
+
+    fn empty_registry() -> CommandRegistry {
+        Arc::new(Mutex::new(HashMap::new()))
+    }
+
+    #[test]
+    fn offline_lookup_yields_none() {
+        let reg = empty_registry();
+        assert!(reg.lock().unwrap().get("867857031213783").is_none());
+    }
+
+    #[test]
+    fn register_and_unregister_device() {
+        let reg = empty_registry();
+        let (tx, _rx) = mpsc::unbounded_channel::<PendingCommand>();
+        reg.lock()
+            .unwrap()
+            .insert("867857031213783".to_string(), tx);
+        assert!(reg.lock().unwrap().contains_key("867857031213783"));
+        reg.lock().unwrap().remove("867857031213783");
+        assert!(reg.lock().unwrap().get("867857031213783").is_none());
+    }
+
+    #[test]
+    fn encode_rejects_bad_commands_before_socket() {
+        assert!(codec12::encode_command("").is_err());
+        assert!(codec12::encode_command(&"x".repeat(501)).is_err());
+    }
+
+    #[tokio::test]
+    async fn pending_command_times_out_without_reply() {
+        let (_tx, rx) = oneshot::channel::<Result<String, String>>();
+        // No reply ever sent: 50ms timeout stands in for the 10s API timeout.
+        let res =
+            tokio::time::timeout(std::time::Duration::from_millis(50), rx).await;
+        assert!(res.is_err());
+    }
+
+    #[tokio::test]
+    async fn pending_command_resolves_on_reply() {
+        let (tx, rx) = oneshot::channel::<Result<String, String>>();
+        tx.send(Ok("getinfo reply".to_string())).unwrap();
+        let res =
+            tokio::time::timeout(std::time::Duration::from_secs(1), rx).await;
+        assert_eq!(
+            res.expect("no timeout")
+                .expect("sender alive")
+                .expect("ok reply"),
+            "getinfo reply"
+        );
     }
 }

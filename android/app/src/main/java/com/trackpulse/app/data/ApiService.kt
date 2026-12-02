@@ -297,6 +297,13 @@ interface ApiService {
         @Path("imei") imei: String
     ): Response<OkResponse>
 
+    // -- commands (Teltonika Codec 12 GPRS) ---------------------------------------
+    @POST("api/devices/{imei}/command")
+    suspend fun sendCommand(
+        @Path("imei") imei: String,
+        @Body body: Map<String, String>
+    ): retrofit2.Response<CommandResult>
+
     // -- settings (admin) ------------------------------------------------------------
     @GET("api/settings")
     suspend fun settings(): AppSettings

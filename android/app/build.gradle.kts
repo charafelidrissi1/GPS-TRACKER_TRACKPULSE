@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        // v0.3.0 pro-grade fleet & telemetry: resilient WS, cache, pro map + replay.
-        versionName = "0.3.0"
+        versionCode = 11
+        // v0.4.0 end-to-end GPRS commands + smooth live map.
+        versionName = "0.4.0"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

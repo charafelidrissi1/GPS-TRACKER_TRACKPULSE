@@ -39,9 +39,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Broadcast channel for live position/event streaming to WebSocket clients
     let (tx, _rx) = broadcast::channel::<ws::ServerMessage>(128);
+    // Live tracker command registry (IMEI -> command sender) for GPRS commands.
+    let commands: ws::CommandRegistry =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
     let api_state = ws::AppState {
         storage: Arc::clone(&storage),
         tx: tx.clone(),
+        commands: Arc::clone(&commands),
     };
 
     // Spawn the HTTP API server (port 8080) concurrently
@@ -70,7 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         println!("CAN bridge   : disabled (set GPS_TRACKER_MQTT_URL to enable)");
     }
-    server::run(storage, tx, can_cache).await?;
+    server::run(storage, tx, can_cache, commands).await?;
 
     // If TCP server returns, wait for API task too
     let _ = api_handle.await;
