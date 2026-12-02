@@ -95,6 +95,15 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
     private val _travelLoading = MutableStateFlow(false)
     val travelLoading: StateFlow<Boolean> = _travelLoading.asStateFlow()
 
+    private val _timelinePoints = MutableStateFlow<List<Position>>(emptyList())
+    val timelinePoints: StateFlow<List<Position>> = _timelinePoints.asStateFlow()
+
+    private val _timelineImei = MutableStateFlow<String?>(null)
+    val timelineImei: StateFlow<String?> = _timelineImei.asStateFlow()
+
+    private val _timelineLoading = MutableStateFlow(false)
+    val timelineLoading: StateFlow<Boolean> = _timelineLoading.asStateFlow()
+
     private var serverUrl = ""
     private var attached = false
     private var loadJob: Job? = null
@@ -276,6 +285,22 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
                 _error.value = e.message
             }
             _loading.value = false
+        }
+    }
+
+    fun loadTimeline(imei: String) {
+        if (_timelineImei.value == imei && _timelinePoints.value.isNotEmpty()) return
+        _timelineImei.value = imei
+        _timelineLoading.value = true
+        viewModelScope.launch {
+            try {
+                val (from, to) = range()
+                _timelinePoints.value = safeCall(
+                    provider, { it.tracks(imei, from, to, limit = 2000) }, serverUrl
+                ).getOrNull()?.positions ?: emptyList()
+            } finally {
+                _timelineLoading.value = false
+            }
         }
     }
 

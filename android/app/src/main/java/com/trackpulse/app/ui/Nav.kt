@@ -150,7 +150,9 @@ fun MainScaffold(onLogout: () -> Unit) {
             startDestination = Routes.LIVE,
             modifier = Modifier.padding(padding)
         ) {
-            composable(Routes.LIVE) { DashboardScreen() }
+            composable(Routes.LIVE) {
+                DashboardScreen(onOpenEvents = { tabsNav.navigate(Routes.EVENTS) })
+            }
             composable(Routes.REPORTS) {
                 ReportsScreen(onOpenExpenses = { tabsNav.navigate(ExpenseNav.path(it)) })
             }

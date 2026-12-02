@@ -152,7 +152,10 @@ private fun fixClock(ms: Long): String = try {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFactory)) {
+fun DashboardScreen(
+    vm: DashboardViewModel = viewModel(factory = DashboardVmFactory),
+    onOpenEvents: () -> Unit = {}
+) {
     val session = LocalSession.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -985,6 +988,10 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 LoadingRow("Loading devices…")
             }
 
+            // v1.0.1: crisp home hierarchy — latest 3 + link to full Events.
+            val namesByImei = remember(devices) {
+                devices.associate { it.imei to (it.name?.takeIf { n -> n.isNotBlank() } ?: it.imei) }
+            }
             LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 items(visibleDevices, key = { it.imei }) { d ->
                     DeviceRow(
@@ -1029,8 +1036,17 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
-                    items(feed.take(20), key = { (it.id ?: 0L).toString() + it.timestamp_ms }) { e ->
-                        EventRow(event = e)
+                    // v1.0.1: crisp home hierarchy — latest 3 + link to full Events.
+                    items(feed.take(3), key = { (it.id ?: 0L).toString() + it.timestamp_ms }) { e ->
+                        EventRow(event = e, deviceName = namesByImei[e.imei])
+                    }
+                    item(key = "feed-more") {
+                        TextButton(
+                            onClick = onOpenEvents,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            Text("View all events >")
+                        }
                     }
                 }
             }
@@ -1366,7 +1382,7 @@ private fun VehicleBarCard(
             }
             if (feed.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                feed.forEach { e -> EventRow(event = e) }
+                feed.forEach { e -> EventRow(event = e, deviceName = device.displayName) }
             }
         }
     }
@@ -1672,7 +1688,7 @@ private fun CustomizeTilesSheet(onDismiss: () -> Unit) {
 }
 
 @Composable
-fun EventRow(event: Event) {
+fun EventRow(event: Event, deviceName: String? = null) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1702,17 +1718,52 @@ fun EventRow(event: Event) {
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                event.message.ifBlank { event.eventType },
+                event.message.ifBlank { eventChipLabel(event.eventType) },
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                "${event.imei} • ${formatDateTime(event.timestamp_ms)} • ${timeAgo(event.timestamp_ms)}",
+                "${deviceName?.takeIf { it.isNotBlank() } ?: event.imei} • ${formatDateTime(event.timestamp_ms)} • ${timeAgo(event.timestamp_ms)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        AssistChip(onClick = {}, label = { Text(event.eventType.take(10)) })
+        AssistChip(
+            onClick = {},
+            label = {
+                Text(
+                    eventChipLabel(event.eventType),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        )
+    }
+}
+
+/** Clean event-type chip labels (never clipped): Geofence Enter, Idle Start, ... */
+private fun eventChipLabel(type: String): String {
+    val t = type.lowercase()
+    return when {
+        t.contains("geofence") && (t.contains("enter") || t.contains("entry")) -> "Geofence Enter"
+        t.contains("geofence") && (t.contains("exit") || t.contains("leave")) -> "Geofence Exit"
+        t.contains("geofence") -> "Geofence"
+        t.contains("idle") && (t.contains("end") || t.contains("stop")) -> "Idle End"
+        t.contains("idle") -> "Idle Start"
+        t.contains("overspeed") || t.contains("speeding") -> "Overspeed"
+        t.contains("offline") -> "Offline"
+        t.contains("online") -> "Online"
+        t.contains("ignition") && (t.contains("off") || t.contains("0")) -> "Ignition Off"
+        t.contains("ignition") -> "Ignition On"
+        t.contains("tow") || t.contains("vibration") -> "Tow Alarm"
+        t.contains("battery") || t.contains("power") -> "Battery"
+        t.contains("command") -> "Command"
+        else -> type.replace('_', ' ').trim().take(18).ifBlank { "Event" }
+            .replaceFirstChar { c -> c.uppercase() }
     }
 }
 

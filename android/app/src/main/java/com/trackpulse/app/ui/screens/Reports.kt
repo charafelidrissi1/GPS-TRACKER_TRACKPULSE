@@ -122,6 +122,8 @@ fun ReportsScreen(
     val travelFleet by vm.travelFleet.collectAsState()
     val travelDetails by vm.travelDetails.collectAsState()
     val travelLoading by vm.travelLoading.collectAsState()
+    val timelinePoints by vm.timelinePoints.collectAsState()
+    val timelineLoading by vm.timelineLoading.collectAsState()
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
@@ -211,6 +213,9 @@ fun ReportsScreen(
                     onToday = { vm.useToday() },
                     onYesterday = { vm.useYesterday() },
                     onWeek = { vm.useThisWeek() },
+                    timelinePoints = timelinePoints,
+                    timelineLoading = timelineLoading,
+                    onLoadTimeline = { vm.loadTimeline(it) },
                     onOpenExpenses = onOpenExpenses
                 )
                 ReportTab.SUMMARY -> SummaryPane(vm.summary.collectAsState().value)
@@ -620,11 +625,18 @@ private fun TravelPane(
     onToday: () -> Unit,
     onYesterday: () -> Unit,
     onWeek: () -> Unit,
+    timelinePoints: List<Position>,
+    timelineLoading: Boolean,
+    onLoadTimeline: (String) -> Unit,
     onOpenExpenses: (String) -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var rangeMenu by remember { mutableStateOf(false) }
     var expandedImei by remember { mutableStateOf<String?>(null) }
+    var timelineFilter by remember(expandedImei) { mutableStateOf(0) }
+    LaunchedEffect(expandedImei) {
+        expandedImei?.let { onLoadTimeline(it) }
+    }
     // Label reflects the active VM range (useToday=1/0, useYesterday=2/1, useThisWeek=7/0).
     val rangeLabel = when {
         fromDays == "1" && toDays == "0" -> "Today"
@@ -743,6 +755,78 @@ private fun TravelPane(
                                 onClick = { onOpenExpenses(row.imei) },
                                 label = { Text("Expenses") }
                             )
+                            // Vehicle Timeline (v1.0.1): track segments for the expanded vehicle.
+                            Text(
+                                "Vehicle Timeline",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            if (timelineLoading) {
+                                LoadingRow("Loading timeline…")
+                            } else {
+                                val segments = remember(timelinePoints, row.imei) {
+                                    buildTimelineSegments(timelinePoints.filter { it.imei == row.imei })
+                                }
+                                val filteredSegs = remember(segments, timelineFilter) {
+                                    when (timelineFilter) {
+                                        1 -> segments.filterIsInstance<TimelineSeg.Running>()
+                                        2 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { it.idle }
+                                        3 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { !it.idle }
+                                        else -> segments
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("All", "Running", "Idle", "Stop").forEachIndexed { i, label ->
+                                        val n = when (i) {
+                                            1 -> segments.count { it is TimelineSeg.Running }
+                                            2 -> segments.count { it is TimelineSeg.Stationary && it.idle }
+                                            3 -> segments.count { it is TimelineSeg.Stationary && !it.idle }
+                                            else -> segments.size
+                                        }
+                                        FilterChip(
+                                            selected = timelineFilter == i,
+                                            onClick = { timelineFilter = i },
+                                            label = { Text("$label ($n)") }
+                                        )
+                                    }
+                                }
+                                if (filteredSegs.isEmpty()) {
+                                    Text(
+                                        "No timeline activity in this range.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        filteredSegs.take(60).forEach { seg ->
+                                            when (seg) {
+                                                is TimelineSeg.Running -> {
+                                                    val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
+                                                    ReferenceTimelineTripCard(
+                                                        timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
+                                                        durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                                                        startAddress = "%.5f, %.5f".format(seg.startLat, seg.startLon),
+                                                        endAddress = "%.5f, %.5f".format(seg.endLat, seg.endLon),
+                                                        avgSpeed = seg.avgKmh.toInt(),
+                                                        maxSpeed = seg.maxKmh,
+                                                        alertCount = 0,
+                                                        onJumpMap = {}
+                                                    )
+                                                }
+                                                is TimelineSeg.Stationary -> {
+                                                    val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
+                                                    ReferenceTimelineStopCard(
+                                                        timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
+                                                        durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                                                        address = "%.5f, %.5f".format(seg.lat, seg.lon),
+                                                        onJumpMap = {}
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(4.dp))

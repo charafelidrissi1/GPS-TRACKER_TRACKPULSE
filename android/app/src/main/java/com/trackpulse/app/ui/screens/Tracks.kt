@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -17,6 +19,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +65,7 @@ import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.csvFileName
 import com.trackpulse.app.ui.formatDateTime
+import com.trackpulse.app.ui.formatTime
 import com.trackpulse.app.ui.navArrowIcon
 import com.trackpulse.app.ui.shareCsv
 import com.trackpulse.app.ui.trackDistanceKm
@@ -176,6 +180,8 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
     val error by vm.error.collectAsState()
     val fromDays by vm.fromDays.collectAsState()
     val camera = rememberCameraPositionState()
+    var timelineFilter by remember { mutableStateOf(0) }
+    var focusTs by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
     LaunchedEffect(points) {
@@ -199,7 +205,7 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
             if (error != null) {
                 ErrorBar(error!!, onRetry = { vm.load() }, onDismiss = { vm.clearError() })
             }
@@ -284,7 +290,79 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
                         }
                     }
                 } else {
-                    OsmTracksMap(points = points)
+                    OsmTracksMap(points = points, focusTs = focusTs)
+                }
+            }
+            if (points.isNotEmpty()) {
+                val segments = remember(points) { buildTimelineSegments(points) }
+                val runCount = segments.count { it is TimelineSeg.Running }
+                val idleCount = segments.count { it is TimelineSeg.Stationary && it.idle }
+                val stopCount = segments.count { it is TimelineSeg.Stationary && !it.idle }
+                val filtered = remember(segments, timelineFilter) {
+                    when (timelineFilter) {
+                        1 -> segments.filterIsInstance<TimelineSeg.Running>()
+                        2 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { it.idle }
+                        3 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { !it.idle }
+                        else -> segments
+                    }
+                }
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    elevation = CardDefaults.cardElevation(1.dp)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Vehicle Timeline", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("All", "Running", "Idle", "Stop").forEachIndexed { i, label ->
+                                val n = when (i) {
+                                    1 -> runCount
+                                    2 -> idleCount
+                                    3 -> stopCount
+                                    else -> segments.size
+                                }
+                                FilterChip(
+                                    selected = timelineFilter == i,
+                                    onClick = { timelineFilter = i },
+                                    label = { Text("$label ($n)") }
+                                )
+                            }
+                        }
+                        if (filtered.isEmpty()) {
+                            EmptyState("No activity", "No segments match this filter.")
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                filtered.take(80).forEach { seg ->
+                                    when (seg) {
+                                        is TimelineSeg.Running -> {
+                                            val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
+                                            ReferenceTimelineTripCard(
+                                                timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
+                                                durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                                                startAddress = "%.5f, %.5f".format(seg.startLat, seg.startLon),
+                                                endAddress = "%.5f, %.5f".format(seg.endLat, seg.endLon),
+                                                avgSpeed = seg.avgKmh.toInt(),
+                                                maxSpeed = seg.maxKmh,
+                                                alertCount = 0,
+                                                onJumpMap = { focusTs = seg.startMs }
+                                            )
+                                        }
+                                        is TimelineSeg.Stationary -> {
+                                            val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
+                                            ReferenceTimelineStopCard(
+                                                timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
+                                                durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                                                address = "%.5f, %.5f".format(seg.lat, seg.lon),
+                                                onJumpMap = { focusTs = seg.startMs }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if (points.isNotEmpty()) {
@@ -318,7 +396,7 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
 }
 
 @Composable
-private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
+private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>, focusTs: Long? = null) {
     val context = LocalContext.current
     val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
     // Rebuild overlays when the track changes: AndroidView factories run once,
@@ -331,6 +409,15 @@ private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
     ) {
         val fitted = remember { mutableStateOf(false) }
         var mapRef by remember { mutableStateOf<org.osmdroid.views.MapView?>(null) }
+        LaunchedEffect(focusTs) {
+            val target = points.firstOrNull { it.timestamp_ms == focusTs }
+                ?: points.minByOrNull { kotlin.math.abs(it.timestamp_ms - (focusTs ?: 0L)) }
+            val mv = mapRef
+            if (target != null && focusTs != null && mv != null) {
+                mv.controller.animateTo(org.osmdroid.util.GeoPoint(target.latitude, target.longitude))
+                mv.controller.setZoom(15.0)
+            }
+        }
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
             com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
