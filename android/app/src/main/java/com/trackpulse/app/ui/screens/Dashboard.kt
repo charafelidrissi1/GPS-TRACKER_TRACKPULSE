@@ -383,16 +383,21 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
                     }
                     IconButton(onClick = {
-                        // Fit all devices: center on fleet bounds.
+                        // Fit all devices: center on fleet bounds (safe fit).
                         val pts = visibleDevices.mapNotNull { it.latest }
                         if (pts.isNotEmpty() && useGoogleMap) {
                             val b = com.google.android.gms.maps.model.LatLngBounds.builder()
                             pts.forEach { b.include(LatLng(it.latitude, it.longitude)) }
                             scope.launch { runCatching { camera.animate(CameraUpdateFactory.newLatLngBounds(b.build(), 120)) } }
                         } else if (pts.isNotEmpty()) {
-                            val lats = pts.map { it.latitude }; val lons = pts.map { it.longitude }
-                            val bb = org.osmdroid.util.BoundingBox(lats.max(), lons.max(), lats.min(), lons.min())
-                            runCatching { osmViewRef?.zoomToBoundingBox(bb, false, 120) }
+                            val mv = osmViewRef
+                            if (mv != null) {
+                                com.trackpulse.app.ui.maps.fitBoundsSafe(
+                                    mv,
+                                    pts.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) },
+                                    120
+                                )
+                            }
                         }
                     }) {
                         Text("Fit", style = MaterialTheme.typography.labelLarge)

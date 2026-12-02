@@ -322,6 +322,7 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
 private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
     val context = LocalContext.current
     val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
+    val fitted = remember { mutableStateOf(false) }
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
             com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
@@ -334,14 +335,10 @@ private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
                         outlinePaint.strokeWidth = 8f
                     }
                     mv.overlays.add(poly)
-                    var n = 90.0; var s = -90.0; var e = -180.0; var w = 180.0
-                    for (p in line) {
-                        if (p.latitude > s) s = p.latitude
-                        if (p.latitude < n) n = p.latitude
-                        if (p.longitude > e) e = p.longitude
-                        if (p.longitude < w) w = p.longitude
-                    }
-                    mv.zoomToBoundingBox(org.osmdroid.util.BoundingBox(n, e, s, w), false, 60)
+                    // Center now; the bounds fit runs post-layout in update{}
+                    // (zoomToBoundingBox on a zero-size view spins the CPU).
+                    mv.controller.setCenter(line[line.size / 2])
+                    mv.controller.setZoom(13.0)
                 } else if (line.size == 1) {
                     mv.controller.setCenter(line[0])
                     mv.controller.setZoom(13.0)
@@ -368,6 +365,15 @@ private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
         },
         update = { mv ->
             com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
+            // Deferred bounds fit: only once, after layout, guarding the ANR.
+            if (!fitted.value && points.size > 1 && mv.width > 0 && mv.height > 0) {
+                fitted.value = true
+                com.trackpulse.app.ui.maps.fitBoundsSafe(
+                    mv,
+                    points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) },
+                    60
+                )
+            }
         },
         modifier = Modifier.fillMaxWidth().height(340.dp)
     )

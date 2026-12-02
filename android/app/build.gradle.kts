@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        // v0.8.0 status filters + tile studio + navigate + charts + alarm.
-        versionName = "0.8.0"
+        versionCode = 16
+        // v0.8.1 ANR hotfix: deferred OSM bounds fit (zoomToBoundingBox spin).
+        versionName = "0.8.1"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

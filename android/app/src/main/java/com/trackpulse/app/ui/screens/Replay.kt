@@ -959,15 +959,12 @@ private fun OsmReplayMap(
                 holders["travs"] = travs
                 holders["car"] = car
                 holders["map"] = mv
+                holders["fitted"] = false
                 if (bounds.size > 1) {
-                    var n = 90.0; var s = -90.0; var e = -180.0; var w = 180.0
-                    for (p in bounds) {
-                        if (p.latitude > s) s = p.latitude
-                        if (p.latitude < n) n = p.latitude
-                        if (p.longitude > e) e = p.longitude
-                        if (p.longitude < w) w = p.longitude
-                    }
-                    mv.zoomToBoundingBox(org.osmdroid.util.BoundingBox(n, e, s, w), false, 90)
+                    // Center now; the bounds fit runs post-layout in update{}
+                    // (zoomToBoundingBox on a zero-size view spins the CPU).
+                    mv.controller.setCenter(bounds[bounds.size / 2])
+                    mv.controller.setZoom(13.0)
                 } else if (bounds.size == 1) {
                     mv.controller.setCenter(bounds[0])
                     mv.controller.setZoom(15.0)
@@ -976,6 +973,15 @@ private fun OsmReplayMap(
         },
         update = { mv ->
             com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
+            // Deferred bounds fit: once per track, after layout, guarding the ANR.
+            if (holders["fitted"] != true && points.size > 1 && mv.width > 0 && mv.height > 0) {
+                holders["fitted"] = true
+                com.trackpulse.app.ui.maps.fitBoundsSafe(
+                    mv,
+                    points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) },
+                    90
+                )
+            }
             @Suppress("UNCHECKED_CAST")
             val fulls = holders["fulls"] as? List<org.osmdroid.views.overlay.Polyline> ?: return@AndroidView
             @Suppress("UNCHECKED_CAST")

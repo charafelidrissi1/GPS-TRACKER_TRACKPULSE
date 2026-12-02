@@ -193,3 +193,54 @@ fun circlePoints(center: GeoPoint, radiusM: Double, steps: Int = 48): List<GeoPo
     }
     return out
 }
+
+/**
+ * Fit the map to [points] safely.
+ * NEVER call zoomToBoundingBox on a not-yet-laid-out MapView (width/height 0):
+ * osmdroid 6.1.x spins at 100% CPU inside Projection mercator math and ANRs.
+ * Call this only after layout (width/height > 0). Degenerate boxes (all
+ * points identical) are padded so the zoom math always terminates.
+ */
+fun fitBoundsSafe(map: MapView, points: List<GeoPoint>, paddingPx: Int = 60) {
+    if (points.isEmpty()) return
+    if (points.size == 1) {
+        map.controller.setCenter(points[0])
+        map.controller.setZoom(13.0)
+        return
+    }
+    var n = -90.0
+    var s = 90.0
+    var e = -180.0
+    var w = 180.0
+    for (p in points) {
+        if (p.latitude > s) s = p.latitude
+        if (p.latitude < n) n = p.latitude
+        if (p.longitude > e) e = p.longitude
+        if (p.longitude < w) w = p.longitude
+    }
+    // Pad degenerate (zero-area) boxes: identical fixes would otherwise make
+    // the zoom computation spin forever.
+    if (kotlin.math.abs(n - s) < 1e-6) {
+        n += 0.0005
+        s -= 0.0005
+    }
+    if (kotlin.math.abs(e - w) < 1e-6) {
+        e += 0.0005
+        w -= 0.0005
+    }
+    n = n.coerceIn(-90.0, 90.0)
+    s = s.coerceIn(-90.0, 90.0)
+    e = e.coerceIn(-180.0, 180.0)
+    w = w.coerceIn(-180.0, 180.0)
+    if (map.width <= 0 || map.height <= 0) {
+        // Not laid out yet: center now, the caller retries the fit post-layout.
+        map.controller.setCenter(GeoPoint((n + s) / 2, (e + w) / 2))
+        map.controller.setZoom(13.0)
+        return
+    }
+    runCatching {
+        map.zoomToBoundingBox(
+            org.osmdroid.util.BoundingBox(n, e, s, w), false, paddingPx
+        )
+    }
+}
