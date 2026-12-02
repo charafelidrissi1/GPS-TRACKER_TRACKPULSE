@@ -28,17 +28,19 @@ private val LightScheme = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFDCE9FD),
     tertiary = Color(0xFF0E7490),
-    surface = Color.White,
-    onSurface = Color(0xFF171C1A),
-    surfaceVariant = Color(0xFFE8EFEc),
-    onSurfaceVariant = Color(0xFF414947),
-    surfaceContainerLow = Color(0xFFF4F6F5),
-    surfaceContainer = Color(0xFFEDF1EF),
-    background = Color(0xFFF4F6F5),
+    background = Color(0xFFF3F4F6),
     onBackground = Color(0xFF171C1A),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF171C1A),
+    surfaceVariant = Color(0xFFF3F4F6),
+    onSurfaceVariant = Color(0xFF414947),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFFFFFFF),
+    surfaceContainerHighest = Color(0xFFFFFFFF),
     error = Color(0xFFBA1A1A),
     outline = Color(0xFFB9C4BE),
-    outlineVariant = Color(0xFFD9E2DC)
+    outlineVariant = Color(0xFFE5E7EB)
 )
 
 private val DarkScheme = darkColorScheme(

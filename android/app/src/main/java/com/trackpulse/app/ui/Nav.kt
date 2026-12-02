@@ -151,13 +151,13 @@ fun MainScaffold(onLogout: () -> Unit) {
             modifier = Modifier.padding(padding)
         ) {
             composable(Routes.LIVE) {
-                DashboardScreen(onOpenEvents = { tabsNav.navigate(Routes.EVENTS) })
+                DashboardScreen(onOpenGeofences = { tabsNav.navigate(Routes.GEOFENCES) })
             }
             composable(Routes.REPORTS) {
                 ReportsScreen(onOpenExpenses = { tabsNav.navigate(ExpenseNav.path(it)) })
             }
             composable(Routes.REPLAY) { ReplayScreen() }
-            composable(Routes.TRACKS) { TracksScreen() }
+            composable(Routes.TRACKS) { TracksScreen(onOpenReplay = { tabsNav.navigate(Routes.REPLAY) }) }
             composable(Routes.MORE) {
                 MoreScreen(
                     onOpen = { route -> tabsNav.navigate(route) },

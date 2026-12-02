@@ -1,18 +1,27 @@
 package com.trackpulse.app.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -26,10 +35,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,7 +46,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,15 +57,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.model.LatLng
-import com.google.maps.android.compose.GoogleMap
-import com.google.maps.android.compose.MapProperties
-import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.Marker
-import com.google.maps.android.compose.MarkerState
-import com.google.maps.android.compose.Polyline
-import com.google.maps.android.compose.rememberCameraPositionState
 import com.trackpulse.app.LocalSession
 import com.trackpulse.app.data.ApiProvider
 import com.trackpulse.app.data.Device
@@ -66,7 +69,6 @@ import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.csvFileName
 import com.trackpulse.app.ui.formatDateTime
 import com.trackpulse.app.ui.formatTime
-import com.trackpulse.app.ui.navArrowIcon
 import com.trackpulse.app.ui.shareCsv
 import com.trackpulse.app.ui.trackDistanceKm
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,18 +127,35 @@ class TracksViewModel(val provider: ApiProvider) : ViewModel() {
     }
 
     fun load() {
-        val id = _imei.value ?: return
         if (serverUrl.isBlank()) return
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
-            val days = _fromDays.value.toLongOrNull() ?: 1L
-            val from = LocalDate.now().minusDays(days)
-                .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val res = safeCall(provider, { it.tracks(id, from, null, limit = 5000) }, serverUrl)
-            res.onSuccess { _points.value = it.positions }
-                .onFailure { _error.value = it.message }
-            _loading.value = false
+            try {
+                // Retry the device list until it succeeds — a single transient
+                // failure must never wedge the Trips screen empty.
+                if (_devices.value.isEmpty()) {
+                    val dev = safeCall(provider, { it.devices() }, serverUrl).getOrNull()
+                    if (dev != null) {
+                        _devices.value = dev.devices
+                        if (_imei.value == null) _imei.value = dev.devices.firstOrNull()?.imei
+                    }
+                }
+                val id = _imei.value
+                    ?: throw IllegalStateException("No devices found — tap Reload to retry.")
+                val days = _fromDays.value.toLongOrNull() ?: 1L
+                val from = LocalDate.now().minusDays(days)
+                    .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                val res = safeCall(provider, { it.tracks(id, from, null, limit = 5000) }, serverUrl)
+                res.onSuccess { _points.value = it.positions }
+                    .onFailure { _error.value = it.message }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _error.value = e.message
+            } finally {
+                _loading.value = false
+            }
         }
     }
 
@@ -166,12 +185,13 @@ object TracksVmFactory : ViewModelProvider.Factory {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
+fun TracksScreen(
+    vm: TracksViewModel = viewModel(factory = TracksVmFactory),
+    onOpenReplay: () -> Unit = {}
+) {
     val session = LocalSession.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val branding by session.branding.collectAsState()
-    val useGoogleMap = (branding.map_provider.ifBlank { "osm" }) == "google"
     val serverUrl by session.serverUrl.collectAsState()
     val devices by vm.devices.collectAsState()
     val imei by vm.imei.collectAsState()
@@ -179,17 +199,21 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
     val loading by vm.loading.collectAsState()
     val error by vm.error.collectAsState()
     val fromDays by vm.fromDays.collectAsState()
-    val camera = rememberCameraPositionState()
     var timelineFilter by remember { mutableStateOf(0) }
-    var focusTs by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
-    LaunchedEffect(points) {
-        val first = points.firstOrNull()
-        if (first != null) {
-            runCatching {
-                camera.move(CameraUpdateFactory.newLatLngZoom(LatLng(first.latitude, first.longitude), 13f))
-            }
+
+    val splits = remember(points) { computeReplaySplits(points) }
+    val segments = remember(points) { buildTimelineSegments(points) }
+    val runCount = segments.count { it is TimelineSeg.Running }
+    val idleCount = segments.count { it is TimelineSeg.Stationary && it.idle }
+    val stopCount = segments.count { it is TimelineSeg.Stationary && !it.idle }
+    val filtered = remember(segments, timelineFilter) {
+        when (timelineFilter) {
+            1 -> segments.filterIsInstance<TimelineSeg.Running>()
+            2 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { it.idle }
+            3 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { !it.idle }
+            else -> segments
         }
     }
 
@@ -251,123 +275,161 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
                     Icon(Icons.Filled.Share, contentDescription = "Export CSV")
                 }
             }
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                elevation = CardDefaults.cardElevation(2.dp)
-            ) {
-                if (points.isEmpty()) {
-                    if (loading) LoadingRow("Loading track…")
-                    else EmptyState("No points", "Choose a wider range.")
-                } else if (useGoogleMap) {
-                    GoogleMap(
-                        modifier = Modifier.fillMaxWidth().height(340.dp),
-                        cameraPositionState = camera,
-                        properties = MapProperties(),
-                        // Zoom +/- bottom-right (web parity).
-                        uiSettings = MapUiSettings(zoomControlsEnabled = true)
+            if (points.isEmpty()) {
+                if (loading) LoadingRow("Loading track…")
+                else EmptyState("No points", "Choose a wider range.")
+            } else {
+                val first = points.first()
+                val last = points.last()
+                // a. Pills row: green start, grey end, blue Replay button.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = FleetGreen,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        val line = points.map { LatLng(it.latitude, it.longitude) }
-                        if (line.size > 1) Polyline(points = line, width = 8f)
-                        points.firstOrNull()?.let {
-                            Marker(
-                                state = MarkerState(LatLng(it.latitude, it.longitude)),
-                                title = "Start",
-                                snippet = formatDateTime(it.timestamp_ms)
-                            )
-                        }
-                        if (points.size > 1) {
-                            points.last().let {
-                                Marker(
-                                    state = MarkerState(LatLng(it.latitude, it.longitude)),
-                                    title = "End",
-                                    snippet = formatDateTime(it.timestamp_ms),
-                                    // 2x bigger vehicle arrow (web replay parity).
-                                    icon = com.trackpulse.app.ui.navArrowIconSized(context, true, false, 96),
-                                    rotation = it.angle.toFloat(),
-                                    anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
-                                )
-                            }
-                        }
+                        Text(
+                            formatTime(first.timestamp_ms),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
                     }
-                } else {
-                    OsmTracksMap(points = points, focusTs = focusTs)
-                }
-            }
-            if (points.isNotEmpty()) {
-                val segments = remember(points) { buildTimelineSegments(points) }
-                val runCount = segments.count { it is TimelineSeg.Running }
-                val idleCount = segments.count { it is TimelineSeg.Stationary && it.idle }
-                val stopCount = segments.count { it is TimelineSeg.Stationary && !it.idle }
-                val filtered = remember(segments, timelineFilter) {
-                    when (timelineFilter) {
-                        1 -> segments.filterIsInstance<TimelineSeg.Running>()
-                        2 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { it.idle }
-                        3 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { !it.idle }
-                        else -> segments
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFE5E7EB),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            formatTime(last.timestamp_ms),
+                            color = Color(0xFF374151),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                    Button(
+                        onClick = onOpenReplay,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FleetBlue,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Replay", maxLines = 1, softWrap = false)
                     }
                 }
+                // b. Summary strip: distance badge + Running/Idle/Stop segmented bar.
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     elevation = CardDefaults.cardElevation(1.dp)
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Vehicle Timeline", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("All", "Running", "Idle", "Stop").forEachIndexed { i, label ->
-                                val n = when (i) {
-                                    1 -> runCount
-                                    2 -> idleCount
-                                    3 -> stopCount
-                                    else -> segments.size
-                                }
-                                FilterChip(
-                                    selected = timelineFilter == i,
-                                    onClick = { timelineFilter = i },
-                                    label = { Text("$label ($n)") }
-                                )
+                        Surface(shape = RoundedCornerShape(8.dp), color = SoftBluePill) {
+                            Text(
+                                "%.2f km".format(trackDistanceKm(points)),
+                                fontWeight = FontWeight.Bold,
+                                color = FleetBlue,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        val total = splits.runningSecs + splits.idleSecs + splits.stopSecs
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFFE5E7EB))
+                        ) {
+                            if (total > 0) {
+                                Box(Modifier.weight(splits.runningSecs.toFloat()).fillMaxHeight().background(FleetGreen))
+                                Box(Modifier.weight(splits.idleSecs.toFloat()).fillMaxHeight().background(FleetAmber))
+                                Box(Modifier.weight(splits.stopSecs.toFloat()).fillMaxHeight().background(FleetRed))
                             }
                         }
-                        if (filtered.isEmpty()) {
-                            EmptyState("No activity", "No segments match this filter.")
-                        } else {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                filtered.take(80).forEach { seg ->
-                                    when (seg) {
-                                        is TimelineSeg.Running -> {
-                                            val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
-                                            ReferenceTimelineTripCard(
-                                                timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
-                                                durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
-                                                startAddress = "%.5f, %.5f".format(seg.startLat, seg.startLon),
-                                                endAddress = "%.5f, %.5f".format(seg.endLat, seg.endLon),
-                                                avgSpeed = seg.avgKmh.toInt(),
-                                                maxSpeed = seg.maxKmh,
-                                                alertCount = 0,
-                                                onJumpMap = { focusTs = seg.startMs }
-                                            )
-                                        }
-                                        is TimelineSeg.Stationary -> {
-                                            val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
-                                            ReferenceTimelineStopCard(
-                                                timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
-                                                durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
-                                                address = "%.5f, %.5f".format(seg.lat, seg.lon),
-                                                onJumpMap = { focusTs = seg.startMs }
-                                            )
-                                        }
-                                    }
-                                }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Running ${fmtHm(splits.runningSecs)}",
+                                color = FleetGreen,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                "Idle ${fmtHm(splits.idleSecs)}",
+                                color = FleetAmber,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                "Stop ${fmtHm(splits.stopSecs)}",
+                                color = FleetRed,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+                // c. Filter chips with counts.
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("All", "Running", "Idle", "Stop").forEachIndexed { i, label ->
+                        val n = when (i) {
+                            1 -> runCount
+                            2 -> idleCount
+                            3 -> stopCount
+                            else -> segments.size
+                        }
+                        FilterChip(
+                            selected = timelineFilter == i,
+                            onClick = { timelineFilter = i },
+                            label = { Text("$label ($n)") }
+                        )
+                    }
+                }
+                // d. Chronological reference cards (cap 80).
+                if (filtered.isEmpty()) {
+                    EmptyState("No activity", "No segments match this filter.")
+                } else {
+                    filtered.take(80).forEach { seg ->
+                        when (seg) {
+                            is TimelineSeg.Running -> {
+                                val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
+                                ReferenceTimelineTripCard(
+                                    timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
+                                    durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                                    startAddress = "%.5f, %.5f".format(seg.startLat, seg.startLon),
+                                    endAddress = "%.5f, %.5f".format(seg.endLat, seg.endLon),
+                                    avgSpeed = seg.avgKmh.toInt(),
+                                    maxSpeed = seg.maxKmh,
+                                    alertCount = 0,
+                                    onJumpMap = {}
+                                )
+                            }
+                            is TimelineSeg.Stationary -> {
+                                val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
+                                ReferenceTimelineStopCard(
+                                    timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
+                                    durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                                    address = "%.5f, %.5f".format(seg.lat, seg.lon),
+                                    onJumpMap = {}
+                                )
                             }
                         }
                     }
                 }
-            }
-            if (points.isNotEmpty()) {
-                val first = points.first()
-                val last = points.last()
                 val canN = points.count { it.rpm != null }
                 val maxRpm = points.mapNotNull { it.rpm }.maxOrNull()
                 Text(
@@ -395,90 +457,5 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
     }
 }
 
-@Composable
-private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>, focusTs: Long? = null) {
-    val context = LocalContext.current
-    val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
-    // Rebuild overlays when the track changes: AndroidView factories run once,
-    // so without this key a track that loads after first composition would
-    // never get its polyline/markers (empty blue map).
-    androidx.compose.runtime.key(
-        points.size,
-        points.firstOrNull()?.timestamp_ms,
-        points.lastOrNull()?.timestamp_ms
-    ) {
-        val fitted = remember { mutableStateOf(false) }
-        var mapRef by remember { mutableStateOf<org.osmdroid.views.MapView?>(null) }
-        LaunchedEffect(focusTs) {
-            val target = points.firstOrNull { it.timestamp_ms == focusTs }
-                ?: points.minByOrNull { kotlin.math.abs(it.timestamp_ms - (focusTs ?: 0L)) }
-            val mv = mapRef
-            if (target != null && focusTs != null && mv != null) {
-                mv.controller.animateTo(org.osmdroid.util.GeoPoint(target.latitude, target.longitude))
-                mv.controller.setZoom(15.0)
-            }
-        }
-    androidx.compose.ui.viewinterop.AndroidView(
-        factory = { ctx ->
-            com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
-                com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
-                val line = points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
-                if (line.size > 1) {
-                    val poly = org.osmdroid.views.overlay.Polyline().apply {
-                        setPoints(line)
-                        outlinePaint.color = android.graphics.Color.rgb(0x25, 0x63, 0xEB)
-                        outlinePaint.strokeWidth = 8f
-                    }
-                    mv.overlays.add(poly)
-                    // Center now; the bounds fit runs post-layout in update{}
-                    // (zoomToBoundingBox on a zero-size view spins the CPU).
-                    mv.controller.setCenter(line[line.size / 2])
-                    mv.controller.setZoom(13.0)
-                } else if (line.size == 1) {
-                    mv.controller.setCenter(line[0])
-                    mv.controller.setZoom(13.0)
-                }
-                points.firstOrNull()?.let {
-                    val m = org.osmdroid.views.overlay.Marker(mv)
-                    m.position = org.osmdroid.util.GeoPoint(it.latitude, it.longitude)
-                    m.title = "Start"
-                    m.snippet = formatDateTime(it.timestamp_ms)
-                    m.setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_BOTTOM)
-                    mv.overlays.add(m)
-                }
-                if (points.size > 1) {
-                    points.last().let {
-                        // 2x bigger vehicle arrow (web OSM 68px parity).
-                        val m = com.trackpulse.app.ui.maps.navMarker(mv, ctx, true, it.angle.toFloat(), "End", sizeDp = 68)
-                        m.position = org.osmdroid.util.GeoPoint(it.latitude, it.longitude)
-                        m.snippet = formatDateTime(it.timestamp_ms)
-                        mv.overlays.add(m)
-                    }
-                }
-                fitted.value = false
-                mapRef = mv
-                mv.invalidate()
-            }
-        },
-        update = { mv ->
-            com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
-            // Deferred bounds fit: once per track, after layout (guards the ANR).
-            if (!fitted.value && points.size > 1 && mv.width > 0 && mv.height > 0) {
-                fitted.value = true
-                com.trackpulse.app.ui.maps.fitBoundsSafe(
-                    mv,
-                    points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) },
-                    60
-                )
-            }
-        },
-        modifier = Modifier.fillMaxWidth().height(340.dp)
-    )
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose {
-            try { mapRef?.onDetach() } catch (_: Exception) {}
-            mapRef = null
-        }
-    }
-    }
-}
+private fun fmtHm(totalSecs: Long): String =
+    "%02d:%02d".format(totalSecs / 3600, (totalSecs % 3600) / 60)

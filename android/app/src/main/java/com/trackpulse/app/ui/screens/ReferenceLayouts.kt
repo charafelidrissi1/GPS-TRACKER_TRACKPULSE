@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Key
@@ -31,7 +32,9 @@ import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,10 +75,10 @@ fun FleetStatusTileRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        StatusSquareTile("All", totalCount, FleetBlue, selectedFilter == null, Modifier.weight(1f)) { onSelectFilter(null) }
-        StatusSquareTile("Running", runningCount, FleetGreen, selectedFilter == "MOVING", Modifier.weight(1f)) { onSelectFilter("MOVING") }
-        StatusSquareTile("Stop", stopCount, FleetRed, selectedFilter == "PARKED", Modifier.weight(1f)) { onSelectFilter("PARKED") }
-        StatusSquareTile("Idle", idleCount, FleetAmber, selectedFilter == "IDLE", Modifier.weight(1f)) { onSelectFilter("IDLE") }
+        StatusSquareTile("All", totalCount, FleetBlue, selectedFilter == null, Modifier.weight(1f), Icons.Filled.Apps) { onSelectFilter(null) }
+        StatusSquareTile("Running", runningCount, FleetGreen, selectedFilter == "MOVING", Modifier.weight(1f), Icons.Filled.DirectionsCar) { onSelectFilter("MOVING") }
+        StatusSquareTile("Stop", stopCount, FleetRed, selectedFilter == "PARKED", Modifier.weight(1f), Icons.Filled.StopCircle) { onSelectFilter("PARKED") }
+        StatusSquareTile("Idle", idleCount, FleetAmber, selectedFilter == "IDLE", Modifier.weight(1f), Icons.Filled.Schedule) { onSelectFilter("IDLE") }
     }
 }
 
@@ -85,6 +89,7 @@ private fun StatusSquareTile(
     bg: Color,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    icon: ImageVector,
     onClick: () -> Unit
 ) {
     Surface(
@@ -98,8 +103,29 @@ private fun StatusSquareTile(
             modifier = Modifier.fillMaxSize().padding(8.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(label, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(count.toString(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(
+                label,
+                color = Color.White.copy(alpha = 0.9f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    count.toString(),
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier.size(24.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+            }
         }
     }
 }

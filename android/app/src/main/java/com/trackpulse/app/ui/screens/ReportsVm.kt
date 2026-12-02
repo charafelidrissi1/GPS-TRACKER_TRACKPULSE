@@ -112,14 +112,7 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
         serverUrl = url
         if (!attached && url.isNotBlank()) {
             attached = true
-            viewModelScope.launch {
-                val dev = safeCall(provider, { it.devices() }, serverUrl).getOrNull()
-                if (dev != null) {
-                    _devices.value = dev.devices
-                    if (_imei.value == null) _imei.value = dev.devices.firstOrNull()?.imei
-                    reload()
-                }
-            }
+            reload()
         }
     }
 
@@ -195,9 +188,18 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
         loadJob = viewModelScope.launch {
             _loading.value = true
             _error.value = null
-            val (from, to) = range()
-            val current = _tab.value
             try {
+                // Device list is retried on every reload until it succeeds, so a
+                // single transient failure can never wedge the screen empty.
+                if (_devices.value.isEmpty()) {
+                    val dev = safeCall(provider, { it.devices() }, serverUrl).getOrNull()
+                    if (dev != null) {
+                        _devices.value = dev.devices
+                        if (_imei.value == null) _imei.value = dev.devices.firstOrNull()?.imei
+                    }
+                }
+                val (from, to) = range()
+                val current = _tab.value
                 when (current) {
                     ReportTab.TRAVEL -> {
                         _travelLoading.value = true
@@ -223,31 +225,31 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
                         }
                     }
                     ReportTab.SUMMARY -> {
-                        val id = _imei.value ?: return@launch
+                        val id = _imei.value ?: throw IllegalStateException("No devices found — tap Reload to retry.")
                         _summary.value = safeCall(
                             provider, { it.summary(id, from, to) }, serverUrl
                         ).getOrThrow()
                     }
                     ReportTab.TRIPS -> {
-                        val id = _imei.value ?: return@launch
+                        val id = _imei.value ?: throw IllegalStateException("No devices found — tap Reload to retry.")
                         _trips.value = safeCall(
                             provider, { it.trips(id, from, to) }, serverUrl
                         ).getOrThrow().trips
                     }
                     ReportTab.STOPS -> {
-                        val id = _imei.value ?: return@launch
+                        val id = _imei.value ?: throw IllegalStateException("No devices found — tap Reload to retry.")
                         _stops.value = safeCall(
                             provider, { it.stops(id, from, to) }, serverUrl
                         ).getOrThrow().stops
                     }
                     ReportTab.SPEEDING -> {
-                        val id = _imei.value ?: return@launch
+                        val id = _imei.value ?: throw IllegalStateException("No devices found — tap Reload to retry.")
                         _speeding.value = safeCall(
                             provider, { it.speeding(id, from, to) }, serverUrl
                         ).getOrThrow().segments
                     }
                     ReportTab.IDLE -> {
-                        val id = _imei.value ?: return@launch
+                        val id = _imei.value ?: throw IllegalStateException("No devices found — tap Reload to retry.")
                         _idle.value = safeCall(
                             provider, { it.idle(id, from, to) }, serverUrl
                         ).getOrThrow().periods
@@ -258,7 +260,7 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
                         ).getOrThrow().cells
                     }
                     ReportTab.DAILY -> {
-                        val id = _imei.value ?: return@launch
+                        val id = _imei.value ?: throw IllegalStateException("No devices found — tap Reload to retry.")
                         _daily.value = safeCall(
                             provider, { it.daily(id, from, to) }, serverUrl
                         ).getOrThrow().daily
@@ -269,22 +271,26 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
                         ).getOrThrow().fleet
                     }
                     ReportTab.CAN -> {
-                        val id = _imei.value ?: return@launch
+                        val id = _imei.value ?: throw IllegalStateException("No devices found — tap Reload to retry.")
                         _can.value = safeCall(
                             provider, { it.can(id, from, to) }, serverUrl
                         ).getOrNull()
                     }
                     ReportTab.GPS -> {
-                        val id = _imei.value ?: return@launch
+                        val id = _imei.value ?: throw IllegalStateException("No devices found — tap Reload to retry.")
                         _positions.value = safeCall(
                             provider, { it.tracks(id, from, to, limit = 2000) }, serverUrl
                         ).getOrThrow().positions
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = e.message
+            } finally {
+                _loading.value = false
+                _travelLoading.value = false
             }
-            _loading.value = false
         }
     }
 

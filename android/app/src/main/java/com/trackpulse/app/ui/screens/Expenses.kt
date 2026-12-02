@@ -46,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -317,6 +318,17 @@ fun ExpensesScreen(
                     }
                 },
                 actions = {
+                    TextButton(
+                        onClick = {
+                            vm.setCurrency(
+                                when (currency) {
+                                    "MAD" -> "USD"
+                                    "USD" -> "EUR"
+                                    else -> "MAD"
+                                }
+                            )
+                        }
+                    ) { Text(currency) }
                     IconButton(onClick = { vm.refresh() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Reload")
                     }
@@ -347,16 +359,6 @@ fun ExpensesScreen(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("MAD", "USD", "EUR").forEach { c ->
-                                FilterChip(
-                                    selected = currency == c,
-                                    onClick = { vm.setCurrency(c) },
-                                    label = { Text(c) }
-                                )
-                            }
-                        }
                     }
                 }
             }

@@ -398,34 +398,51 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
     }
 
     fun load() {
-        val id = _imei.value ?: return
         if (serverUrl.isBlank()) return
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
-            stop()
-            val days = _fromDays.value.toLongOrNull() ?: 7L
-            val from = LocalDate.now().minusDays(days)
-                .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val res = safeCall(provider, { it.tracks(id, from, null, limit = 5000) }, serverUrl)
-            res.onSuccess {
-                _points.value = it.positions
-                _index.value = 0
-            }.onFailure { _error.value = it.message }
-            // Stops overlay for P markers (same range, best-effort).
-            runCatching {
-                safeCall(provider, { it.stops(id, from, null, limit = 5000) }, serverUrl).getOrNull()
-            }.getOrNull()?.let { _stops.value = it.stops }
-            // Trips + alerts for the Trips/Stops/Alerts sheet (same range).
-            runCatching {
-                safeCall(provider, { it.trips(id, from, null, limit = 5000) }, serverUrl).getOrNull()
-            }.getOrNull()?.let { _trips.value = it.trips }
-            runCatching {
-                safeCall(provider, { it.events(id, limit = 200) }, serverUrl).getOrNull()
-            }.getOrNull()?.let { ev ->
-                _alerts.value = ev.events.filter { e -> e.timestamp_ms >= from }
+            try {
+                // Retry the device list until it succeeds — a single transient
+                // failure must never wedge Replay empty.
+                if (_devices.value.isEmpty()) {
+                    val dev = safeCall(provider, { it.devices() }, serverUrl).getOrNull()
+                    if (dev != null) {
+                        _devices.value = dev.devices
+                        if (_imei.value == null) _imei.value = dev.devices.firstOrNull()?.imei
+                    }
+                }
+                val id = _imei.value
+                    ?: throw IllegalStateException("No devices found — tap Reload to retry.")
+                stop()
+                val days = _fromDays.value.toLongOrNull() ?: 7L
+                val from = LocalDate.now().minusDays(days)
+                    .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                val res = safeCall(provider, { it.tracks(id, from, null, limit = 5000) }, serverUrl)
+                res.onSuccess {
+                    _points.value = it.positions
+                    _index.value = 0
+                }.onFailure { _error.value = it.message }
+                // Stops overlay for P markers (same range, best-effort).
+                runCatching {
+                    safeCall(provider, { it.stops(id, from, null, limit = 5000) }, serverUrl).getOrNull()
+                }.getOrNull()?.let { _stops.value = it.stops }
+                // Trips + alerts for the Trips/Stops/Alerts sheet (same range).
+                runCatching {
+                    safeCall(provider, { it.trips(id, from, null, limit = 5000) }, serverUrl).getOrNull()
+                }.getOrNull()?.let { _trips.value = it.trips }
+                runCatching {
+                    safeCall(provider, { it.events(id, limit = 200) }, serverUrl).getOrNull()
+                }.getOrNull()?.let { ev ->
+                    _alerts.value = ev.events.filter { e -> e.timestamp_ms >= from }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _error.value = e.message
+            } finally {
+                _loading.value = false
             }
-            _loading.value = false
         }
     }
 

@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TrendingUp
@@ -210,6 +209,8 @@ fun ReportsScreen(
                     loading = travelLoading || loading,
                     fromDays = fromDays,
                     toDays = toDays,
+                    setFromDays = { vm.setFromDays(it) },
+                    setToDays = { vm.setToDays(it) },
                     onToday = { vm.useToday() },
                     onYesterday = { vm.useYesterday() },
                     onWeek = { vm.useThisWeek() },
@@ -622,6 +623,8 @@ private fun TravelPane(
     loading: Boolean,
     fromDays: String,
     toDays: String,
+    setFromDays: (String) -> Unit,
+    setToDays: (String) -> Unit,
     onToday: () -> Unit,
     onYesterday: () -> Unit,
     onWeek: () -> Unit,
@@ -630,8 +633,8 @@ private fun TravelPane(
     onLoadTimeline: (String) -> Unit,
     onOpenExpenses: (String) -> Unit = {}
 ) {
-    var query by remember { mutableStateOf("") }
     var rangeMenu by remember { mutableStateOf(false) }
+    var showCustom by remember { mutableStateOf(false) }
     var expandedImei by remember { mutableStateOf<String?>(null) }
     var timelineFilter by remember(expandedImei) { mutableStateOf(0) }
     LaunchedEffect(expandedImei) {
@@ -641,7 +644,8 @@ private fun TravelPane(
     val rangeLabel = when {
         fromDays == "1" && toDays == "0" -> "Today"
         fromDays == "2" && toDays == "1" -> "Yesterday"
-        else -> "This Week"
+        fromDays == "7" && toDays == "0" -> "This Week"
+        else -> "Custom"
     }
     val rangeSecs = remember(fromDays, toDays) {
         val f = fromDays.toLongOrNull()
@@ -649,7 +653,7 @@ private fun TravelPane(
         if (f != null && t != null && f >= t) (f - t + 1) * 86400L else 7 * 86400L
     }
     Column(Modifier.fillMaxSize()) {
-        // Single clean top row: range dropdown + search.
+        // Single clean top row: range dropdown + Expenses shortcut.
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -658,7 +662,7 @@ private fun TravelPane(
             ExposedDropdownMenuBox(
                 expanded = rangeMenu,
                 onExpandedChange = { rangeMenu = !rangeMenu },
-                modifier = Modifier.weight(0.9f)
+                modifier = Modifier.weight(1f)
             ) {
                 OutlinedTextField(
                     value = rangeLabel, onValueChange = {}, readOnly = true,
@@ -669,41 +673,50 @@ private fun TravelPane(
                 ExposedDropdownMenu(expanded = rangeMenu, onDismissRequest = { rangeMenu = false }) {
                     DropdownMenuItem(
                         text = { Text("Today") },
-                        onClick = { onToday(); rangeMenu = false }
+                        onClick = { onToday(); showCustom = false; rangeMenu = false }
                     )
                     DropdownMenuItem(
                         text = { Text("Yesterday") },
-                        onClick = { onYesterday(); rangeMenu = false }
+                        onClick = { onYesterday(); showCustom = false; rangeMenu = false }
                     )
                     DropdownMenuItem(
                         text = { Text("This Week") },
-                        onClick = { onWeek(); rangeMenu = false }
+                        onClick = { onWeek(); showCustom = false; rangeMenu = false }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Custom") },
+                        onClick = { showCustom = !showCustom; rangeMenu = false }
                     )
                 }
             }
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("Search") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.weight(1.1f)
+            val expensesTarget = expandedImei ?: fleet.firstOrNull()?.imei
+            AssistChip(
+                onClick = {
+                    if (!expensesTarget.isNullOrBlank()) onOpenExpenses(expensesTarget)
+                },
+                enabled = !expensesTarget.isNullOrBlank(),
+                label = { Text("Expenses") }
             )
+        }
+        if (showCustom || rangeLabel == "Custom") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                RangeField("From (days ago)", fromDays, setFromDays, Modifier.weight(1f))
+                RangeField("To (days ago)", toDays, setToDays, Modifier.weight(1f))
+            }
         }
         if (loading && fleet.isEmpty()) {
             LoadingRow("Loading travel summary…")
             return
         }
-        val q = query.trim().lowercase()
-        val filtered = if (q.isBlank()) fleet else fleet.filter {
-            (it.name?.lowercase()?.contains(q) == true) || it.imei.lowercase().contains(q)
-        }
-        if (filtered.isEmpty()) {
+        if (fleet.isEmpty()) {
             EmptyState("No travel data", "No vehicles match this range.")
             return
         }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(filtered, key = { it.imei }) { row ->
+            items(fleet, key = { it.imei }) { row ->
                 val summary = details[row.imei]
                 val name = row.name?.takeIf { it.isNotBlank() } ?: row.imei
                 val distanceKm = summary?.distance_km ?: row.distance_km
