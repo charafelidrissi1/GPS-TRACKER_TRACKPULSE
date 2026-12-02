@@ -139,6 +139,7 @@ fun SettingsScreen(
     val error by vm.error.collectAsState()
     val notice by vm.notice.collectAsState()
 
+    var serverEdit by remember(serverUrl) { mutableStateOf(serverUrl) }
     var pwCurrent by remember { mutableStateOf("") }
     var pwNext by remember { mutableStateOf("") }
     var pwConfirm by remember { mutableStateOf("") }
@@ -186,11 +187,15 @@ fun SettingsScreen(
                         "Signed in as ${user?.username ?: "…"} (${user?.role ?: "…"})",
                         style = MaterialTheme.typography.labelMedium
                     )
-                    Text(
-                        serverUrl.ifBlank { "…" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
+                    OutlinedTextField(
+                        value = serverEdit, onValueChange = { serverEdit = it },
+                        label = { Text("Server URL") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    Button(
+                        onClick = { session.setServerUrl(serverEdit) },
+                        enabled = serverEdit.trim() != serverUrl
+                    ) { Text("Apply server URL") }
                 }
             }
 

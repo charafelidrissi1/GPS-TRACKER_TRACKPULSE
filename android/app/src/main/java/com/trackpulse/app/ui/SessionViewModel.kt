@@ -59,17 +59,18 @@ class SessionViewModel(
 
     init {
         viewModelScope.launch {
-            val url = BuildConfig.DEFAULT_SERVER_URL
+            val url = store.currentServerUrl()
             _serverUrl.value = url
             refreshStatus()
             _booting.value = false
         }
     }
 
-    /** No-op: server is hardcoded. Kept for compatibility. */
-    fun setServerUrl(@Suppress("UNUSED_PARAMETER") url: String) {
+    fun setServerUrl(url: String) {
         viewModelScope.launch {
-            _serverUrl.value = BuildConfig.DEFAULT_SERVER_URL
+            val normalized = ApiProvider.normalizeServerUrl(url)
+            store.setServerUrl(normalized)
+            _serverUrl.value = normalized
             refreshStatus()
         }
     }
