@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.trackpulse.app.data.Position
 import com.trackpulse.app.ui.formatTime
@@ -30,7 +31,12 @@ import kotlin.math.max
  * with a vertical cursor synced to the playback scrubber index.
  */
 @Composable
-fun SpeedTelemetryChart(points: List<Position>, index: Int, modifier: Modifier = Modifier) {
+fun SpeedTelemetryChart(
+    points: List<Position>,
+    index: Int,
+    modifier: Modifier = Modifier,
+    chartHeight: Dp = 170.dp
+) {
     if (points.size < 2) return
     val maxSpeed = max(10, points.maxOf { it.speed })
     val hasRpm = points.any { it.rpm != null }
@@ -70,7 +76,7 @@ fun SpeedTelemetryChart(points: List<Position>, index: Int, modifier: Modifier =
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp)
+                .height(chartHeight)
                 .padding(horizontal = 8.dp)
         ) {
             val w = size.width

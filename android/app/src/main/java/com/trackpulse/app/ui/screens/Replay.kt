@@ -1,31 +1,34 @@
 package com.trackpulse.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.LocalShipping
-import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -36,11 +39,11 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -49,10 +52,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +67,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
@@ -510,10 +514,8 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     val loading by vm.loading.collectAsState()
     val error by vm.error.collectAsState()
     val fromDays by vm.fromDays.collectAsState()
-    val alerts by vm.alerts.collectAsState()
     var heatMode by remember { mutableStateOf(false) }
     val camera = rememberCameraPositionState()
-    val headerSplits = remember(points) { computeReplaySplits(points) }
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
@@ -584,345 +586,356 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
             )
         }
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding)
-                .verticalScroll(rememberScrollState())
-        ) {
-            if (error != null) {
-                ErrorBar(error!!, onRetry = { vm.load() }, onDismiss = { vm.clearError() })
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                var expanded by remember { mutableStateOf(false) }
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = !expanded },
-                    modifier = Modifier.weight(1f)
+        val scope = rememberCoroutineScope()
+        var topCollapsed by remember { mutableStateOf(false) }
+        var sheetCollapsed by remember { mutableStateOf(false) }
+        var chartVisible by remember { mutableStateOf(false) }
+        var fitSignal by remember { mutableStateOf(0) }
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            // 1. Full-screen map layer (bottom-most, edge-to-edge to the bottom bar).
+            if (points.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(top = 170.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    OutlinedTextField(
-                        value = devices.find { it.imei == imei }?.displayName ?: "Select device",
-                        onValueChange = {}, readOnly = true,
-                        label = { Text(tr("rpl.device")) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        devices.forEach { d ->
-                            DropdownMenuItem(
-                                text = { Text(d.displayName) },
-                                onClick = { vm.setImei(d.imei); expanded = false }
+                    if (loading) LoadingRow("Loading track…")
+                    else EmptyState(tr("rpl.no_track"), tr("rpl.no_track_hint"))
+                }
+            } else if (useGoogleMap) {
+                GoogleMap(
+                    modifier = Modifier.fillMaxSize(),
+                    cameraPositionState = camera,
+                    properties = MapProperties(),
+                    uiSettings = MapUiSettings(
+                        zoomControlsEnabled = true,
+                        myLocationButtonEnabled = false
+                    ),
+                    // Keep route + marker clear of the floating top/bottom cards.
+                    contentPadding = PaddingValues(top = 200.dp, bottom = 270.dp),
+                    onMapLoaded = { },
+                    onMapClick = { }
+                ) {
+                    // Full route (faint) + traveled (opaque) per speed color.
+                    segGroups.forEachIndexed { gi, g ->
+                        if (g.pts.size > 1) {
+                            Polyline(points = g.pts, width = 8f, color = g.color.copy(alpha = 0.35f))
+                            val tp = traveled.getOrNull(gi).orEmpty()
+                            if (tp.size > 1) Polyline(points = tp, width = 8f, color = g.color)
+                        }
+                    }
+                    // Directional speed arrows along the route.
+                    arrows.forEach { (pos, heading, col) ->
+                        Marker(
+                            state = MarkerState(pos),
+                            title = null,
+                            snippet = null,
+                            icon = arrowDescriptor(context, col),
+                            rotation = heading,
+                            anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
+                        )
+                    }
+                    current?.let {
+                        Marker(
+                            state = MarkerState(LatLng(it.latitude, it.longitude)),
+                            title = "${it.speed} km/h",
+                            snippet = formatDateTime(it.timestamp_ms) + " • ign ${com.trackpulse.app.ui.fmtIgn(it)}",
+                            icon = carIcon ?: navArrowIconSized(context, true, false, 48),
+                            rotation = it.angle.toFloat(),
+                            anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
+                        )
+                    }
+                    // Distinct Start / End markers.
+                    points.firstOrNull()?.let { s ->
+                        Marker(
+                            state = MarkerState(LatLng(s.latitude, s.longitude)),
+                            title = "Start",
+                            snippet = formatDateTime(s.timestamp_ms)
+                        )
+                    }
+                    if (points.size > 1) {
+                        points.last().let { e ->
+                            Marker(
+                                state = MarkerState(LatLng(e.latitude, e.longitude)),
+                                title = "End",
+                                snippet = formatDateTime(e.timestamp_ms)
                             )
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = fromDays, onValueChange = { vm.setFromDays(it) },
-                    label = { Text(tr("rpl.days")) }, singleLine = true,
-                    modifier = Modifier.weight(0.4f)
+            } else {
+                OsmReplayMap(
+                    points = points,
+                    index = index,
+                    follow = follow,
+                    segGroups = segGroups,
+                    minS = minS,
+                    maxS = maxS,
+                    fitSignal = fitSignal
                 )
             }
-            // Range pills: green start, grey end, solid blue Play Replay.
-            ReplayRangePills(
-                startMs = points.firstOrNull()?.timestamp_ms,
-                endMs = points.lastOrNull()?.timestamp_ms,
-                playing = playing,
-                onPlay = { if (playing) vm.pause() else vm.play() }
-            )
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                elevation = CardDefaults.cardElevation(2.dp)
+            if (error != null) {
+                Box(
+                    Modifier.align(Alignment.TopCenter).padding(top = 176.dp)
+                        .padding(horizontal = 12.dp)
+                ) {
+                    ErrorBar(error!!, onRetry = { vm.load() }, onDismiss = { vm.clearError() })
+                }
+            }
+            // 2. Floating top bar (device + MMM dd pills + play + collapse).
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(12.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                shadowElevation = 4.dp
             ) {
-                if (points.isEmpty()) {
-                    if (loading) LoadingRow("Loading track…")
-                    else EmptyState(tr("rpl.no_track"), tr("rpl.no_track_hint"))
-                } else if (useGoogleMap) {
-                    GoogleMap(
-                        modifier = Modifier.fillMaxWidth().height(240.dp),
-                        cameraPositionState = camera,
-                        properties = MapProperties(),
-                        // Zoom +/- bottom-right (web parity).
-                        uiSettings = MapUiSettings(zoomControlsEnabled = true)
+                if (topCollapsed) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Full route (faint) + traveled (opaque) per speed color.
-                        segGroups.forEachIndexed { gi, g ->
-                            if (g.pts.size > 1) {
-                                Polyline(points = g.pts, width = 8f, color = g.color.copy(alpha = 0.35f))
-                                val tp = traveled.getOrNull(gi).orEmpty()
-                                if (tp.size > 1) Polyline(points = tp, width = 8f, color = g.color)
+                        Text(
+                            devices.find { it.imei == imei }?.displayName ?: tr("rpl.device"),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { if (playing) vm.pause() else vm.play() }, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = FleetBlue
+                            )
+                        }
+                        IconButton(onClick = { topCollapsed = false }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.ExpandMore, contentDescription = "Expand")
+                        }
+                    }
+                } else {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            var devExpanded by remember { mutableStateOf(false) }
+                            ExposedDropdownMenuBox(
+                                expanded = devExpanded,
+                                onExpandedChange = { devExpanded = !devExpanded },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                OutlinedTextField(
+                                    value = devices.find { it.imei == imei }?.displayName ?: "Select device",
+                                    onValueChange = {}, readOnly = true,
+                                    label = { Text(tr("rpl.device")) },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(devExpanded) },
+                                    singleLine = true,
+                                    modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                                )
+                                ExposedDropdownMenu(expanded = devExpanded, onDismissRequest = { devExpanded = false }) {
+                                    devices.forEach { d ->
+                                        DropdownMenuItem(
+                                            text = { Text(d.displayName, maxLines = 1, softWrap = false) },
+                                            onClick = { vm.setImei(d.imei); devExpanded = false }
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = fromDays, onValueChange = { vm.setFromDays(it) },
+                                label = { Text(tr("rpl.days")) }, singleLine = true,
+                                modifier = Modifier.weight(0.35f)
+                            )
+                            IconButton(onClick = { topCollapsed = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.ExpandLess, contentDescription = "Minimize")
                             }
                         }
-                        // Directional speed arrows along the route.
-                        arrows.forEach { (pos, heading, col) ->
-                            Marker(
-                                state = MarkerState(pos),
-                                title = null,
-                                snippet = null,
-                                icon = arrowDescriptor(context, col),
-                                rotation = heading,
-                                anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF22C55E),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    points.firstOrNull()?.let { formatReplayPill(it.timestamp_ms) } ?: "—",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFE5E7EB),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    points.lastOrNull()?.let { formatReplayPill(it.timestamp_ms) } ?: "—",
+                                    color = Color(0xFF374151),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                            Button(
+                                onClick = { if (playing) vm.pause() else vm.play() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF2563EB),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(
+                                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = null
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (playing) "Pause" else "Play", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
+            // 3. Floating right-edge map controls.
+            if (points.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (heatMode) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shadowElevation = 4.dp
+                    ) {
+                        IconButton(onClick = { heatMode = !heatMode }) {
+                            Icon(Icons.Filled.Layers, contentDescription = "Speed Heatmap")
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (follow) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shadowElevation = 4.dp
+                    ) {
+                        IconButton(onClick = { vm.toggleFollow() }) {
+                            Icon(Icons.Filled.MyLocation, contentDescription = "Follow Vehicle")
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shadowElevation = 4.dp
+                    ) {
+                        IconButton(onClick = {
+                            if (useGoogleMap) {
+                                scope.launch {
+                                    runCatching {
+                                        val b = LatLngBounds.builder()
+                                        points.forEach { b.include(LatLng(it.latitude, it.longitude)) }
+                                        camera.animate(CameraUpdateFactory.newLatLngBounds(b.build(), 140))
+                                    }
+                                }
+                            } else {
+                                fitSignal++
+                            }
+                        }) {
+                            Icon(Icons.Filled.FitScreen, contentDescription = "Fit Route Bounds")
+                        }
+                    }
+                }
+            }
+            // 4. Floating collapsible bottom playback + chart sheet.
+            if (points.isNotEmpty()) {
+                val size = points.size
+                val totalKm = trackDistanceKm(points)
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    shadowElevation = 6.dp
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                current?.let { "${formatDateTime(it.timestamp_ms)} • ${it.speed} km/h" } ?: "",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "%.2f km".format(totalKm),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            IconButton(onClick = { chartVisible = !chartVisible }, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    Icons.Filled.ShowChart,
+                                    contentDescription = "Chart",
+                                    tint = if (chartVisible) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { sheetCollapsed = !sheetCollapsed },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    if (sheetCollapsed) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = "Collapse"
+                                )
+                            }
+                        }
+                        AnimatedVisibility(visible = chartVisible && !sheetCollapsed) {
+                            SpeedTelemetryChart(
+                                points = points,
+                                index = index,
+                                chartHeight = 140.dp,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        current?.let {
-                            Marker(
-                                state = MarkerState(LatLng(it.latitude, it.longitude)),
-                                title = "${it.speed} km/h",
-                                snippet = formatDateTime(it.timestamp_ms) + " • ign ${com.trackpulse.app.ui.fmtIgn(it)}",
-                                icon = carIcon ?: navArrowIconSized(context, true, false, 48),
-                                rotation = it.angle.toFloat(),
-                                anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
+                        if (!sheetCollapsed) {
+                            Slider(
+                                value = if (size > 1) index.toFloat() / (size - 1) else 0f,
+                                onValueChange = { vm.seek(it) },
+                                modifier = Modifier.fillMaxWidth()
                             )
-                        }
-                        // Distinct Start / End markers.
-                        points.firstOrNull()?.let { s ->
-                            Marker(
-                                state = MarkerState(LatLng(s.latitude, s.longitude)),
-                                title = "Start",
-                                snippet = formatDateTime(s.timestamp_ms)
-                            )
-                        }
-                        if (points.size > 1) {
-                            points.last().let { e ->
-                                Marker(
-                                    state = MarkerState(LatLng(e.latitude, e.longitude)),
-                                    title = "End",
-                                    snippet = formatDateTime(e.timestamp_ms)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { vm.stepBy(-10) }) {
+                                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Back")
+                                }
+                                IconButton(onClick = { if (playing) vm.pause() else vm.play() }) {
+                                    Icon(
+                                        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                        contentDescription = if (playing) "Pause" else "Play"
+                                    )
+                                }
+                                IconButton(onClick = { vm.stepBy(10) }) {
+                                    Icon(Icons.Filled.SkipNext, contentDescription = "Forward")
+                                }
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { vm.cycleSpeed() },
+                                    label = { Text("${speed}×", maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
                     }
-                } else {
-                    OsmReplayMap(points = points, index = index, follow = follow, segGroups = segGroups, minS = minS, maxS = maxS)
                 }
             }
-            // Summary strip: distance + alerts badges with running/idle/stop bars.
-            if (points.isNotEmpty()) {
-                ReplaySummaryStrip(splits = headerSplits, alertCount = alerts.size)
-            }
-            // Speed legend: Turbo gradient (default) vs fixed brackets (heatmap).
-            if (points.isNotEmpty()) {
-                if (heatMode) SpeedBracketLegend() else SpeedLegend(minS = minS, maxS = maxS)
-                SpeedTelemetryChart(points = points, index = index)
-            }
-            if (points.isNotEmpty()) {
-                val size = points.size
-                Text(
-                    current?.let {
-                        "${formatDateTime(it.timestamp_ms)} • ${it.speed} km/h • ${index + 1}/$size"
-                    } ?: "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                Slider(
-                    value = if (size > 1) index.toFloat() / (size - 1) else 0f,
-                    onValueChange = { vm.seek(it) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { vm.stepBy(-10) }) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Back")
-                    }
-                    IconButton(onClick = { if (playing) vm.pause() else vm.play() }) {
-                        Icon(
-                            if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (playing) "Pause" else "Play"
-                        )
-                    }
-                    IconButton(onClick = { vm.stepBy(10) }) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "Forward")
-                    }
-                    FilterChip(selected = false, onClick = { vm.cycleSpeed() }, label = { Text("${speed}×", maxLines = 1, softWrap = false) })
-                    FilterChip(selected = follow, onClick = { vm.toggleFollow() }, label = { Text(if (follow) "Following" else "Follow", maxLines = 1, softWrap = false) })
-                    FilterChip(selected = heatMode, onClick = { heatMode = !heatMode }, label = { Text("Speed Heatmap", maxLines = 1, softWrap = false) })
-                }
-                Text(
-                    "${trackDistanceKm(points).let { "%.2f km".format(it) }} total • ${points.size} points",
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpeedBracketLegend() {
-    val items = listOf(
-        Color(0xFF64748B) to "0",
-        Color(0xFF06B6D4) to "1–40",
-        Color(0xFF22C55E) to "41–80",
-        Color(0xFFF59E0B) to "81–110",
-        Color(0xFFEF4444) to ">110"
-    )
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items.forEach { (c, label) ->
-                androidx.compose.foundation.layout.Box(
-                    Modifier.weight(1f).height(8.dp)
-                        .background(c, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("km/h brackets", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(">110", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun ReplayRangePills(
-    startMs: Long?,
-    endMs: Long?,
-    playing: Boolean,
-    onPlay: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier.weight(1f)
-                .background(Color(0xFF22C55E), shape = RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = Color.White)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    startMs?.let { formatReplayPill(it) } ?: "—",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    maxLines = 1
-                )
-            }
-        }
-        Box(
-            modifier = Modifier.weight(1f)
-                .background(Color(0xFFE5E7EB), shape = RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = Color(0xFF374151))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    endMs?.let { formatReplayPill(it) } ?: "—",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF374151),
-                    maxLines = 1
-                )
-            }
-        }
-        androidx.compose.material3.Button(
-            onClick = onPlay,
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF2563EB),
-                contentColor = Color.White
-            )
-        ) {
-            Icon(
-                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = null
-            )
-            Spacer(Modifier.width(4.dp))
-            Text("Play")
-        }
-    }
-}
-
-@Composable
-private fun ReplaySummaryStrip(splits: ReplaySplits, alertCount: Int) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        elevation = CardDefaults.cardElevation(1.dp)
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFFDBEAFE), shape = RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        "%.0f km".format(splits.distanceKm),
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1D4ED8)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        "$alertCount Alert(s)",
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFB91C1C)
-                    )
-                }
-            }
-            val total = (splits.runningSecs + splits.idleSecs + splits.stopSecs).coerceAtLeast(1L)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReplayStripBar("Running", splits.runningSecs, splits.runningSecs.toFloat() / total, Color(0xFF22C55E), Modifier.weight(1f))
-                ReplayStripBar("Stop", splits.stopSecs, splits.stopSecs.toFloat() / total, Color(0xFFEF4444), Modifier.weight(1f))
-                ReplayStripBar("Idle", splits.idleSecs, splits.idleSecs.toFloat() / total, Color(0xFFF59E0B), Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReplayStripBar(
-    label: String,
-    secs: Long,
-    frac: Float,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LinearProgressIndicator(
-            progress = { frac.coerceIn(0f, 1f) },
-            color = color,
-            trackColor = color.copy(alpha = 0.2f),
-            modifier = Modifier.fillMaxWidth().height(6.dp)
-        )
-        Text(formatDuration(secs), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun SpeedLegend(minS: Int, maxS: Int) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        val stops = remember {
-            (0..8).map { i ->
-                val (r, g, b) = turboRgb(i / 8.0)
-                Color(r, g, b)
-            }
-        }
-        Box(
-            Modifier.fillMaxWidth().height(8.dp)
-                .background(Brush.horizontalGradient(stops), shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("$minS km/h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("speed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("$maxS km/h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -969,7 +982,8 @@ private fun OsmReplayMap(
     follow: Boolean,
     segGroups: List<SegGroup>,
     minS: Int,
-    maxS: Int
+    maxS: Int,
+    fitSignal: Int = 0
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
@@ -1049,7 +1063,17 @@ private fun OsmReplayMap(
                 com.trackpulse.app.ui.maps.fitBoundsSafe(
                     mv,
                     points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) },
-                    90
+                    140
+                )
+            }
+            // Manual re-fit from the floating Fit button (wider padding for the
+            // floating top bar + bottom sheet).
+            if (fitSignal != (holders["fitDone"] as? Int ?: 0) && points.size > 1 && mv.width > 0 && mv.height > 0) {
+                holders["fitDone"] = fitSignal
+                com.trackpulse.app.ui.maps.fitBoundsSafe(
+                    mv,
+                    points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) },
+                    140
                 )
             }
             @Suppress("UNCHECKED_CAST")
@@ -1080,7 +1104,7 @@ private fun OsmReplayMap(
             if (follow) mv.controller.animateTo(gp)
             mv.invalidate()
         },
-        modifier = Modifier.fillMaxWidth().height(240.dp)
+        modifier = Modifier.fillMaxSize()
     )
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {

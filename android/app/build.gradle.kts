@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        // v1.0.1 replay/reports separation: playback-only replay, timeline in trips/travel.
-        versionName = "1.0.1"
+        versionCode = 21
+        // v1.0.2 full-screen replay: edge-to-edge map, floating bars/controls/sheet.
+        versionName = "1.0.2"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).
