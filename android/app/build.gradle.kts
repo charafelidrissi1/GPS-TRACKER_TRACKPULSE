@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        // v0.2.0 "fast & elegant": pooled networking, memoized UI, expressive theme.
-        versionName = "0.2.0"
+        versionCode = 8
+        // v0.2.1 hardcoded server, direct to login: no server/region picker, no OTP.
+        versionName = "0.2.1"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).
