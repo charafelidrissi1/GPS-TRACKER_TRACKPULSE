@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -158,6 +159,7 @@ fun SettingsScreen(
     var mapsProvider by remember(settings) { mutableStateOf(settings?.map_provider ?: "osm") }
     var langAdmin by remember(settings) { mutableStateOf(settings?.language ?: "en") }
     val appLang by session.store.appLang.collectAsState(initial = "system")
+    val alertsEnabled by session.store.alertsEnabled.collectAsState(initial = true)
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
@@ -209,6 +211,23 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            Card(elevation = CardDefaults.cardElevation(1.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Alert Notifications", fontWeight = FontWeight.Bold)
+                    Text(
+                        "System notifications for overspeed, geofence enter/exit, ignition, tow/vibration and low battery.",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.Switch(
+                            checked = alertsEnabled,
+                            onCheckedChange = { scope.launch { session.store.setAlertsEnabled(it) } }
+                        )
+                        Text(if (alertsEnabled) "On" else "Off")
+                    }
                 }
             }
 

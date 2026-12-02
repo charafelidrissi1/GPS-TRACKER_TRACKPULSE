@@ -94,7 +94,27 @@ data class SegGroup(
     val endIdx: Int
 )
 
-private fun buildSegGroups(points: List<Position>): Triple<List<SegGroup>, Int, Int> {
+/** Fixed speed brackets for the heatmap mode (mountain vs highway at a glance). */
+fun speedBracketColor(speed: Int): androidx.compose.ui.graphics.Color = when {
+    speed <= 0 -> androidx.compose.ui.graphics.Color(0xFF64748B) // slate: stopped
+    speed <= 40 -> androidx.compose.ui.graphics.Color(0xFF06B6D4) // cyan/blue: crawl
+    speed <= 80 -> androidx.compose.ui.graphics.Color(0xFF22C55E) // green: cruise
+    speed <= 110 -> androidx.compose.ui.graphics.Color(0xFFF59E0B) // amber: fast
+    else -> androidx.compose.ui.graphics.Color(0xFFEF4444) // red: speeding
+}
+
+fun speedBracketAndroid(speed: Int): Int = when {
+    speed <= 0 -> android.graphics.Color.rgb(0x64, 0x74, 0x8B)
+    speed <= 40 -> android.graphics.Color.rgb(0x06, 0xB6, 0xD4)
+    speed <= 80 -> android.graphics.Color.rgb(0x22, 0xC5, 0x5E)
+    speed <= 110 -> android.graphics.Color.rgb(0xF5, 0x9E, 0x0B)
+    else -> android.graphics.Color.rgb(0xEF, 0x44, 0x44)
+}
+
+private fun buildSegGroups(
+    points: List<Position>,
+    heatMode: Boolean = false
+): Triple<List<SegGroup>, Int, Int> {
     if (points.size < 2) return Triple(emptyList(), 0, 0)
     var minS = Int.MAX_VALUE
     var maxS = Int.MIN_VALUE
@@ -114,25 +134,31 @@ private fun buildSegGroups(points: List<Position>): Triple<List<SegGroup>, Int, 
         }
     }
     for (i in 0 until points.size - 1) {
-        val (r, g, b) = speedBucketColor(points[i + 1].speed, minS, maxS)
-        val key = "$r,$g,$b"
-        val a = LatLng(points[i].latitude, points[i].longitude)
-        val c = LatLng(points[i + 1].latitude, points[i + 1].longitude)
+        val (key, c, a) = if (heatMode) {
+            val cc = speedBracketColor(points[i + 1].speed)
+            val aa = speedBracketAndroid(points[i + 1].speed)
+            Triple("b${points[i + 1].speed.coerceIn(0, 200) / 10}", cc, aa)
+        } else {
+            val (r, g, b) = speedBucketColor(points[i + 1].speed, minS, maxS)
+            Triple("$r,$g,$b", Color(r, g, b), android.graphics.Color.rgb(r, g, b))
+        }
+        val p = LatLng(points[i].latitude, points[i].longitude)
+        val cpt = LatLng(points[i + 1].latitude, points[i + 1].longitude)
         if (curPts.isEmpty()) {
-            curPts = mutableListOf(a, c)
+            curPts = mutableListOf(p, cpt)
             curKey = key
             curStart = i
-            curColor = Color(r, g, b)
-            curAndroid = android.graphics.Color.rgb(r, g, b)
+            curColor = c
+            curAndroid = a
         } else if (key == curKey) {
-            curPts.add(c)
+            curPts.add(cpt)
         } else {
             flush(i)
-            curPts = mutableListOf(a, c)
+            curPts = mutableListOf(p, cpt)
             curKey = key
             curStart = i
-            curColor = Color(r, g, b)
-            curAndroid = android.graphics.Color.rgb(r, g, b)
+            curColor = c
+            curAndroid = a
         }
     }
     flush(points.size - 1)
@@ -310,12 +336,13 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     val error by vm.error.collectAsState()
     val fromDays by vm.fromDays.collectAsState()
     val stops by vm.stops.collectAsState()
+    var heatMode by remember { mutableStateOf(false) }
     val camera = rememberCameraPositionState()
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
-    // Traccar-style Turbo speed coloring (segment color = endpoint speed).
-    val segData = remember(points) { buildSegGroups(points) }
+    // Route coloring: Turbo gradient (default) vs fixed speed brackets (heatmap).
+    val segData = remember(points, heatMode) { buildSegGroups(points, heatMode) }
     val segGroups = segData.first
     val minS = segData.second
     val maxS = segData.third
@@ -492,9 +519,9 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     OsmReplayMap(points = points, index = index, follow = follow, segGroups = segGroups, minS = minS, maxS = maxS)
                 }
             }
-            // Turbo speed legend (gradient + min/max, like web).
+            // Speed legend: Turbo gradient (default) vs fixed brackets (heatmap).
             if (points.isNotEmpty()) {
-                SpeedLegend(minS = minS, maxS = maxS)
+                if (heatMode) SpeedBracketLegend() else SpeedLegend(minS = minS, maxS = maxS)
             }
             if (points.isNotEmpty()) {
                 val size = points.size
@@ -529,6 +556,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     }
                     FilterChip(selected = false, onClick = { vm.cycleSpeed() }, label = { Text("${speed}×") })
                     FilterChip(selected = follow, onClick = { vm.toggleFollow() }, label = { Text(if (follow) "Following" else "Follow") })
+                    FilterChip(selected = heatMode, onClick = { heatMode = !heatMode }, label = { Text("Speed Heatmap") })
                 }
                 Text(
                     "${trackDistanceKm(points).let { "%.2f km".format(it) }} total • ${points.size} points",
@@ -536,6 +564,32 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SpeedBracketLegend() {
+    val items = listOf(
+        Color(0xFF64748B) to "0",
+        Color(0xFF06B6D4) to "1–40",
+        Color(0xFF22C55E) to "41–80",
+        Color(0xFFF59E0B) to "81–110",
+        Color(0xFFEF4444) to ">110"
+    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items.forEach { (c, label) ->
+                androidx.compose.foundation.layout.Box(
+                    Modifier.weight(1f).height(8.dp)
+                        .background(c, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("km/h brackets", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(">110", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

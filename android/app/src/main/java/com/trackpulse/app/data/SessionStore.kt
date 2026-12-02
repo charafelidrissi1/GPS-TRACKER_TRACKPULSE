@@ -1,7 +1,9 @@
 package com.trackpulse.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.trackpulse.app.BuildConfig
@@ -20,6 +22,8 @@ class SessionStore(private val appContext: Context) {
     private val cachedDevicesKey = stringPreferencesKey("cached_devices_json")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val langKey = stringPreferencesKey("app_lang")
+    private val alertsEnabledKey = booleanPreferencesKey("alerts_enabled")
+    private val lastAlertTsKey = longPreferencesKey("last_alert_ts")
 
     /** In-memory mirror so OkHttp interceptors can read the token synchronously. */
     @Volatile var token: String? = null
@@ -74,6 +78,25 @@ class SessionStore(private val appContext: Context) {
         // Cap size to avoid bloating DataStore (~200KB is plenty for a fleet list).
         val v = if (json.length > 200_000) "" else json
         appContext.dataStore.edit { it[cachedDevicesKey] = v }
+    }
+
+    /** Alert notifications toggle (default ON). */
+    val alertsEnabled: Flow<Boolean> =
+        appContext.dataStore.data.map { prefs -> prefs[alertsEnabledKey] ?: true }
+
+    suspend fun setAlertsEnabled(v: Boolean) {
+        appContext.dataStore.edit { it[alertsEnabledKey] = v }
+    }
+
+    /** Newest critical-event timestamp already notified (dedup across refreshes). */
+    val lastAlertTs: Flow<Long> =
+        appContext.dataStore.data.map { prefs -> prefs[lastAlertTsKey] ?: 0L }
+
+    suspend fun setLastAlertTs(ts: Long) {
+        appContext.dataStore.edit { prefs ->
+            val cur = prefs[lastAlertTsKey] ?: 0L
+            if (ts > cur) prefs[lastAlertTsKey] = ts
+        }
     }
 
     suspend fun setToken(value: String?) {

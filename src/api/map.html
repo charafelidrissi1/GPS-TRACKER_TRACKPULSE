@@ -87,6 +87,14 @@
   .vbar-fields { order: 2; }
   .follow-btn { order: 3; }
   #can-toggle { display: none; }
+  #cmd-box { display: none; margin-top: 0.5rem; border-top: 1px dashed var(--border); padding-top: 0.5rem; }
+  #vehicle-bar.cmd-open #cmd-box { display: block; }
+  #cmd-box .cmd-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  #cmd-box select, #cmd-box input { font: inherit; font-size: 0.76rem; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text); }
+  #cmd-box input { flex: 1; min-width: 140px; font-family: ui-monospace, monospace; }
+  #cmd-out { font-family: ui-monospace, monospace; font-size: 0.72rem; background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 0.5rem; max-height: 120px; overflow: auto; white-space: pre-wrap; display: none; }
+  #cmd-out.show { display: block; }
+  #cmd-out.err { color: #fca5a5; }
 
   /* ---------- Fleet panel (device list) ---------- */
   /* flex-shrink:0 — the panel must never collapse, however #map resizes. */
@@ -318,6 +326,18 @@
         <div class="can-field f-lights"><label data-i18n="map.lights">Lights</label><span id="v-lights" data-i18n-title="map.can.lights_t" title="Lights / indicators (ESP32 CAN)">–</span></div>
       </div>
       <button class="can-toggle" id="can-toggle" type="button">+ CAN / I/O Details</button>
+      <div id="cmd-box">
+        <div class="cmd-row">
+          <strong>Commands</strong>
+          <select id="cmd-preset">
+            <option>getinfo</option><option>getgps</option><option>getio</option>
+            <option>cpureset</option><option>setdigout 1</option><option>setdigout 0</option>
+          </select>
+          <input id="cmd-custom" placeholder="custom ASCII (optional)" spellcheck="false" />
+          <button class="btn small" id="cmd-send" type="button">Send</button>
+        </div>
+        <div id="cmd-out"></div>
+      </div>
     </div>
     </div>
 
@@ -1180,6 +1200,68 @@ function setFollow(on) {
   els.followBtn.classList.toggle('on', on);
 }
 els.followBtn.addEventListener('click', () => setFollow(!followMode));
+
+// ---------------------------------------------------------------------------
+// Teltonika GPRS commands (admin only): POST /api/devices/{imei}/command.
+// Presets + custom ASCII, confirm for setdigout/cpureset, monospace output.
+// ---------------------------------------------------------------------------
+let isAdminCmd = false;
+(async () => {
+  try {
+    const r = await fetch(`${API_BASE}/api/auth/me`);
+    if (r.ok) {
+      const me = await r.json().catch(() => ({}));
+      isAdminCmd = me && me.role === 'admin';
+    }
+  } catch (_) { isAdminCmd = false; }
+  document.getElementById('vehicle-bar')?.classList.toggle('cmd-open', isAdminCmd);
+})();
+
+const cmdPreset = document.getElementById('cmd-preset');
+const cmdCustom = document.getElementById('cmd-custom');
+const cmdSend = document.getElementById('cmd-send');
+const cmdOut = document.getElementById('cmd-out');
+
+function cmdShow(text, isErr) {
+  if (!cmdOut) return;
+  cmdOut.textContent = text;
+  cmdOut.classList.add('show');
+  cmdOut.classList.toggle('err', !!isErr);
+}
+
+async function sendDeviceCommand() {
+  const imei = (window.selectedImei || (typeof selectedImei !== 'undefined' ? selectedImei : null));
+  const custom = (cmdCustom?.value || '').trim();
+  const cmd = custom || (cmdPreset?.value || 'getinfo');
+  if (!imei) { cmdShow('Select a device first.', true); return; }
+  if (/^(setdigout|cpureset)\b/i.test(cmd)) {
+    if (!confirm(`"${cmd}" can immobilize/restart the device. Continue?`)) return;
+  }
+  cmdShow('Sending…', false);
+  if (cmdSend) cmdSend.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/devices/${encodeURIComponent(imei)}/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: cmd }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data && data.ok) {
+      cmdShow(data.response || '(empty reply)', false);
+    } else if (res.status === 409) {
+      cmdShow('device offline (no live TCP socket)', true);
+    } else if (res.status === 504) {
+      cmdShow('device response timeout (10s)', true);
+    } else {
+      cmdShow((data && data.error) || `request failed (${res.status})`, true);
+    }
+  } catch (e) {
+    cmdShow(String((e && e.message) || e), true);
+  } finally {
+    if (cmdSend) cmdSend.disabled = false;
+  }
+}
+cmdSend?.addEventListener('click', sendDeviceCommand);
 
 // ---------------------------------------------------------------------------
 // Live positions

@@ -23,6 +23,8 @@ val LocalSession = staticCompositionLocalOf<SessionViewModel> {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleFocusIntent(intent)
+        com.trackpulse.app.data.NotificationHelper.ensureChannel(this)
         enableEdgeToEdge()
         val (store, provider) = ServiceLocator.init(this)
         setContent {
@@ -43,5 +45,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleFocusIntent(intent)
+    }
+
+    private fun handleFocusIntent(intent: android.content.Intent?) {
+        val imei = intent?.getStringExtra("focus_imei")?.takeIf { it.isNotBlank() }
+        if (imei != null) com.trackpulse.app.data.AlertDeepLink.requestFocus(imei)
     }
 }

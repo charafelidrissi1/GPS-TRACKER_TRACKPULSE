@@ -126,6 +126,17 @@ class GeofencesViewModel(val provider: ApiProvider) : ViewModel() {
         }
     }
 
+    /** Circle geofence: builds a 64-gon Polygon around center+radius and POSTs it. */
+    fun createCircle(name: String, center: LatLng, radiusM: Double, done: () -> Unit) {
+        val ring = (0..64).map { i ->
+            val a = 2.0 * Math.PI * i / 64
+            val dLat = radiusM / 111320.0
+            val dLon = radiusM / (111320.0 * Math.cos(Math.toRadians(center.latitude)))
+            LatLng(center.latitude + dLat * Math.sin(a), center.longitude + dLon * Math.cos(a))
+        }
+        create(name, ring, done)
+    }
+
     fun delete(id: Long) {
         if (serverUrl.isBlank()) return
         viewModelScope.launch {
@@ -184,6 +195,9 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
 
     var name by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
+    var shapeMode by remember { mutableStateOf("Circle") }
+    var circleCenter by remember { mutableStateOf<LatLng?>(null) }
+    var circleRadius by remember { mutableStateOf(300f) }
     val draft = remember { mutableStateListOf<LatLng>() }
     var pendingDelete by remember { mutableStateOf<Geofence?>(null) }
 
@@ -240,9 +254,16 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
                         uiSettings = MapUiSettings(zoomControlsEnabled = true),
                         onMapClick = { latLng ->
                             if (creating) {
-                                draft.add(latLng)
-                                runCatching {
-                                    camera.move(CameraUpdateFactory.newLatLng(latLng))
+                                if (shapeMode == "Circle") {
+                                    circleCenter = latLng
+                                    runCatching {
+                                        camera.move(CameraUpdateFactory.newLatLng(latLng))
+                                    }
+                                } else {
+                                    draft.add(latLng)
+                                    runCatching {
+                                        camera.move(CameraUpdateFactory.newLatLng(latLng))
+                                    }
                                 }
                             }
                         }
@@ -259,20 +280,38 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
                                 )
                             }
                         }
-                        if (draft.size >= 3) {
-                            Polygon(points = draft.toList(), fillColor = androidx.compose.ui.graphics.Color(0x441A73E8))
-                        }
-                        draft.forEachIndexed { i, pt ->
-                            Marker(state = MarkerState(pt), title = "P${i + 1}")
+                        if (shapeMode == "Circle") {
+                            circleCenter?.let { c ->
+                                com.google.maps.android.compose.Circle(
+                                    center = c,
+                                    radius = circleRadius.toDouble(),
+                                    fillColor = androidx.compose.ui.graphics.Color(0x441A73E8),
+                                    strokeColor = androidx.compose.ui.graphics.Color(0xFF1A73E8),
+                                    strokeWidth = 2f
+                                )
+                                Marker(state = MarkerState(c), title = "Center")
+                            }
+                        } else {
+                            if (draft.size >= 3) {
+                                Polygon(points = draft.toList(), fillColor = androidx.compose.ui.graphics.Color(0x441A73E8))
+                            }
+                            draft.forEachIndexed { i, pt ->
+                                Marker(state = MarkerState(pt), title = "P${i + 1}")
+                            }
                         }
                     }
                     } else {
                         OsmGeofencesMap(
                             zones = zones,
-                            draft = draft.toList(),
+                            draft = if (shapeMode == "Circle") emptyList() else draft.toList(),
+                            circleCenter = if (shapeMode == "Circle") circleCenter else null,
+                            circleRadiusM = circleRadius.toDouble(),
                             creating = creating,
                             onMapTap = { latLng ->
-                                if (creating) draft.add(latLng)
+                                if (creating) {
+                                    if (shapeMode == "Circle") circleCenter = latLng
+                                    else draft.add(latLng)
+                                }
                             },
                             onMapReady = { osmGfMap = it }
                         )
@@ -283,39 +322,79 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (!creating) {
-                            Button(onClick = { creating = true; draft.clear() }) {
+                            Button(onClick = { creating = true; draft.clear(); circleCenter = null }) {
                                 Icon(Icons.Filled.Add, contentDescription = null)
-                                Text("  New: tap map")
+                                Text("  Create geofence")
                             }
                             Text(
-                                "Tap polygons' zones; enter/exit events land in Events.",
+                                "Circles + polygons; enter/exit events land in Events.",
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
-                            OutlinedTextField(
-                                value = name, onValueChange = { name = it },
-                                label = { Text("Zone name") }, singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = {
-                                    vm.create(name.trim(), draft.toList()) {
-                                        creating = false
-                                        name = ""
-                                        draft.clear()
-                                    }
-                                },
-                                enabled = name.trim().isNotEmpty() && draft.size >= 3
-                            ) {
-                                Text("Save (${draft.size})")
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    androidx.compose.material3.FilterChip(
+                                        selected = shapeMode == "Circle",
+                                        onClick = { shapeMode = "Circle" },
+                                        label = { Text("Circle") }
+                                    )
+                                    androidx.compose.material3.FilterChip(
+                                        selected = shapeMode == "Polygon",
+                                        onClick = { shapeMode = "Polygon" },
+                                        label = { Text("Polygon") }
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = name, onValueChange = { name = it },
+                                    label = { Text("Zone name") }, singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (shapeMode == "Circle") {
+                                    Text(
+                                        "Radius: ${circleRadius.toInt()} m (50–5000). Tap map to set center.",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                    androidx.compose.material3.Slider(
+                                        value = circleRadius,
+                                        onValueChange = { circleRadius = it },
+                                        valueRange = 50f..5000f,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
-                            Button(onClick = { creating = false; draft.clear() }) {
-                                Text("Cancel")
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (shapeMode == "Circle") {
+                                            val c = circleCenter ?: return@Button
+                                            vm.createCircle(name.trim(), c, circleRadius.toDouble()) {
+                                                creating = false
+                                                name = ""
+                                                circleCenter = null
+                                            }
+                                        } else {
+                                            vm.create(name.trim(), draft.toList()) {
+                                                creating = false
+                                                name = ""
+                                                draft.clear()
+                                            }
+                                        }
+                                    },
+                                    enabled = name.trim().isNotEmpty() && (
+                                        (shapeMode == "Circle" && circleCenter != null) ||
+                                            (shapeMode == "Polygon" && draft.size >= 3)
+                                        )
+                                ) {
+                                    Text(if (shapeMode == "Circle") "Save circle" else "Save (${draft.size})")
+                                }
+                                Button(onClick = { creating = false; draft.clear(); circleCenter = null }) {
+                                    Text("Cancel")
+                                }
                             }
                         }
                     }
-                    if (creating && draft.isNotEmpty()) {
+                    if (creating && shapeMode == "Polygon" && draft.isNotEmpty()) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -385,6 +464,8 @@ fun GeofencesScreen(vm: GeofencesViewModel = viewModel(factory = GeofencesVmFact
 private fun OsmGeofencesMap(
     zones: List<com.trackpulse.app.data.Geofence>,
     draft: List<com.google.android.gms.maps.model.LatLng>,
+    circleCenter: com.google.android.gms.maps.model.LatLng? = null,
+    circleRadiusM: Double = 300.0,
     creating: Boolean,
     onMapTap: (com.google.android.gms.maps.model.LatLng) -> Unit,
     onMapReady: (org.osmdroid.views.MapView) -> Unit
@@ -461,6 +542,25 @@ private fun OsmGeofencesMap(
                     mv.overlays.add(dot)
                     dyn.add(dot)
                 }
+            }
+            circleCenter?.let { c ->
+                val gp = org.osmdroid.util.GeoPoint(c.latitude, c.longitude)
+                val poly = org.osmdroid.views.overlay.Polygon().apply {
+                    points = com.trackpulse.app.ui.maps.circlePoints(gp, circleRadiusM)
+                    fillPaint.color = android.graphics.Color.argb(65, 0x1A, 0x73, 0xE8)
+                    outlinePaint.color = android.graphics.Color.rgb(0x1A, 0x73, 0xE8)
+                    outlinePaint.strokeWidth = 3f
+                    title = "Radius ${circleRadiusM.toInt()} m"
+                }
+                mv.overlays.add(poly)
+                dyn.add(poly)
+                val dot = org.osmdroid.views.overlay.Marker(mv).apply {
+                    position = gp
+                    title = "Center"
+                    setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_CENTER)
+                }
+                mv.overlays.add(dot)
+                dyn.add(dot)
             }
             mv.invalidate()
         },

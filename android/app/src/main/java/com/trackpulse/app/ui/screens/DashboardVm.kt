@@ -60,6 +60,12 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
     private val _address = MutableStateFlow<String?>(null)
     val address: StateFlow<String?> = _address.asStateFlow()
 
+    private val _geofences = MutableStateFlow<List<com.trackpulse.app.data.Geofence>>(emptyList())
+    val geofences: StateFlow<List<com.trackpulse.app.data.Geofence>> = _geofences.asStateFlow()
+
+    private val _showGeofences = MutableStateFlow(false)
+    val showGeofences: StateFlow<Boolean> = _showGeofences.asStateFlow()
+
     private val addrCache = mutableMapOf<String, String>()
     private var addrLastAt = 0L
     private var addrFor = ""
@@ -125,6 +131,7 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
             }.onFailure { _error.value = it.message }
             evDeferred.await().onSuccess { _feed.value = it.events }
             if (_showHeat.value) loadHeat()
+            if (_showGeofences.value) loadGeofences()
             _loading.value = false
         }
     }
@@ -137,6 +144,16 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
             _address.value = null
             addrFor = ""
         }
+    }
+
+    /** Select by IMEI before the device list loads (notification deep link). */
+    fun selectStub(imei: String) {
+        val known = _devices.value.find { it.imei == imei }
+        if (known != null) {
+            select(known)
+            return
+        }
+        _selected.value = Device(imei = imei, name = null, online = false)
     }
 
     fun setQuery(q: String) {
@@ -154,6 +171,18 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
     fun toggleHeat() {
         _showHeat.value = !_showHeat.value
         if (_showHeat.value) loadHeat() else _heat.value = emptyList()
+    }
+
+    fun toggleGeofences() {
+        _showGeofences.value = !_showGeofences.value
+        if (_showGeofences.value) loadGeofences()
+    }
+
+    private fun loadGeofences() {
+        viewModelScope.launch {
+            val res = safeCall(provider, { it.geofences() }, serverUrl).getOrNull()
+            if (res != null) _geofences.value = res.geofences
+        }
     }
 
     private fun loadHeat() {

@@ -128,6 +128,8 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val feed by vm.feed.collectAsState()
     val heat by vm.heat.collectAsState()
     val showHeat by vm.showHeat.collectAsState()
+    val showGeofences by vm.showGeofences.collectAsState()
+    val geofences by vm.geofences.collectAsState()
     val follow by vm.follow.collectAsState()
     val onlineOnly by vm.onlineOnly.collectAsState()
     val query by vm.query.collectAsState()
@@ -135,6 +137,8 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val wsConnected by session.ws.connected.collectAsState()
     val wsReconnecting by session.ws.reconnecting.collectAsState()
     val wsMessage by session.ws.messages.collectAsState()
+    val alertsEnabled by session.store.alertsEnabled.collectAsState(initial = true)
+    val lastAlertTs by session.store.lastAlertTs.collectAsState(initial = 0L)
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val snackbar = remember { SnackbarHostState() }
@@ -173,6 +177,9 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
         locationGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
     }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
     LaunchedEffect(Unit) {
         if (!locationGranted) {
             permLauncher.launch(
@@ -181,6 +188,48 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     Manifest.permission.ACCESS_COARSE_LOCATION
                 )
             )
+        }
+        // Runtime notification prompt on Android 13+ (alerts default ON).
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val granted = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+        }
+    }
+
+    // Deep link from notification tap: focus the device on the Live Map.
+    LaunchedEffect(Unit) {
+        com.trackpulse.app.data.AlertDeepLink.focusImei.collect { imei ->
+            if (imei != null) {
+                val target = devices.firstOrNull { it.imei == imei }
+                if (target != null) {
+                    vm.select(target)
+                    val pos = target.latest
+                    if (pos != null) {
+                        if (useGoogleMap) {
+                            runCatching {
+                                camera.animate(
+                                    CameraUpdateFactory.newLatLngZoom(
+                                        LatLng(pos.latitude, pos.longitude), 15f
+                                    )
+                                )
+                            }
+                        } else {
+                            osmViewRef?.controller?.animateTo(
+                                org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude)
+                            )
+                        }
+                    }
+                } else {
+                    // Device list not loaded yet: select by IMEI stub so the
+                    // row appears once devices arrive (vm.refresh merges).
+                    vm.selectStub(imei)
+                }
+                com.trackpulse.app.data.AlertDeepLink.consume()
+            }
         }
     }
 
@@ -204,7 +253,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    // Live WebSocket updates: patch markers, prepend events, toast alerts.
+    // Live WebSocket updates: patch markers, prepend events, toast + notify alerts.
     LaunchedEffect(wsMessage) {
         when (val m = wsMessage) {
             is LiveMessage.PositionUpdate -> vm.applyLivePosition(m.position)
@@ -213,8 +262,26 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 if (m.event.imei == selected?.imei || selected == null) {
                     snackbar.showSnackbar(m.event.message)
                 }
+                if (alertsEnabled) {
+                    val shown = com.trackpulse.app.data.NotificationHelper.notifyIfNew(context, m.event)
+                    if (shown && m.event.timestamp_ms > lastAlertTs) {
+                        session.store.setLastAlertTs(m.event.timestamp_ms)
+                    }
+                }
             }
             else -> Unit
+        }
+    }
+
+    // Refresh-delivered critical events newer than the last notified timestamp.
+    LaunchedEffect(feed, alertsEnabled) {
+        if (!alertsEnabled || feed.isEmpty()) return@LaunchedEffect
+        val fresh = feed.filter {
+            com.trackpulse.app.data.isCriticalAlert(it) && it.timestamp_ms > lastAlertTs
+        }.sortedBy { it.timestamp_ms }.takeLast(3)
+        if (fresh.isNotEmpty()) {
+            fresh.forEach { com.trackpulse.app.data.NotificationHelper.notifyIfNew(context, it) }
+            session.store.setLastAlertTs(fresh.maxOf { it.timestamp_ms })
         }
     }
 
@@ -392,6 +459,13 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     )
                 }
                 item {
+                    FilterChip(
+                        selected = showGeofences,
+                        onClick = { vm.toggleGeofences() },
+                        label = { Text("Geofences") }
+                    )
+                }
+                item {
                     AssistChip(
                         onClick = { vm.refresh(session.store) },
                         label = { Text(if (loading) tr("live.updating") else "${devices.size} ${tr("live.devices")}") }
@@ -403,10 +477,11 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             val useGoogle = useGoogleMap
             val osmMarkers = remember { mutableMapOf<String, com.trackpulse.app.ui.maps.OsmDeviceOverlay>() }
             val osmHeat = remember { mutableListOf<org.osmdroid.views.overlay.Overlay>() }
+            val osmGf = remember { mutableListOf<org.osmdroid.views.overlay.Overlay>() }
 
-            // OSM overlay sync: mirrors devices/trails/heatmap into osmdroid.
+            // OSM overlay sync: mirrors devices/trails/heatmap/geofences into osmdroid.
             // Amber when selected (deselect refreshes tint, like web).
-            LaunchedEffect(devices, showHeat, heat, selected) {
+            LaunchedEffect(devices, showHeat, heat, selected, showGeofences, geofences) {
                 val mv = osmViewRef ?: return@LaunchedEffect
                 if (useGoogle) return@LaunchedEffect
                 val visible = visibleDevices
@@ -462,6 +537,8 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 }
                 for (o in osmHeat) mv.overlays.remove(o)
                 osmHeat.clear()
+                for (o in osmGf) mv.overlays.remove(o)
+                osmGf.clear()
                 if (showHeat) {
                     for (cell in heat) {
                         val poly = org.osmdroid.views.overlay.Polygon().apply {
@@ -474,6 +551,21 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                         }
                         mv.overlays.add(poly)
                         osmHeat.add(poly)
+                    }
+                }
+                if (showGeofences) {
+                    for (z in geofences) {
+                        val ring = geofenceRing(z)
+                        if (ring.size < 3) continue
+                        val poly = org.osmdroid.views.overlay.Polygon().apply {
+                            points = ring.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
+                            fillPaint.color = android.graphics.Color.argb(51, 0x22, 0xAA, 0x55)
+                            outlinePaint.color = android.graphics.Color.rgb(0x22, 0xAA, 0x55)
+                            outlinePaint.strokeWidth = 2f
+                            title = z.name
+                        }
+                        mv.overlays.add(poly)
+                        osmGf.add(poly)
                     }
                 }
                 mv.invalidate()
@@ -526,6 +618,19 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                                 strokeColor = Color(0xFFFF3B30),
                                 strokeWidth = 1f
                             )
+                        }
+                    }
+                    if (showGeofences) {
+                        geofences.forEach { z ->
+                            val ring = geofenceRing(z)
+                            if (ring.size >= 3) {
+                                com.google.maps.android.compose.Polygon(
+                                    points = ring,
+                                    fillColor = Color(0x3322AA55),
+                                    strokeColor = Color(0xFF22AA55),
+                                    strokeWidth = 2f
+                                )
+                            }
                         }
                     }
                 }
