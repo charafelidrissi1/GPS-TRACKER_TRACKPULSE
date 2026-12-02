@@ -82,9 +82,7 @@ import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.formatDateTime
-import com.trackpulse.app.ui.navArrowIconSized
 import com.trackpulse.app.ui.speedBucketColor
-import com.trackpulse.app.ui.speedColorCompose
 import com.trackpulse.app.ui.trackDistanceKm
 import com.trackpulse.app.ui.tr
 import kotlinx.coroutines.Job
@@ -549,24 +547,9 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
             }
         }
     }
-    // Directional speed arrows sampled along the route (max 150, like web).
-    val arrows: List<Triple<LatLng, Float, Color>> = remember(points, minS, maxS) {
-        if (points.size < 2) emptyList()
-        else {
-            val step = maxOf(1, points.size / 150)
-            val out = mutableListOf<Triple<LatLng, Float, Color>>()
-            var i = 0
-            while (i < points.size) {
-                val p = points[i]
-                out.add(Triple(LatLng(p.latitude, p.longitude), p.angle.toFloat(), speedColorCompose(p.speed, minS, maxS)))
-                i += step
-            }
-            out
-        }
-    }
-    // 2x bigger vehicle arrow (web: OSM 68px, Google scale 1.1).
-    val carIcon: BitmapDescriptor? = remember(context) {
-        runCatching { navArrowIconSized(context, true, false, sizeDp = 96) }.getOrNull()
+    // Vehicle position dot (single blue dot, no heading arrow).
+    val dotIcon: BitmapDescriptor? = remember(context) {
+        runCatching { dotDescriptor(context, Color(0xFF2563EB)) }.getOrNull()
     }
 
     LaunchedEffect(current?.latitude, current?.longitude, follow) {
@@ -624,24 +607,13 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                             if (tp.size > 1) Polyline(points = tp, width = 8f, color = g.color)
                         }
                     }
-                    // Directional speed arrows along the route.
-                    arrows.forEach { (pos, heading, col) ->
-                        Marker(
-                            state = MarkerState(pos),
-                            title = null,
-                            snippet = null,
-                            icon = arrowDescriptor(context, col),
-                            rotation = heading,
-                            anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
-                        )
-                    }
+                    // Vehicle position dot (single blue dot, no heading arrow).
                     current?.let {
                         Marker(
                             state = MarkerState(LatLng(it.latitude, it.longitude)),
                             title = "${it.speed} km/h",
                             snippet = formatDateTime(it.timestamp_ms) + " • ign ${com.trackpulse.app.ui.fmtIgn(it)}",
-                            icon = carIcon ?: navArrowIconSized(context, true, false, 48),
-                            rotation = it.angle.toFloat(),
+                            icon = dotIcon,
                             anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
                         )
                     }
@@ -959,12 +931,12 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
         }
     }
 
-// Cache colored arrow descriptors by Turbo bucket (24 max, avoids 150 bitmaps).
-private val arrowCache = mutableMapOf<String, BitmapDescriptor>()
-private fun arrowDescriptor(context: android.content.Context, color: Color): BitmapDescriptor {
+// Cache colored dot descriptors (one per color, avoids bitmap churn).
+private val dotDescriptorCache = mutableMapOf<String, BitmapDescriptor>()
+private fun dotDescriptor(context: android.content.Context, color: Color): BitmapDescriptor {
     val key = "${(color.red * 255).toInt()},${(color.green * 255).toInt()},${(color.blue * 255).toInt()}"
-    return arrowCache.getOrPut(key) {
-        val sizePx = (20 * context.resources.displayMetrics.density).toInt()
+    return dotDescriptorCache.getOrPut(key) {
+        val sizePx = (28 * context.resources.displayMetrics.density).toInt()
         val bitmap = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
         val r = (color.red * 255).toInt()
@@ -977,19 +949,11 @@ private fun arrowDescriptor(context: android.content.Context, color: Color): Bit
         val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             this.color = android.graphics.Color.WHITE
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 2f * context.resources.displayMetrics.density
-            strokeJoin = android.graphics.Paint.Join.ROUND
+            strokeWidth = 3f * context.resources.displayMetrics.density
         }
-        val path = android.graphics.Path().apply {
-            val cx = sizePx / 2f
-            moveTo(cx, sizePx * 0.08f)
-            lineTo(cx + sizePx * 0.32f, sizePx * 0.88f)
-            lineTo(cx, sizePx * 0.66f)
-            lineTo(cx - sizePx * 0.32f, sizePx * 0.88f)
-            close()
-        }
-        canvas.drawPath(path, paint)
-        canvas.drawPath(path, stroke)
+        val rad = sizePx / 2f - stroke.strokeWidth
+        canvas.drawCircle(sizePx / 2f, sizePx / 2f, rad, paint)
+        canvas.drawCircle(sizePx / 2f, sizePx / 2f, rad, stroke)
         com.google.android.gms.maps.model.BitmapDescriptorFactory.fromBitmap(bitmap)
     }
 }
@@ -1040,23 +1004,12 @@ private fun OsmReplayMap(
                     travs.add(trav)
                     gi++
                 }
-                // Directional speed arrows (max 150, static along route).
-                val arrowOverlays = mutableListOf<org.osmdroid.views.overlay.Marker>()
-                if (points.size >= 2) {
-                    val step = maxOf(1, points.size / 150)
-                    var i = 0
-                    while (i < points.size) {
-                        val p = points[i]
-                        val col = com.trackpulse.app.ui.speedColorAndroid(p.speed, minS, maxS)
-                        val m = com.trackpulse.app.ui.maps.speedArrowMarker(mv, ctx, p.angle.toFloat(), col, "${p.speed} km/h")
-                        m.position = org.osmdroid.util.GeoPoint(p.latitude, p.longitude)
-                        mv.overlays.add(m)
-                        arrowOverlays.add(m)
-                        i += step
-                    }
-                }
-                // 2x bigger vehicle arrow (web OSM 68px).
-                val car = com.trackpulse.app.ui.maps.navMarker(mv, ctx, true, 0f, "Vehicle", sizeDp = 68)
+                // Vehicle position dot (single blue dot, no heading arrow).
+                val car = com.trackpulse.app.ui.maps.dotMarker(
+                    mv, ctx,
+                    android.graphics.Color.rgb(0x25, 0x63, 0xEB),
+                    "Vehicle"
+                )
                 mv.overlays.add(car)
                 holders["fulls"] = fulls
                 holders["travs"] = travs
@@ -1117,7 +1070,6 @@ private fun OsmReplayMap(
             }
             val gp = org.osmdroid.util.GeoPoint(cur.latitude, cur.longitude)
             car.position = gp
-            car.rotation = cur.angle.toFloat()
             car.title = "${cur.speed} km/h"
             car.snippet = com.trackpulse.app.ui.formatDateTime(cur.timestamp_ms)
             if (follow) mv.controller.animateTo(gp)

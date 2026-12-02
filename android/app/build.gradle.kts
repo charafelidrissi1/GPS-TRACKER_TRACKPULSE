@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        // v1.1.1 replay map dominance: no header bar, collapsed pill, slim dock.
-        versionName = "1.1.1"
+        versionCode = 24
+        // v1.1.2 replay clean route: no arrows, dot vehicle marker.
+        versionName = "1.1.2"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

@@ -144,6 +144,36 @@ fun speedArrowMarker(
     return m
 }
 
+/** Small solid dot marker (vehicle position without heading arrow). */
+fun dotMarker(
+    map: MapView,
+    context: Context,
+    colorRgb: Int,
+    title: String? = null,
+    sizeDp: Int = 26
+): Marker {
+    val sizePx = (sizeDp * context.resources.displayMetrics.density).toInt()
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorRgb
+        style = android.graphics.Paint.Style.FILL
+    }
+    val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 3f * context.resources.displayMetrics.density
+    }
+    val r = sizePx / 2f - stroke.strokeWidth
+    canvas.drawCircle(sizePx / 2f, sizePx / 2f, r, paint)
+    canvas.drawCircle(sizePx / 2f, sizePx / 2f, r, stroke)
+    val m = Marker(map)
+    m.icon = android.graphics.drawable.BitmapDrawable(context.resources, bitmap)
+    m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+    if (title != null) m.title = title
+    return m
+}
+
 /** Per-device overlays for the dashboard OSM map. */
 data class OsmDeviceOverlay(
     val marker: org.osmdroid.views.overlay.Marker,
