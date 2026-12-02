@@ -384,11 +384,6 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
         _follow.value = !_follow.value
     }
 
-    fun cycleSpeed() {
-        val i = SPEEDS.indexOf(_speed.value).let { if (it < 0) 1 else it }
-        _speed.value = SPEEDS[(i + 1) % SPEEDS.size]
-    }
-
     fun load() {
         if (serverUrl.isBlank()) return
         viewModelScope.launch {
@@ -438,21 +433,39 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
         }
     }
 
+    /** Real-time playback: 1x advances the cursor in true track time
+     *  (1s of GPS time per 1s on the clock), scaled by the speed multiplier. */
     fun play() {
         if (_points.value.size < 2 || _playing.value) return
         _playing.value = true
+        val startIdx = _index.value.coerceIn(0, _points.value.size - 1)
+        val startTs = _points.value[startIdx].timestamp_ms
+        val startWall = android.os.SystemClock.uptimeMillis()
+        val speed = _speed.value
         ticker = viewModelScope.launch {
             while (_playing.value) {
-                // ~10 base points/sec scaled by speed.
-                val step = maxOf(1, (_speed.value / 4).toInt())
-                val next = (_index.value + step).coerceAtMost(_points.value.size - 1)
+                val elapsed = android.os.SystemClock.uptimeMillis() - startWall
+                val targetTs = startTs + (elapsed * speed).toLong()
+                val pts = _points.value
+                var next = startIdx
+                while (next + 1 < pts.size && pts[next + 1].timestamp_ms <= targetTs) next++
                 _index.value = next
-                if (next >= _points.value.size - 1) {
+                if (next >= pts.size - 1) {
                     _playing.value = false
                     break
                 }
-                delay(100L)
+                delay(120L)
             }
+        }
+    }
+
+    fun cycleSpeed() {
+        val i = SPEEDS.indexOf(_speed.value).let { if (it < 0) 1 else it }
+        _speed.value = SPEEDS[(i + 1) % SPEEDS.size]
+        // Re-anchor the real-time clock so the new multiplier applies instantly.
+        if (_playing.value) {
+            pause()
+            play()
         }
     }
 
@@ -534,19 +547,6 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     val minS = segData.second
     val maxS = segData.third
     val current = points.getOrNull(index)
-    // Traveled portion per segment (only the active one is partial).
-    val traveled: List<List<LatLng>> = remember(points, index, segGroups) {
-        segGroups.map { g ->
-            when {
-                index >= g.endIdx -> g.pts
-                index >= g.startIdx -> {
-                    val n = index - g.startIdx + 1
-                    g.pts.take(n)
-                }
-                else -> emptyList()
-            }
-        }
-    }
     // Vehicle position dot (single blue dot, no heading arrow).
     val dotIcon: BitmapDescriptor? = remember(context) {
         runCatching { dotDescriptor(context, Color(0xFF2563EB)) }.getOrNull()
@@ -599,13 +599,9 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     onMapLoaded = { },
                     onMapClick = { }
                 ) {
-                    // Full route (faint) + traveled (opaque) per speed color.
-                    segGroups.forEachIndexed { gi, g ->
-                        if (g.pts.size > 1) {
-                            Polyline(points = g.pts, width = 8f, color = g.color.copy(alpha = 0.35f))
-                            val tp = traveled.getOrNull(gi).orEmpty()
-                            if (tp.size > 1) Polyline(points = tp, width = 8f, color = g.color)
-                        }
+                    // Full opaque route per speed color.
+                    segGroups.forEach { g ->
+                        if (g.pts.size > 1) Polyline(points = g.pts, width = 9f, color = g.color)
                     }
                     // Vehicle position dot (single blue dot, no heading arrow).
                     current?.let {
@@ -977,32 +973,21 @@ private fun OsmReplayMap(
         factory = { ctx ->
             com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
                 com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
-                // Traccar-style Turbo segments: faint full + opaque traveled.
+                // Traccar-style Turbo segments: full opaque polylines.
                 val fulls = mutableListOf<org.osmdroid.views.overlay.Polyline>()
-                val travs = mutableListOf<org.osmdroid.views.overlay.Polyline>()
                 // Rebuild LatLng groups into GeoPoints via seg index ranges.
                 val bounds = points.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
                 // For OSM we re-derive groups from indices (same bucketing).
-                var gi = 0
                 for (g in segGroups) {
                     val gp = g.pts.map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
                     val full = org.osmdroid.views.overlay.Polyline().apply {
                         outlinePaint.color = g.androidColor
-                        outlinePaint.alpha = 90
-                        outlinePaint.strokeWidth = 8f
-                    }
-                    full.setPoints(gp)
-                    val trav = org.osmdroid.views.overlay.Polyline().apply {
-                        outlinePaint.color = g.androidColor
                         outlinePaint.alpha = 255
                         outlinePaint.strokeWidth = 8f
                     }
-                    trav.setPoints(emptyList())
+                    full.setPoints(gp)
                     mv.overlays.add(full)
-                    mv.overlays.add(trav)
                     fulls.add(full)
-                    travs.add(trav)
-                    gi++
                 }
                 // Vehicle position dot (single blue dot, no heading arrow).
                 val car = com.trackpulse.app.ui.maps.dotMarker(
@@ -1012,7 +997,6 @@ private fun OsmReplayMap(
                 )
                 mv.overlays.add(car)
                 holders["fulls"] = fulls
-                holders["travs"] = travs
                 holders["car"] = car
                 holders["map"] = mv
                 holders["fitted"] = false
@@ -1049,25 +1033,9 @@ private fun OsmReplayMap(
                 )
             }
             @Suppress("UNCHECKED_CAST")
-            val fulls = holders["fulls"] as? List<org.osmdroid.views.overlay.Polyline> ?: return@AndroidView
-            @Suppress("UNCHECKED_CAST")
-            val travs = holders["travs"] as? List<org.osmdroid.views.overlay.Polyline> ?: return@AndroidView
+            holders["fulls"] as? List<org.osmdroid.views.overlay.Polyline> ?: return@AndroidView
             val car = holders["car"] as? org.osmdroid.views.overlay.Marker ?: return@AndroidView
             val cur = points.getOrNull(index) ?: return@AndroidView
-            // Reveal traveled portion per segment.
-            for ((gi, g) in segGroups.withIndex()) {
-                val trav = travs.getOrNull(gi) ?: continue
-                val full = fulls.getOrNull(gi) ?: continue
-                val want: List<org.osmdroid.util.GeoPoint> = when {
-                    index >= g.endIdx -> full.points
-                    index >= g.startIdx -> {
-                        val n = index - g.startIdx + 1
-                        g.pts.take(n).map { org.osmdroid.util.GeoPoint(it.latitude, it.longitude) }
-                    }
-                    else -> emptyList()
-                }
-                trav.setPoints(want)
-            }
             val gp = org.osmdroid.util.GeoPoint(cur.latitude, cur.longitude)
             car.position = gp
             car.title = "${cur.speed} km/h"
