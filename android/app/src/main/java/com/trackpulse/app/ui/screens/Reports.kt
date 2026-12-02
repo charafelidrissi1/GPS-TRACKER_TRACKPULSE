@@ -1,6 +1,9 @@
 package com.trackpulse.app.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,11 +11,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -25,6 +36,7 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -38,7 +50,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -73,6 +87,7 @@ import com.trackpulse.app.ui.tr
 import kotlinx.coroutines.launch
 
 private fun tabLabel(tab: ReportTab): String = when (tab) {
+    ReportTab.TRAVEL -> "Travel"
     ReportTab.SUMMARY -> "Summary"
     ReportTab.TRIPS -> "Trips"
     ReportTab.STOPS -> "Stops"
@@ -87,7 +102,10 @@ private fun tabLabel(tab: ReportTab): String = when (tab) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) {
+fun ReportsScreen(
+    vm: ReportsViewModel = viewModel(factory = ReportsVmFactory),
+    onOpenExpenses: (String) -> Unit = {}
+) {
     val session = LocalSession.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -100,6 +118,9 @@ fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) 
     val error by vm.error.collectAsState()
     val fromDays by vm.fromDays.collectAsState()
     val toDays by vm.toDays.collectAsState()
+    val travelFleet by vm.travelFleet.collectAsState()
+    val travelDetails by vm.travelDetails.collectAsState()
+    val travelLoading by vm.travelLoading.collectAsState()
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
@@ -132,7 +153,8 @@ fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) 
             // Device + range pickers
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 DevicePicker(
                     devices = devices,
@@ -140,6 +162,12 @@ fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) 
                     onSelect = { vm.setImei(it) },
                     modifier = Modifier.weight(1f)
                 )
+                if (imei != null) {
+                    AssistChip(
+                        onClick = { imei?.let(onOpenExpenses) },
+                        label = { Text("Expenses") }
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -171,6 +199,16 @@ fun ReportsScreen(vm: ReportsViewModel = viewModel(factory = ReportsVmFactory)) 
             }
             if (loading) LoadingRow("Computing report…")
             when (tab) {
+                ReportTab.TRAVEL -> TravelPane(
+                    fleet = travelFleet,
+                    details = travelDetails,
+                    loading = travelLoading || loading,
+                    fromDays = fromDays,
+                    toDays = toDays,
+                    onToday = { vm.useToday() },
+                    onYesterday = { vm.useYesterday() },
+                    onWeek = { vm.useThisWeek() }
+                )
                 ReportTab.SUMMARY -> SummaryPane(vm.summary.collectAsState().value)
                 ReportTab.TRIPS -> TripsPane(vm.trips.collectAsState().value)
                 ReportTab.STOPS -> StopsPane(vm.stops.collectAsState().value)
@@ -532,7 +570,7 @@ private fun GpsPane(positions: List<Position>, onExport: () -> Unit) {
         ) {
             AssistChip(onClick = {}, label = { Text("${positions.size} points") })
             Button(onClick = onExport) {
-                androidx.compose.material.icons.Icons.Filled.Share.let { Icon(it, contentDescription = null) }
+                Icon(Icons.Filled.Share, contentDescription = null)
                 Spacer(Modifier.padding(2.dp))
                 Text("CSV")
             }
@@ -571,5 +609,208 @@ private fun GpsPane(positions: List<Position>, onExport: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+// --- Travel Summary (fleet-wide per-vehicle cards) ---------------------------
+
+@Composable
+private fun TravelPane(
+    fleet: List<FleetRow>,
+    details: Map<String, FleetSummary>,
+    loading: Boolean,
+    fromDays: String,
+    toDays: String,
+    onToday: () -> Unit,
+    onYesterday: () -> Unit,
+    onWeek: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val rangeSecs = remember(fromDays, toDays) {
+        val f = fromDays.toLongOrNull()
+        val t = toDays.toLongOrNull()
+        if (f != null && t != null && f >= t) (f - t + 1) * 86400L else 7 * 86400L
+    }
+    Column(Modifier.fillMaxSize()) {
+        // Date selector bar: quick chips + search.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(selected = false, onClick = onToday, label = { Text("Today") })
+            FilterChip(selected = false, onClick = onYesterday, label = { Text("Yesterday") })
+            FilterChip(selected = false, onClick = onWeek, label = { Text("This Week") })
+        }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("Search vehicles") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+        )
+        if (loading && fleet.isEmpty()) {
+            LoadingRow("Loading travel summary…")
+            return
+        }
+        val q = query.trim().lowercase()
+        val filtered = if (q.isBlank()) fleet else fleet.filter {
+            (it.name?.lowercase()?.contains(q) == true) || it.imei.lowercase().contains(q)
+        }
+        if (filtered.isEmpty()) {
+            EmptyState("No travel data", "No vehicles match this range.")
+            return
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(filtered, key = { it.imei }) { row ->
+                TravelVehicleCard(
+                    row = row,
+                    summary = details[row.imei],
+                    rangeSecs = rangeSecs
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TravelVehicleCard(row: FleetRow, summary: FleetSummary?, rangeSecs: Long) {
+    var expanded by remember { mutableStateOf(true) }
+    val name = row.name?.takeIf { it.isNotBlank() } ?: row.imei
+    val distanceKm = summary?.distance_km ?: row.distance_km
+    val running = summary?.driving_secs ?: row.driving_secs
+    val idle = summary?.idle_secs ?: 0L
+    val stoppedTotal = summary?.stopped_secs ?: 0L
+    // stopped_secs includes idle server-side; split stop vs idle for display.
+    val stop = (stoppedTotal - idle).coerceAtLeast(0L)
+    val inactive = (rangeSecs - running - stop - idle).coerceAtLeast(0L)
+    val total4 = (running + stop + idle + inactive).coerceAtLeast(1L)
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Soft blue header pill.
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .background(Color(0xFFDBEAFE), shape = RoundedCornerShape(8.dp))
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = Color(0xFF1D4ED8))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    name,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1E3A8A),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "${"%.2f".format(distanceKm)} km >",
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1D4ED8)
+                )
+                Icon(
+                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = Color(0xFF1D4ED8)
+                )
+            }
+            Text(row.imei, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // 4-column segmented progress bars.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TravelSplit(
+                    label = "Running",
+                    secs = running,
+                    frac = running.toFloat() / total4,
+                    color = Color(0xFF22C55E),
+                    modifier = Modifier.weight(1f)
+                )
+                TravelSplit(
+                    label = "Stop",
+                    secs = stop,
+                    frac = stop.toFloat() / total4,
+                    color = Color(0xFFEF4444),
+                    modifier = Modifier.weight(1f)
+                )
+                TravelSplit(
+                    label = "Idle",
+                    secs = idle,
+                    frac = idle.toFloat() / total4,
+                    color = Color(0xFFF59E0B),
+                    modifier = Modifier.weight(1f)
+                )
+                TravelSplit(
+                    label = "Inactive",
+                    secs = inactive,
+                    frac = inactive.toFloat() / total4,
+                    color = Color(0xFF64748B),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            // Speed row.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Avg. ${"%.0f".format(summary?.avg_moving_speed_kmh ?: 0.0)} km/h",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.TrendingUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Max. ${summary?.max_speed_kmh ?: row.max_speed_kmh} km/h",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+            if (expanded && summary != null) {
+                Text(
+                    "Trips ${summary.trips_count} • Stops ${summary.stops_count} • Driving ${formatDuration(summary.driving_secs)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TravelSplit(
+    label: String,
+    secs: Long,
+    frac: Float,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        LinearProgressIndicator(
+            progress = { frac.coerceIn(0f, 1f) },
+            color = color,
+            trackColor = color.copy(alpha = 0.2f),
+            modifier = Modifier.fillMaxWidth().height(6.dp)
+        )
+        Text(
+            formatDuration(secs),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium
+        )
     }
 }

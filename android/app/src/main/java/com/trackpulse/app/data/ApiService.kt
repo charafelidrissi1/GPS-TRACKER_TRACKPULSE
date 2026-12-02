@@ -297,6 +297,22 @@ interface ApiService {
         @Path("imei") imei: String
     ): Response<OkResponse>
 
+    // -- expenses (per-device cost tracker) ---------------------------------------
+    @GET("api/devices/{imei}/expenses")
+    suspend fun expenses(@Path("imei") imei: String): ExpenseList
+
+    @POST("api/devices/{imei}/expenses")
+    suspend fun createExpense(
+        @Path("imei") imei: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): Response<ResponseBody>
+
+    @DELETE("api/devices/{imei}/expenses/{id}")
+    suspend fun deleteExpense(
+        @Path("imei") imei: String,
+        @Path("id") id: Long
+    ): Response<OkResponse>
+
     // -- commands (Teltonika Codec 12 GPRS) ---------------------------------------
     @POST("api/devices/{imei}/command")
     suspend fun sendCommand(

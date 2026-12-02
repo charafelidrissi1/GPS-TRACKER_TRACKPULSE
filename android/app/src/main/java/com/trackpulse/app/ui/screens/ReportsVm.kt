@@ -18,6 +18,8 @@ import com.trackpulse.app.data.Stop
 import com.trackpulse.app.data.Trip
 import com.trackpulse.app.data.safeCall
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,7 +28,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 enum class ReportTab(val label: String) {
-    SUMMARY("Summary"), TRIPS("Trips"), STOPS("Stops"), SPEEDING("Speeding"),
+    TRAVEL("Travel"), SUMMARY("Summary"), TRIPS("Trips"), STOPS("Stops"), SPEEDING("Speeding"),
     IDLE("Idle"), HEATMAP("Heatmap"), DAILY("Daily"), FLEET("Fleet"), CAN("CAN"), GPS("GPS Data")
 }
 
@@ -39,7 +41,7 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
     val imei: StateFlow<String?> = _imei.asStateFlow()
 
     //-shadow: UI uses ReportTab; keep a parallel enum via ordinal mapping
-    private val _tab = MutableStateFlow(ReportTab.SUMMARY)
+    private val _tab = MutableStateFlow(ReportTab.TRAVEL)
     val tab: StateFlow<ReportTab> = _tab.asStateFlow()
 
     private val _loading = MutableStateFlow(false)
@@ -83,6 +85,15 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
 
     private val _positions = MutableStateFlow<List<Position>>(emptyList())
     val positions: StateFlow<List<Position>> = _positions.asStateFlow()
+
+    private val _travelFleet = MutableStateFlow<List<FleetRow>>(emptyList())
+    val travelFleet: StateFlow<List<FleetRow>> = _travelFleet.asStateFlow()
+
+    private val _travelDetails = MutableStateFlow<Map<String, FleetSummary>>(emptyMap())
+    val travelDetails: StateFlow<Map<String, FleetSummary>> = _travelDetails.asStateFlow()
+
+    private val _travelLoading = MutableStateFlow(false)
+    val travelLoading: StateFlow<Boolean> = _travelLoading.asStateFlow()
 
     private var serverUrl = ""
     private var attached = false
@@ -128,6 +139,24 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
         reload()
     }
 
+    fun useToday() {
+        _fromDays.value = "1"
+        _toDays.value = "0"
+        reload()
+    }
+
+    fun useYesterday() {
+        _fromDays.value = "2"
+        _toDays.value = "1"
+        reload()
+    }
+
+    fun useThisWeek() {
+        _fromDays.value = "7"
+        _toDays.value = "0"
+        reload()
+    }
+
     fun setTab(t: ReportTab) {
         _tab.value = t
         reload()
@@ -161,6 +190,29 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
             val current = _tab.value
             try {
                 when (current) {
+                    ReportTab.TRAVEL -> {
+                        _travelLoading.value = true
+                        try {
+                            val fleetRows = safeCall(
+                                provider, { it.fleet(from, to) }, serverUrl
+                            ).getOrThrow().fleet
+                            _travelFleet.value = fleetRows
+                            // Concurrent per-device summaries (best-effort per device).
+                            val pairs = fleetRows.map { row ->
+                                async {
+                                    val s = safeCall(
+                                        provider, { it.summary(row.imei, from, to) }, serverUrl
+                                    ).getOrNull()
+                                    row.imei to s
+                                }
+                            }.awaitAll()
+                                .filter { it.second != null }
+                                .associate { it.first to it.second!! }
+                            _travelDetails.value = pairs
+                        } finally {
+                            _travelLoading.value = false
+                        }
+                    }
                     ReportTab.SUMMARY -> {
                         val id = _imei.value ?: return@launch
                         _summary.value = safeCall(
@@ -235,6 +287,7 @@ class ReportsViewModel(val provider: ApiProvider) : ViewModel() {
             val current = _tab.value
             val api = provider.apiFor(ApiProvider.normalizeServerUrl(serverUrl))
             val response = when (current) {
+                ReportTab.TRAVEL -> api.fleetCsv(from, to)
                 ReportTab.FLEET -> api.fleetCsv(from, to)
                 ReportTab.TRIPS -> {
                     val id = _imei.value ?: return null

@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        // v0.8.2 Trips OSM: rebuild overlays per track (fixes empty map on late load).
-        versionName = "0.8.2"
+        versionCode = 18
+        // v0.9.0 fleet redesign: status cards + speed gauges + travel + timeline + expenses.
+        versionName = "0.9.0"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

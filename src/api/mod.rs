@@ -44,6 +44,7 @@
 
 pub(crate) mod auth;
 mod devices;
+mod expenses;
 mod settings;
 mod users;
 pub mod reports;
@@ -209,6 +210,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/devices/{imei}/command",
             post(devices::send_command),
+        )
+        .route(
+            "/api/devices/{imei}/expenses",
+            get(expenses::list_expenses).post(expenses::create_expense),
+        )
+        .route(
+            "/api/devices/{imei}/expenses/{id}",
+            delete(expenses::delete_expense),
         )
         .route("/api/stats", get(get_stats))
         .route("/api/positions", get(get_positions))

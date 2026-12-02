@@ -133,6 +133,73 @@ pub struct Event {
     pub created_at: String,
 }
 
+/// A vehicle expense entry (fuel, maintenance, fines, ...).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Expense {
+    pub id: Option<i64>,
+    pub imei: String,
+    /// `unavoidable` | `avoidable`
+    #[serde(default = "default_expense_group")]
+    pub category_group: String,
+    /// Fuel | Tyre | Maintenance | Breakdown | Accident | Depreciation
+    /// | Financing | Fines | Toll Roads
+    #[serde(default = "default_expense_category")]
+    pub category: String,
+    #[serde(default)]
+    pub amount: f64,
+    #[serde(default = "default_currency")]
+    pub currency: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub timestamp_ms: u64,
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+fn default_expense_group() -> String {
+    "unavoidable".to_string()
+}
+
+fn default_expense_category() -> String {
+    "Fuel".to_string()
+}
+
+fn default_currency() -> String {
+    "MAD".to_string()
+}
+
+pub const EXPENSE_GROUPS: &[&str] = &["unavoidable", "avoidable"];
+pub const EXPENSE_CATEGORIES: &[&str] = &[
+    "Fuel",
+    "Tyre",
+    "Maintenance",
+    "Breakdown",
+    "Accident",
+    "Depreciation",
+    "Financing",
+    "Fines",
+    "Toll Roads",
+];
+
+pub fn normalize_expense_group(v: &str) -> String {
+    let t = v.trim().to_lowercase();
+    if t == "avoidable" {
+        "avoidable".to_string()
+    } else {
+        "unavoidable".to_string()
+    }
+}
+
+pub fn normalize_expense_category(v: &str) -> String {
+    for c in EXPENSE_CATEGORIES {
+        if c.eq_ignore_ascii_case(v.trim()) {
+            return c.to_string();
+        }
+    }
+    "Fuel".to_string()
+}
+
 /// A platform user account.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct User {
@@ -451,8 +518,42 @@ impl SqliteStorage {
 
             CREATE INDEX IF NOT EXISTS idx_user_devices_imei
                 ON user_devices (imei);
+
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                imei TEXT NOT NULL REFERENCES devices(imei) ON DELETE CASCADE,
+                category_group TEXT NOT NULL DEFAULT 'unavoidable',
+                category TEXT NOT NULL DEFAULT 'Fuel',
+                amount REAL NOT NULL DEFAULT 0,
+                currency TEXT NOT NULL DEFAULT 'MAD',
+                note TEXT,
+                timestamp_ms INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_expenses_imei_time
+                ON expenses (imei, timestamp_ms DESC);
             ",
         )?;
+
+        // Older databases: ensure the expenses table exists (migrate() runs
+        // CREATE TABLE IF NOT EXISTS above, this is a no-op safety net for
+        // very old DBs where the batch may have predated the table).
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                imei TEXT NOT NULL REFERENCES devices(imei) ON DELETE CASCADE,
+                category_group TEXT NOT NULL DEFAULT 'unavoidable',
+                category TEXT NOT NULL DEFAULT 'Fuel',
+                amount REAL NOT NULL DEFAULT 0,
+                currency TEXT NOT NULL DEFAULT 'MAD',
+                note TEXT,
+                timestamp_ms INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_expenses_imei_time
+                ON expenses (imei, timestamp_ms DESC);",
+        )?;;
 
         // Migrate databases created before the telemetry columns existed.
         ensure_column(conn, "positions", "odometer_m", "INTEGER")?;
@@ -1562,6 +1663,73 @@ impl SqliteStorage {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    fn row_to_expense(row: &rusqlite::Row) -> rusqlite::Result<Expense> {
+        Ok(Expense {
+            id: row.get(0)?,
+            imei: row.get(1)?,
+            category_group: row.get(2)?,
+            category: row.get(3)?,
+            amount: row.get(4)?,
+            currency: row.get(5)?,
+            note: row.get(6)?,
+            timestamp_ms: row.get::<_, i64>(7)? as u64,
+            created_at: row.get(8)?,
+        })
+    }
+
+    /// Insert an expense row. Caller must have validated device visibility.
+    pub fn create_expense(
+        &self,
+        imei: &str,
+        category_group: &str,
+        category: &str,
+        amount: f64,
+        currency: &str,
+        note: Option<&str>,
+        timestamp_ms: u64,
+    ) -> rusqlite::Result<i64> {
+        let group = normalize_expense_group(category_group);
+        let cat = normalize_expense_category(category);
+        let cur = currency.trim();
+        let cur = if cur.is_empty() { "MAD" } else { cur };
+        self.conn.execute(
+            "INSERT INTO expenses (imei, category_group, category, amount, currency, note, timestamp_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![imei, group, cat, amount, cur, note, timestamp_ms as i64],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn list_expenses(
+        &self,
+        imei: &str,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Expense>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, imei, category_group, category, amount, currency, note, timestamp_ms, created_at
+             FROM expenses WHERE imei = ?1 ORDER BY timestamp_ms DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![imei, limit as i64], Self::row_to_expense)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_expense(&self, id: i64) -> rusqlite::Result<Option<Expense>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, imei, category_group, category, amount, currency, note, timestamp_ms, created_at
+             FROM expenses WHERE id = ?1",
+        )?;
+        stmt.query_row(params![id], Self::row_to_expense).optional()
+    }
+
+    pub fn delete_expense(&self, id: i64) -> rusqlite::Result<bool> {
+        let n = self.conn.execute("DELETE FROM expenses WHERE id = ?1", params![id])?;
+        Ok(n > 0)
     }
 
     /// Platform statistics scoped to an IMEI set (viewer dashboards).

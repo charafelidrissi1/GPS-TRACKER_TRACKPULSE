@@ -19,14 +19,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.trackpulse.app.LocalSession
 import com.trackpulse.app.ui.screens.DashboardScreen
 import com.trackpulse.app.ui.screens.DevicesScreen
 import com.trackpulse.app.ui.screens.EventsScreen
+import com.trackpulse.app.ui.screens.ExpenseNav
+import com.trackpulse.app.ui.screens.ExpensesScreen
 import com.trackpulse.app.ui.screens.GeofencesScreen
 import com.trackpulse.app.ui.screens.LoginScreen
 import com.trackpulse.app.ui.screens.MoreScreen
@@ -51,6 +55,7 @@ object Routes {
     const val EVENTS = "events"
     const val GEOFENCES = "geofences"
     const val DEVICES = "devices"
+    const val EXPENSES = "expenses/{imei}"
     const val USERS = "users"
     const val SETTINGS = "settings"
 }
@@ -146,7 +151,9 @@ fun MainScaffold(onLogout: () -> Unit) {
             modifier = Modifier.padding(padding)
         ) {
             composable(Routes.LIVE) { DashboardScreen() }
-            composable(Routes.REPORTS) { ReportsScreen() }
+            composable(Routes.REPORTS) {
+                ReportsScreen(onOpenExpenses = { tabsNav.navigate(ExpenseNav.path(it)) })
+            }
             composable(Routes.REPLAY) { ReplayScreen() }
             composable(Routes.TRACKS) { TracksScreen() }
             composable(Routes.MORE) {
@@ -157,7 +164,15 @@ fun MainScaffold(onLogout: () -> Unit) {
             }
             composable(Routes.EVENTS) { EventsScreen() }
             composable(Routes.GEOFENCES) { GeofencesScreen() }
-            composable(Routes.DEVICES) { DevicesScreen() }
+            composable(Routes.DEVICES) {
+                DevicesScreen(onOpenExpenses = { tabsNav.navigate(ExpenseNav.path(it)) })
+            }
+            composable(Routes.EXPENSES, arguments = listOf(navArgument("imei") { type = NavType.StringType })) { entry ->
+                ExpensesScreen(
+                    imei = entry.arguments?.getString("imei").orEmpty(),
+                    onBack = { tabsNav.popBackStack() }
+                )
+            }
             composable(Routes.USERS) { UsersScreen() }
             composable(Routes.SETTINGS) { SettingsScreen(onLogout = onLogout) }
         }

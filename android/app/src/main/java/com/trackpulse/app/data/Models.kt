@@ -341,3 +341,20 @@ data class DeviceResult(val ok: Boolean = false, val device: Device? = null)
 data class UserResult(val ok: Boolean = false, val user: User? = null)
 data class AssignedDevices(val devices: List<String> = emptyList())
 data class ErrorBody(val error: String? = null)
+
+// --- expense tracker (see server "api/devices/{imei}/expenses") ----------------
+// Tolerates missing fields so the app keeps working if the backend lags behind.
+
+data class Expense(
+    val id: Long? = null,
+    val imei: String = "",
+    val category_group: String = "unavoidable",
+    val category: String = "Fuel",
+    val amount: Double = 0.0,
+    val currency: String = "MAD",
+    val note: String? = "",
+    val timestamp_ms: Long = 0L,
+    val created_at: String = ""
+)
+
+data class ExpenseList(val expenses: List<Expense> = emptyList())

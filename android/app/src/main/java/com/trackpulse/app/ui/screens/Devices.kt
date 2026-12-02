@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -136,7 +137,10 @@ object DevicesVmFactory : ViewModelProvider.Factory {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DevicesScreen(vm: DevicesViewModel = viewModel(factory = DevicesVmFactory)) {
+fun DevicesScreen(
+    vm: DevicesViewModel = viewModel(factory = DevicesVmFactory),
+    onOpenExpenses: (String) -> Unit = {}
+) {
     val session = LocalSession.current
     val serverUrl by session.serverUrl.collectAsState()
     val user by session.user.collectAsState()
@@ -212,6 +216,10 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel(factory = DevicesVmFactory)) 
                                 IconButton(onClick = { deleting = d }) {
                                     Icon(Icons.Filled.Delete, contentDescription = "Delete")
                                 }
+                                AssistChip(
+                                    onClick = { onOpenExpenses(d.imei) },
+                                    label = { Text("Expenses") }
+                                )
                             }
                         }
                     }

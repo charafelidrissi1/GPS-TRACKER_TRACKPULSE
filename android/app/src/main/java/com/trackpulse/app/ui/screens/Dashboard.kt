@@ -6,8 +6,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,15 +17,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddLocation
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -37,7 +53,6 @@ import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material3.AssistChip
@@ -69,12 +84,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -92,6 +109,7 @@ import com.google.maps.android.compose.rememberCameraPositionState
 import com.trackpulse.app.LocalSession
 import com.trackpulse.app.data.Device
 import com.trackpulse.app.data.Event
+import com.trackpulse.app.data.FleetSummary
 import com.trackpulse.app.data.HeatCell
 import com.trackpulse.app.data.LiveMessage
 import com.trackpulse.app.data.Position
@@ -472,39 +490,26 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             }
             MapLayerPill(current = mapLayer, onPick = { mapLayer = it })
 
-            // Fleet status filter strip: All / Moving / Idle / Parked / Offline.
-            LazyRow(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = statusFilter == null,
-                        onClick = { vm.toggleStatusFilter(null) },
-                        label = { Text("All ${devices.size}") }
-                    )
-                }
-                val strips = listOf(
-                    VehicleState.MOVING to "Moving",
-                    VehicleState.IDLE to "Idle",
-                    VehicleState.PARKED to "Parked",
-                    VehicleState.OFFLINE to "Offline"
+            // Top 4 status cards: All / Running / Stop / Idle (tap filters list + map).
+            FleetStatusCards(
+                allCount = devices.size,
+                movingCount = statusCounts[VehicleState.MOVING] ?: 0,
+                stoppedCount = statusCounts[VehicleState.PARKED] ?: 0,
+                idleCount = statusCounts[VehicleState.IDLE] ?: 0,
+                selected = statusFilter,
+                onSelect = { vm.toggleStatusFilter(it) }
+            )
+            val offlineCount = statusCounts[VehicleState.OFFLINE] ?: 0
+            if (offlineCount > 0) {
+                Text(
+                    "$offlineCount offline • ${devices.size} total",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
-                strips.forEach { (s, label) ->
-                    item(key = "status-$s") {
-                        FilterChip(
-                            selected = statusFilter == s,
-                            onClick = { vm.toggleStatusFilter(s) },
-                            label = { Text("$label ${statusCounts[s] ?: 0}") },
-                            leadingIcon = {
-                                Text("●", color = vehicleStateColor(s))
-                            }
-                        )
-                    }
-                }
             }
 
-            // Filters
+            // Search bar + filter button directly below status cards.
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -515,13 +520,35 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     onValueChange = { vm.setQuery(it) },
                     label = { Text(tr("live.search")) },
                     singleLine = true,
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { vm.setQuery("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear")
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 )
-                FilterChip(
-                    selected = onlineOnly,
-                    onClick = { vm.toggleOnlineOnly() },
-                    label = { Text(tr("live.online")) }
-                )
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = if (onlineOnly) {
+                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    } else {
+                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    },
+                    elevation = CardDefaults.cardElevation(1.dp)
+                ) {
+                    IconButton(onClick = { vm.toggleOnlineOnly() }) {
+                        Icon(
+                            Icons.Filled.FilterList,
+                            contentDescription = tr("live.online"),
+                            tint = if (onlineOnly) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
             LazyRow(
                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -695,102 +722,246 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
-                if (useGoogle) {
-                GoogleMap(
-                    modifier = Modifier.fillMaxWidth().height(300.dp),
-                    cameraPositionState = camera,
-                    properties = MapProperties(
-                        isMyLocationEnabled = locationGranted,
-                        mapType = when (mapLayer) {
-                            MapLayer.SATELLITE -> com.google.maps.android.compose.MapType.HYBRID
-                            else -> com.google.maps.android.compose.MapType.NORMAL
-                        }
-                    ),
-                    uiSettings = MapUiSettings(
-                        zoomControlsEnabled = true,
-                        myLocationButtonEnabled = false
-                    ),
-                    onMapLoaded = { mapReady = true },
-                    onMapClick = { _ -> vm.select(null) }
-                ) {
-                    val visible = visibleDevices
-                    visible.forEach { d ->
-                        if (d.latest == null) return@forEach
-                        val isSel = selected?.imei == d.imei
-                        SmoothDeviceMarker(
-                            device = d,
-                            isSelected = isSel,
-                            context = context,
-                            onClick = { vm.select(d); false }
-                        )
-                    }
-                    selected?.latest?.let { pos ->
-                        Polyline(
-                            points = listOf(LatLng(pos.latitude, pos.longitude)),
-                            width = 6f
-                        )
-                    }
-                    if (showHeat) {
-                        heat.forEach { cell ->
-                            Circle(
-                                center = LatLng(cell.lat, cell.lon),
-                                radius = 600.0,
-                                fillColor = Color(0x55FF3B30),
-                                strokeColor = Color(0xFFFF3B30),
-                                strokeWidth = 1f
+                val mapSpeed = selected?.latest?.speed
+                    ?: visibleDevices.firstOrNull { it.online }?.latest?.speed
+                    ?: visibleDevices.firstNotNullOfOrNull { it.latest }?.speed
+                    ?: 0
+                Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
+                    if (useGoogle) {
+                    GoogleMap(
+                        modifier = Modifier.fillMaxSize(),
+                        cameraPositionState = camera,
+                        properties = MapProperties(
+                            isMyLocationEnabled = locationGranted,
+                            mapType = when (mapLayer) {
+                                MapLayer.SATELLITE -> com.google.maps.android.compose.MapType.HYBRID
+                                else -> com.google.maps.android.compose.MapType.NORMAL
+                            }
+                        ),
+                        uiSettings = MapUiSettings(
+                            zoomControlsEnabled = true,
+                            myLocationButtonEnabled = false
+                        ),
+                        onMapLoaded = { mapReady = true },
+                        onMapClick = { _ -> vm.select(null) }
+                    ) {
+                        val visible = visibleDevices
+                        visible.forEach { d ->
+                            if (d.latest == null) return@forEach
+                            val isSel = selected?.imei == d.imei
+                            SmoothDeviceMarker(
+                                device = d,
+                                isSelected = isSel,
+                                context = context,
+                                onClick = { vm.select(d); false }
                             )
                         }
-                    }
-                    if (showGeofences) {
-                        geofences.forEach { z ->
-                            val ring = geofenceRing(z)
-                            if (ring.size >= 3) {
-                                com.google.maps.android.compose.Polygon(
-                                    points = ring,
-                                    fillColor = Color(0x3322AA55),
-                                    strokeColor = Color(0xFF22AA55),
-                                    strokeWidth = 2f
+                        selected?.latest?.let { pos ->
+                            Polyline(
+                                points = listOf(LatLng(pos.latitude, pos.longitude)),
+                                width = 6f
+                            )
+                        }
+                        if (showHeat) {
+                            heat.forEach { cell ->
+                                Circle(
+                                    center = LatLng(cell.lat, cell.lon),
+                                    radius = 600.0,
+                                    fillColor = Color(0x55FF3B30),
+                                    strokeColor = Color(0xFFFF3B30),
+                                    strokeWidth = 1f
                                 )
                             }
                         }
-                    }
-                }
-                } else {
-                    val darkMap = mapLayer == MapLayer.DARK || (!useGoogleMap && rememberAppDarkTheme())
-                    androidx.compose.ui.viewinterop.AndroidView(
-                        factory = { ctx ->
-                            com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
-                                mv.controller.setZoom(12.0)
-                                osmViewRef = mv
-                                com.trackpulse.app.ui.maps.setOsmDark(mv, darkMap)
-                                // Blue "My Location" dot (osmdroid equivalent).
-                                runCatching {
-                                    val overlay = org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay(
-                                        org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider(ctx), mv
+                        if (showGeofences) {
+                            geofences.forEach { z ->
+                                val ring = geofenceRing(z)
+                                if (ring.size >= 3) {
+                                    com.google.maps.android.compose.Polygon(
+                                        points = ring,
+                                        fillColor = Color(0x3322AA55),
+                                        strokeColor = Color(0xFF22AA55),
+                                        strokeWidth = 2f
                                     )
-                                    overlay.enableMyLocation()
-                                    mv.overlays.add(overlay)
-                                    osmLocOverlay = overlay
                                 }
-                                mapReady = true
                             }
-                        },
-                        update = { mv ->
-                            com.trackpulse.app.ui.maps.setOsmDark(mv, darkMap)
-                            runCatching {
-                                if (locationGranted) osmLocOverlay?.enableMyLocation()
-                                else osmLocOverlay?.disableMyLocation()
+                        }
+                    }
+                    } else {
+                        val darkMap = mapLayer == MapLayer.DARK || (!useGoogleMap && rememberAppDarkTheme())
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { ctx ->
+                                com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
+                                    mv.controller.setZoom(12.0)
+                                    osmViewRef = mv
+                                    com.trackpulse.app.ui.maps.setOsmDark(mv, darkMap)
+                                    // Blue "My Location" dot (osmdroid equivalent).
+                                    runCatching {
+                                        val overlay = org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay(
+                                            org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider(ctx), mv
+                                        )
+                                        overlay.enableMyLocation()
+                                        mv.overlays.add(overlay)
+                                        osmLocOverlay = overlay
+                                    }
+                                    mapReady = true
+                                }
+                            },
+                            update = { mv ->
+                                com.trackpulse.app.ui.maps.setOsmDark(mv, darkMap)
+                                runCatching {
+                                    if (locationGranted) osmLocOverlay?.enableMyLocation()
+                                    else osmLocOverlay?.disableMyLocation()
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        DisposableEffect(Unit) {
+                            onDispose {
+                                try { osmViewRef?.onDetach() } catch (_: Exception) {}
+                                osmViewRef = null
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth().height(300.dp)
-                    )
-                    DisposableEffect(Unit) {
-                        onDispose {
-                            try { osmViewRef?.onDetach() } catch (_: Exception) {}
-                            osmViewRef = null
+                        }
+                    }
+                    // Top-left speedometer pill (dark circular badge).
+                    Box(
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF111827).copy(alpha = 0.92f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "$mapSpeed",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                lineHeight = 18.sp
+                            )
+                            Text(
+                                "km/h",
+                                color = Color(0xFF9CA3AF),
+                                fontSize = 9.sp,
+                                lineHeight = 9.sp
+                            )
+                        }
+                    }
+                    // Right-side floating circular action buttons.
+                    Column(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(4.dp)
+                        ) {
+                            IconButton(onClick = {
+                                mapLayer = when (mapLayer) {
+                                    MapLayer.STANDARD -> MapLayer.SATELLITE
+                                    MapLayer.SATELLITE -> MapLayer.DARK
+                                    MapLayer.DARK -> MapLayer.STANDARD
+                                }
+                            }) {
+                                Icon(Icons.Filled.Layers, contentDescription = "Map layers")
+                            }
+                        }
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(4.dp)
+                        ) {
+                            IconButton(onClick = {
+                                if (visibleDevices.isNotEmpty()) {
+                                    val idx = visibleDevices.indexOfFirst { it.imei == selected?.imei }
+                                    val next = if (idx < 0) visibleDevices.firstOrNull()
+                                    else visibleDevices[(idx + 1) % visibleDevices.size]
+                                    if (next != null) {
+                                        vm.select(next)
+                                        val pos = next.latest
+                                        if (pos != null) {
+                                            if (useGoogleMap) {
+                                                scope.launch {
+                                                    runCatching {
+                                                        camera.animate(
+                                                            CameraUpdateFactory.newLatLngZoom(
+                                                                LatLng(pos.latitude, pos.longitude), 14f
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                osmViewRef?.controller?.animateTo(
+                                                    org.osmdroid.util.GeoPoint(pos.latitude, pos.longitude)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Filled.List, contentDescription = "Vehicle selector")
+                            }
+                        }
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(4.dp)
+                        ) {
+                            IconButton(onClick = {
+                                scope.launch {
+                                    snackbar.showSnackbar(
+                                        "Open Replay tab for ${selected?.displayName ?: "fleet"} — Today"
+                                    )
+                                }
+                            }) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "Replay")
+                            }
+                        }
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(4.dp)
+                        ) {
+                            IconButton(onClick = { showCommandSheet = true }) {
+                                Icon(Icons.Filled.Build, contentDescription = "Commands")
+                            }
+                        }
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(4.dp)
+                        ) {
+                            IconButton(onClick = {
+                                val p = selected?.latest
+                                if (p != null && selected != null) {
+                                    val text = "${selected!!.displayName} • " +
+                                        "${p.speed} km/h • ${formatDateTime(p.timestamp_ms)}\n" +
+                                        "https://maps.google.com/?q=${p.latitude},${p.longitude}"
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, text)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(send, "Share location"))
+                                    }
+                                } else {
+                                    scope.launch { snackbar.showSnackbar("Select a vehicle to share") }
+                                }
+                            }) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share")
+                            }
                         }
                     }
                 }
+            }
+            if (showCommandSheet && selected != null) {
+                DeviceCommandSheet(
+                    device = selected!!,
+                    onDismiss = { showCommandSheet = false },
+                    onSent = { _ -> showCommandSheet = false }
+                )
             }
 
             if (loading && devices.isEmpty()) {
@@ -864,37 +1035,111 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
 @Composable
 private fun DeviceRow(device: Device, isSelected: Boolean, onClick: () -> Unit) {
     val state = vehicleStateOf(device)
+    val stateColor = speedGaugeColor(state)
+    val pos = device.latest
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
             .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
         colors = if (isSelected) {
             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
         } else {
-            CardDefaults.cardColors()
-        }
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        },
+        elevation = CardDefaults.cardElevation(if (isSelected) 4.dp else 2.dp)
     ) {
-        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("●", color = vehicleStateColor(state))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(device.displayName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    AssistChip(onClick = onClick, label = { Text(vehicleStateLabel(state)) })
-                }
-                Text(
-                    device.imei,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SpeedGauge(
+                    speedKmh = pos?.speed ?: 0,
+                    state = state,
+                    modifier = Modifier.size(54.dp)
                 )
-                val pos = device.latest
-                if (pos != null) {
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            device.displayName,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                .background(stateColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                fleetCardStatusLabel(state),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (pos != null) {
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFE3F2FD)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    timeAgo(pos.timestamp_ms),
+                                    color = Color(0xFF1D63DC),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                device.imei,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                device.imei,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    val locationText = if (pos != null) {
+                        "%.5f, %.5f".format(pos.latitude, pos.longitude)
+                    } else {
+                        "No positions yet"
+                    }
                     Text(
-                        "${pos.speed} km/h • ${formatDateTime(pos.timestamp_ms)} • ${timeAgo(pos.timestamp_ms)}",
-                        style = MaterialTheme.typography.bodySmall
+                        locationText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                } else {
-                    Text("No positions yet", style = MaterialTheme.typography.bodySmall)
+                    if (pos != null) {
+                        Text(
+                            "${pos.speed} km/h • ${fixClock(pos.timestamp_ms)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
+            }
+            if (pos != null) {
+                VehicleMiniBadges(pos = pos)
             }
         }
     }
@@ -915,32 +1160,52 @@ private fun VehicleBarCard(
     feed: List<Event>,
     following: Boolean,
     onToggleFollow: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    summary: FleetSummary? = null
 ) {
     var expandedAddr by remember { mutableStateOf(false) }
     var showCommands by remember { mutableStateOf(false) }
     var showTiles by remember { mutableStateOf(false) }
     var cmdNotice by remember { mutableStateOf<String?>(null) }
     val state = vehicleStateOf(device)
+    val stateColor = speedGaugeColor(state)
     val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(3.dp)
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Enhanced header: vehicle icon + quick-action list icon.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onClose) { Text("←") }
+                Box(
+                    modifier = Modifier.size(48.dp)
+                        .clip(CircleShape)
+                        .background(stateColor.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.DirectionsCar,
+                        contentDescription = null,
+                        tint = stateColor,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             device.displayName,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         AssistChip(
                             onClick = {},
-                            label = { Text(vehicleStateLabel(state)) },
+                            label = { Text(fleetCardStatusLabel(state)) },
                             leadingIcon = { Text("●", color = vehicleStateColor(state)) }
                         )
                     }
@@ -954,10 +1219,13 @@ private fun VehicleBarCard(
                     val pos = device.latest
                     val seen = if (pos != null) " • ${timeAgo(pos.timestamp_ms)}" else ""
                     Text(
-                        vehicleStateLabel(state) + seen,
+                        fleetCardStatusLabel(state) + seen,
                         style = MaterialTheme.typography.labelSmall,
                         color = vehicleStateColor(state)
                     )
+                }
+                IconButton(onClick = { showCommands = true }) {
+                    Icon(Icons.Filled.List, contentDescription = "Quick actions")
                 }
                 IconButton(onClick = { showTiles = true }) {
                     Icon(Icons.Filled.Settings, contentDescription = "Customize tiles")
@@ -966,47 +1234,153 @@ private fun VehicleBarCard(
                     Icon(Icons.Filled.Close, contentDescription = tr("live.close"))
                 }
             }
-            // Quick actions: Follow / Navigate / Replay / Trips / Commands.
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                FilterChip(selected = following, onClick = onToggleFollow, label = { Text(if (following) "Following" else "Follow") })
-                AssistChip(
-                    onClick = {
-                        val pos = device.latest
-                        if (pos != null) {
-                            val gmm = "google.navigation:q=${pos.latitude},${pos.longitude}"
-                            val geo = "geo:${pos.latitude},${pos.longitude}?q=${pos.latitude},${pos.longitude}"
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(gmm)))
-                            }.onFailure {
+            // Status line: colored state + duration + distance placeholders.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    fleetCardStatusLabel(state),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = stateColor
+                )
+                Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val posNow = device.latest
+                Text(
+                    if (posNow != null) timeAgo(posNow.timestamp_ms) else "•",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "– km",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            // Quick action pills: Navigate / Street View / Maps / Geofence / Share / Commands.
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item {
+                    FilterChip(
+                        selected = following,
+                        onClick = onToggleFollow,
+                        label = { Text(if (following) "Following" else "Follow") }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = {
+                            val pos = device.latest
+                            if (pos != null) {
+                                val gmm = "google.navigation:q=${pos.latitude},${pos.longitude}"
+                                val geo = "geo:${pos.latitude},${pos.longitude}?q=${pos.latitude},${pos.longitude}"
                                 runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geo)))
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(gmm)))
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geo)))
+                                    }
                                 }
                             }
-                        }
-                    },
-                    label = { Text("Navigate") }
-                )
-                AssistChip(onClick = { cmdNotice = "Open Replay tab for ${device.displayName} — Today" }, label = { Text("Replay") })
-                AssistChip(onClick = { cmdNotice = "Open Trips tab for ${device.displayName}" }, label = { Text("Trips") })
-                AssistChip(onClick = { showCommands = true }, label = { Text("Commands") })
-                AssistChip(
-                    onClick = {
-                        val p = device.latest
-                        if (p != null) {
-                            val text = "${device.displayName} • ${vehicleStateLabel(state)} • " +
-                                "${p.speed} km/h • ${formatDateTime(p.timestamp_ms)}\n" +
-                                "https://maps.google.com/?q=${p.latitude},${p.longitude}"
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, text)
+                        },
+                        label = { Text("Navigate") },
+                        leadingIcon = { Icon(Icons.Filled.Navigation, contentDescription = null) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = {
+                            val pos = device.latest
+                            if (pos != null) {
+                                val sv = "google.streetview:cbll=${pos.latitude},${pos.longitude}"
+                                val maps = "https://maps.google.com/?q=${pos.latitude},${pos.longitude}&layer=c"
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sv)))
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(maps)))
+                                    }
+                                }
                             }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(send, "Share location"))
+                        },
+                        label = { Text("Street View") },
+                        leadingIcon = { Icon(Icons.Filled.Place, contentDescription = null) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = {
+                            val pos = device.latest
+                            if (pos != null) {
+                                val maps = "https://maps.google.com/?q=${pos.latitude},${pos.longitude}"
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(maps)))
+                                }
                             }
-                        }
-                    },
-                    label = { Text("Share") }
-                )
+                        },
+                        label = { Text("Maps") },
+                        leadingIcon = { Icon(Icons.Filled.Map, contentDescription = null) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = {
+                            cmdNotice = "Add Geofence for ${device.displayName} — use Geofences tab"
+                        },
+                        label = { Text("Add Geofence") },
+                        leadingIcon = { Icon(Icons.Filled.AddLocation, contentDescription = null) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = {
+                            val p = device.latest
+                            if (p != null) {
+                                val text = "${device.displayName} • ${fleetCardStatusLabel(state)} • " +
+                                    "${p.speed} km/h • ${formatDateTime(p.timestamp_ms)}\n" +
+                                    "https://maps.google.com/?q=${p.latitude},${p.longitude}"
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(send, "Share location"))
+                                }
+                            }
+                        },
+                        label = { Text("Share") },
+                        leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = { showCommands = true },
+                        label = { Text("Commands") },
+                        leadingIcon = { Icon(Icons.Filled.Build, contentDescription = null) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = { cmdNotice = "Open Replay tab for ${device.displayName} — Today" },
+                        label = { Text("Replay") },
+                        leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = { cmdNotice = "Open Trips tab for ${device.displayName}" },
+                        label = { Text("Trips") }
+                    )
+                }
+                item {
+                    IconButton(onClick = { showCommands = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "More actions")
+                    }
+                }
             }
             if (cmdNotice != null) {
                 Text(cmdNotice!!, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -1019,7 +1393,7 @@ private fun VehicleBarCard(
                 Text(
                     "${tr("live.addr")}: ${if (expandedAddr) fullAddr else briefAddr(fullAddr)}",
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = if (expandedAddr) Int.MAX_VALUE else 1,
+                    maxLines = if (expandedAddr) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().clickable { expandedAddr = !expandedAddr }
                 )
@@ -1032,11 +1406,17 @@ private fun VehicleBarCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
+                    "Last updated ${timeAgo(pos.timestamp_ms)} • ${formatDateTime(pos.timestamp_ms)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
                     "${tr("live.fixtime")}: ${fixClock(pos.timestamp_ms)} (${timeAgo(pos.timestamp_ms)})",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(4.dp))
                 TelemetryTileGrid(pos = pos)
+                DailyStateBars(summary = summary, device = device)
                 if (showTiles) {
                     CustomizeTilesSheet(onDismiss = { showTiles = false })
                 }

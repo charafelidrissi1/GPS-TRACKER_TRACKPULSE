@@ -12,9 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -28,6 +34,7 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -141,6 +148,86 @@ fun computeReplaySplits(points: List<Position>): ReplaySplits {
     }
     return ReplaySplits(dist, run, idle, stop, maxS, avg, per100, perHour)
 }
+
+/** Chronological timeline segments derived from raw points (speed > 5 = moving).
+ *  Stationary runs split into Idle (ignition on / rpm > 400) vs Stop. */
+sealed interface TimelineSeg {
+    val startMs: Long
+    val endMs: Long
+    data class Running(
+        override val startMs: Long,
+        override val endMs: Long,
+        val avgKmh: Double,
+        val maxKmh: Int,
+        val startLat: Double,
+        val startLon: Double,
+        val endLat: Double,
+        val endLon: Double,
+        val count: Int
+    ) : TimelineSeg
+    data class Stationary(
+        override val startMs: Long,
+        override val endMs: Long,
+        val lat: Double,
+        val lon: Double,
+        val count: Int,
+        val idle: Boolean
+    ) : TimelineSeg
+}
+
+/** Split points on moving vs stationary (ignition/rpm decides idle vs stop). */
+fun buildTimelineSegments(points: List<Position>): List<TimelineSeg> {
+    if (points.size < 2) return emptyList()
+    fun isMoving(p: Position) = p.speed > 5
+    fun isIdle(p: Position) = p.ignition == 1L || (p.rpm ?: 0L) > 400
+    // Raw index runs: moving / idle-stationary / stopped-stationary.
+    val runs = mutableListOf<Triple<Int, Int, Int>>() // start, end, kind(0 run,1 idle,2 stop)
+    var s = 0
+    var kind = if (isMoving(points[0])) 0 else if (isIdle(points[0])) 1 else 2
+    for (i in 1 until points.size) {
+        val k = if (isMoving(points[i])) 0 else if (isIdle(points[i])) 1 else 2
+        if (k != kind) {
+            runs.add(Triple(s, i - 1, kind))
+            s = i
+            kind = k
+        }
+    }
+    runs.add(Triple(s, points.size - 1, kind))
+    return runs.take(200).map { (a, b, k) ->
+        val slice = points.subList(a, b + 1)
+        val startMs = slice.first().timestamp_ms
+        val endMs = slice.last().timestamp_ms
+        if (k == 0) {
+            TimelineSeg.Running(
+                startMs = startMs,
+                endMs = endMs,
+                avgKmh = if (slice.isNotEmpty()) slice.sumOf { it.speed }.toDouble() / slice.size else 0.0,
+                maxKmh = slice.maxOfOrNull { it.speed } ?: 0,
+                startLat = slice.first().latitude,
+                startLon = slice.first().longitude,
+                endLat = slice.last().latitude,
+                endLon = slice.last().longitude,
+                count = slice.size
+            )
+        } else {
+            TimelineSeg.Stationary(
+                startMs = startMs,
+                endMs = endMs,
+                lat = slice.first().latitude,
+                lon = slice.first().longitude,
+                count = slice.size,
+                idle = k == 1
+            )
+        }
+    }
+}
+
+private val replayPillFmt: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("MM-dd-yyyy hh:mm a", java.util.Locale.US)
+
+/** Pill-style date used by the replay range header (06-01-2021 12:00 AM style). */
+fun formatReplayPill(ms: Long): String =
+    java.time.Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(replayPillFmt)
 
 /** One same-color run (adjacent equal buckets merged, like web buildSegGroups). */
 data class SegGroup(
@@ -425,7 +512,11 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     val alerts by vm.alerts.collectAsState()
     var heatMode by remember { mutableStateOf(false) }
     var sheetTab by remember { mutableStateOf(0) }
+    var timelineFilter by remember { mutableStateOf(0) } // 0 All, 1 Running, 2 Idle, 3 Stop
     val camera = rememberCameraPositionState()
+    // Chronological activity segments (running vs idle/stop), capped at 200.
+    val timelineSegs = remember(points) { buildTimelineSegments(points) }
+    val headerSplits = remember(points) { computeReplaySplits(points) }
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
@@ -533,6 +624,13 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     modifier = Modifier.weight(0.4f)
                 )
             }
+            // Range pills: green start, grey end, solid blue Play Replay.
+            ReplayRangePills(
+                startMs = points.firstOrNull()?.timestamp_ms,
+                endMs = points.lastOrNull()?.timestamp_ms,
+                playing = playing,
+                onPlay = { if (playing) vm.pause() else vm.play() }
+            )
             Card(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 elevation = CardDefaults.cardElevation(2.dp)
@@ -607,6 +705,10 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     OsmReplayMap(points = points, index = index, follow = follow, segGroups = segGroups, minS = minS, maxS = maxS)
                 }
             }
+            // Summary strip: distance + alerts badges with running/idle/stop bars.
+            if (points.isNotEmpty()) {
+                ReplaySummaryStrip(splits = headerSplits, alertCount = alerts.size)
+            }
             // Speed legend: Turbo gradient (default) vs fixed brackets (heatmap).
             if (points.isNotEmpty()) {
                 if (heatMode) SpeedBracketLegend() else SpeedLegend(minS = minS, maxS = maxS)
@@ -659,6 +761,14 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                         onTab = { sheetTab = it },
                         trips = trips,
                         stops = stops,
+                        alerts = alerts,
+                        onSeekTo = { ts -> vm.seekToTimestamp(ts) }
+                    )
+                    // Chronological trip & stop timeline (4-filter activity log).
+                    ReplayActivityTimeline(
+                        segments = timelineSegs,
+                        filter = timelineFilter,
+                        onFilter = { timelineFilter = it },
                         alerts = alerts,
                         onSeekTo = { ts -> vm.seekToTimestamp(ts) }
                     )
@@ -832,6 +942,292 @@ private fun TimelineRow(dot: Color, title: String, sub: String, onClick: () -> U
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(sub, style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+// --- Chronological Trip & Stop Timeline (redesign) ---------------------------
+
+@Composable
+private fun ReplayRangePills(
+    startMs: Long?,
+    endMs: Long?,
+    playing: Boolean,
+    onPlay: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.weight(1f)
+                .background(Color(0xFF22C55E), shape = RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = Color.White)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    startMs?.let { formatReplayPill(it) } ?: "—",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
+        }
+        Box(
+            modifier = Modifier.weight(1f)
+                .background(Color(0xFFE5E7EB), shape = RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = Color(0xFF374151))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    endMs?.let { formatReplayPill(it) } ?: "—",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF374151),
+                    maxLines = 1
+                )
+            }
+        }
+        androidx.compose.material3.Button(
+            onClick = onPlay,
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF2563EB),
+                contentColor = Color.White
+            )
+        ) {
+            Icon(
+                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = null
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("Play")
+        }
+    }
+}
+
+@Composable
+private fun ReplaySummaryStrip(splits: ReplaySplits, alertCount: Int) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xFFDBEAFE), shape = RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "%.0f km".format(splits.distanceKm),
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1D4ED8)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "$alertCount Alert(s)",
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFB91C1C)
+                    )
+                }
+            }
+            val total = (splits.runningSecs + splits.idleSecs + splits.stopSecs).coerceAtLeast(1L)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ReplayStripBar("Running", splits.runningSecs, splits.runningSecs.toFloat() / total, Color(0xFF22C55E), Modifier.weight(1f))
+                ReplayStripBar("Stop", splits.stopSecs, splits.stopSecs.toFloat() / total, Color(0xFFEF4444), Modifier.weight(1f))
+                ReplayStripBar("Idle", splits.idleSecs, splits.idleSecs.toFloat() / total, Color(0xFFF59E0B), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplayStripBar(
+    label: String,
+    secs: Long,
+    frac: Float,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LinearProgressIndicator(
+            progress = { frac.coerceIn(0f, 1f) },
+            color = color,
+            trackColor = color.copy(alpha = 0.2f),
+            modifier = Modifier.fillMaxWidth().height(6.dp)
+        )
+        Text(formatDuration(secs), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ReplayActivityTimeline(
+    segments: List<TimelineSeg>,
+    filter: Int,
+    onFilter: (Int) -> Unit,
+    alerts: List<com.trackpulse.app.data.Event>,
+    onSeekTo: (Long) -> Unit
+) {
+    val filtered = remember(segments, filter) {
+        when (filter) {
+            1 -> segments.filterIsInstance<TimelineSeg.Running>()
+            2 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { it.idle }
+            3 -> segments.filterIsInstance<TimelineSeg.Stationary>().filter { !it.idle }
+            else -> segments
+        }
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Vehicle Timeline", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("All", "Running", "Idle", "Stop").forEachIndexed { i, label ->
+                    val n = when (i) {
+                        1 -> segments.count { it is TimelineSeg.Running }
+                        2 -> segments.count { it is TimelineSeg.Stationary && it.idle }
+                        3 -> segments.count { it is TimelineSeg.Stationary && !it.idle }
+                        else -> segments.size
+                    }
+                    FilterChip(
+                        selected = filter == i,
+                        onClick = { onFilter(i) },
+                        label = { Text("$label ($n)") }
+                    )
+                }
+            }
+            if (filtered.isEmpty()) {
+                EmptyState("No activity", "No segments match this filter.")
+            } else {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.fillMaxWidth().height(340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filtered.size) { idx ->
+                        when (val seg = filtered[idx]) {
+                            is TimelineSeg.Running -> {
+                                val inRange = alerts.count { it.timestamp_ms in seg.startMs..seg.endMs }
+                                RunningTimelineCard(seg = seg, alertsInRange = inRange, onSeekTo = onSeekTo)
+                            }
+                            is TimelineSeg.Stationary -> StationaryTimelineCard(seg = seg, onSeekTo = onSeekTo)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunningTimelineCard(
+    seg: TimelineSeg.Running,
+    alertsInRange: Int,
+    onSeekTo: (Long) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable { onSeekTo(seg.startMs) },
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.LocalShipping, contentDescription = null, tint = Color(0xFF22C55E))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${formatDateTime(seg.startMs)} → ${formatDateTime(seg.endMs)}",
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        formatDuration((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFB45309)
+                    )
+                }
+                IconButton(onClick = { onSeekTo(seg.startMs) }) {
+                    Icon(Icons.Filled.PlayCircle, contentDescription = "Jump to segment", tint = Color(0xFF2563EB))
+                }
+            }
+            // Start → End vertical dot-connector.
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "● Start %.5f, %.5f".format(seg.startLat, seg.startLon),
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Text(
+                    "│",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                Text(
+                    "● End %.5f, %.5f".format(seg.endLat, seg.endLon),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+            Text(
+                "Avg %.0f km/h • Max %d km/h • %d alert(s) • %d pts".format(seg.avgKmh, seg.maxKmh, alertsInRange, seg.count),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun StationaryTimelineCard(seg: TimelineSeg.Stationary, onSeekTo: (Long) -> Unit) {
+    val idle = seg.idle
+    val tint = if (idle) Color(0xFFF59E0B) else Color(0xFFEF4444)
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable { onSeekTo(seg.startMs) },
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.PanTool,
+                    contentDescription = null,
+                    tint = tint
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${if (idle) "Idle" else "Stop"} ${formatDateTime(seg.startMs)} → ${formatDateTime(seg.endMs)}",
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        formatDuration((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tint
+                    )
+                }
+                IconButton(onClick = { onSeekTo(seg.startMs) }) {
+                    Icon(Icons.Filled.Place, contentDescription = "Jump to stop", tint = Color(0xFF2563EB))
+                }
+            }
+            Text(
+                "● %.5f, %.5f • %d pts".format(seg.lat, seg.lon, seg.count),
+                style = MaterialTheme.typography.labelMedium
+            )
         }
     }
 }
