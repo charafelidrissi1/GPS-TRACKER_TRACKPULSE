@@ -15,7 +15,6 @@ private val Context.dataStore by preferencesDataStore(name = "trackpulse")
 /** Persists the server URL + session cookie token across restarts. */
 class SessionStore(private val appContext: Context) {
 
-    private val serverUrlKey = stringPreferencesKey("server_url")
     private val tokenKey = stringPreferencesKey("session_token")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val langKey = stringPreferencesKey("app_lang")
@@ -24,9 +23,9 @@ class SessionStore(private val appContext: Context) {
     @Volatile var token: String? = null
         private set
 
-    val serverUrl: Flow<String> = appContext.dataStore.data.map { prefs ->
-        prefs[serverUrlKey]?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL
-    }
+    /** Hardcoded server URL — no server/region picker in the app.
+     *  Change DEFAULT_SERVER_URL in app/build.gradle.kts to point at production. */
+    val serverUrl: Flow<String> = kotlinx.coroutines.flow.flowOf(BuildConfig.DEFAULT_SERVER_URL)
 
     val tokenFlow: Flow<String?> = appContext.dataStore.data.map { prefs -> prefs[tokenKey] }
 
@@ -51,15 +50,19 @@ class SessionStore(private val appContext: Context) {
         appContext.dataStore.edit { it[langKey] = v }
     }
 
-    suspend fun currentServerUrl(): String = serverUrl.first()
+    suspend fun currentServerUrl(): String = BuildConfig.DEFAULT_SERVER_URL
+
+    /** Must be called once at startup to warm the in-memory token. */
+    fun loadSyncHint() = Unit
 
     /** Must be called once at startup to warm the in-memory token. */
     suspend fun load() {
         token = appContext.dataStore.data.first()[tokenKey]
     }
 
-    suspend fun setServerUrl(url: String) {
-        appContext.dataStore.edit { it[serverUrlKey] = url.trim().trimEnd('/') }
+    /** No-op: server URL is hardcoded (see DEFAULT_SERVER_URL). Kept so
+     *  existing callers don't break. */
+    suspend fun setServerUrl(@Suppress("UNUSED_PARAMETER") url: String) {
     }
 
     suspend fun setToken(value: String?) {

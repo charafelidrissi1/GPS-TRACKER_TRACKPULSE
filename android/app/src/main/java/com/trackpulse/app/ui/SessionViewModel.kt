@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.trackpulse.app.BuildConfig
 import com.trackpulse.app.data.ApiProvider
 import com.trackpulse.app.data.CurrentUser
 import com.trackpulse.app.data.PublicSettings
@@ -16,7 +17,6 @@ import com.trackpulse.app.data.safeCall
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -54,23 +54,22 @@ class SessionViewModel(
     val authError: StateFlow<String?> = _authError.asStateFlow()
 
     val ws: WsLiveClient by lazy {
-        WsLiveClient(provider.clientFor(_serverUrl.value.ifBlank { "http://10.0.2.2:8080" }), provider.gson)
+        WsLiveClient(provider.clientFor(_serverUrl.value.ifBlank { BuildConfig.DEFAULT_SERVER_URL }), provider.gson)
     }
 
     init {
         viewModelScope.launch {
-            val url = store.currentServerUrl()
+            val url = BuildConfig.DEFAULT_SERVER_URL
             _serverUrl.value = url
             refreshStatus()
             _booting.value = false
         }
     }
 
-    fun setServerUrl(url: String) {
+    /** No-op: server is hardcoded. Kept for compatibility. */
+    fun setServerUrl(@Suppress("UNUSED_PARAMETER") url: String) {
         viewModelScope.launch {
-            val normalized = ApiProvider.normalizeServerUrl(url)
-            store.setServerUrl(normalized)
-            _serverUrl.value = normalized
+            _serverUrl.value = BuildConfig.DEFAULT_SERVER_URL
             refreshStatus()
         }
     }

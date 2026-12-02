@@ -15,7 +15,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -70,28 +69,6 @@ fun SplashScreen(onNeedSetup: () -> Unit, onNeedLogin: () -> Unit, onReady: () -
 }
 
 @Composable
-private fun ServerUrlField() {
-    val session = LocalSession.current
-    val url by session.serverUrl.collectAsState()
-    var editing by remember(url) { mutableStateOf(url) }
-    var dirty by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        value = if (dirty) editing else url,
-        onValueChange = { editing = it; dirty = true },
-        label = { Text("Server URL") },
-        placeholder = { Text("http://10.0.2.2:8080") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        modifier = Modifier.fillMaxWidth()
-    )
-    if (dirty && editing.trim() != url) {
-        TextButton(onClick = { session.setServerUrl(editing); dirty = false }) {
-            Text("Apply server URL")
-        }
-    }
-}
-
-@Composable
 fun LoginScreen(onLoggedIn: () -> Unit, onNeedSetup: () -> Unit) {
     val session = LocalSession.current
     val busy by session.authBusy.collectAsState()
@@ -118,8 +95,6 @@ fun LoginScreen(onLoggedIn: () -> Unit, onNeedSetup: () -> Unit) {
         Spacer(Modifier.height(4.dp))
         Text("Sign in to your fleet", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(16.dp))
-        ServerUrlField()
-        Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = username, onValueChange = { username = it },
             label = { Text("Username") }, singleLine = true,
@@ -177,8 +152,6 @@ fun SetupScreen(onDone: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(16.dp))
-        ServerUrlField()
-        Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = username, onValueChange = { username = it },
             label = { Text("Admin username") }, singleLine = true,
