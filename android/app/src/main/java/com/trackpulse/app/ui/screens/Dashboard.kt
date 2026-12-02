@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,10 +51,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.maps.CameraUpdateFactory
@@ -78,8 +80,6 @@ import com.trackpulse.app.data.Position
 import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
-import com.trackpulse.app.ui.OnlineDot
-import com.trackpulse.app.ui.StatChip
 import com.trackpulse.app.ui.briefAddr
 import com.trackpulse.app.ui.fmtDoorsPos
 import com.trackpulse.app.ui.fmtFuelPos
@@ -136,7 +136,9 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     val query by vm.query.collectAsState()
     val address by vm.address.collectAsState()
     val wsConnected by session.ws.connected.collectAsState()
+    val wsReconnecting by session.ws.reconnecting.collectAsState()
     val wsMessage by session.ws.messages.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val snackbar = remember { SnackbarHostState() }
 
@@ -166,6 +168,8 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var mapLayer by remember { mutableStateOf(MapLayer.STANDARD) }
+    var showCommandSheet by remember { mutableStateOf(false) }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -183,7 +187,25 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
         }
     }
 
-    LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
+    LaunchedEffect(serverUrl) { vm.attach(serverUrl, session.store) }
+
+    // Lifecycle awareness: pause WS in background, instant live sync on resume.
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_STOP -> session.ws.onBackground()
+                Lifecycle.Event.ON_RESUME -> {
+                    val cur = serverUrl.ifBlank { com.trackpulse.app.BuildConfig.DEFAULT_SERVER_URL }
+                    session.ws.onForeground(cur, session.store.peekToken())
+                    vm.refresh(session.store)
+                    session.reconnectWs()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     // Live WebSocket updates: patch markers, prepend events, toast alerts.
     LaunchedEffect(wsMessage) {
@@ -247,8 +269,23 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     }
                 },
                 actions = {
-                    IconButton(onClick = { vm.refresh() }) {
+                    IconButton(onClick = { vm.refresh(session.store) }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                    }
+                    IconButton(onClick = {
+                        // Fit all devices: center on fleet bounds.
+                        val pts = visibleDevices.mapNotNull { it.latest }
+                        if (pts.isNotEmpty() && useGoogleMap) {
+                            val b = com.google.android.gms.maps.model.LatLngBounds.builder()
+                            pts.forEach { b.include(LatLng(it.latitude, it.longitude)) }
+                            scope.launch { runCatching { camera.animate(CameraUpdateFactory.newLatLngBounds(b.build(), 120)) } }
+                        } else if (pts.isNotEmpty()) {
+                            val lats = pts.map { it.latitude }; val lons = pts.map { it.longitude }
+                            val bb = org.osmdroid.util.BoundingBox(lats.max(), lons.max(), lats.min(), lons.min())
+                            runCatching { osmViewRef?.zoomToBoundingBox(bb, false, 120) }
+                        }
+                    }) {
+                        Text("Fit", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             )
@@ -311,8 +348,14 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 )
             }
             if (error != null) {
-                ErrorBar(error!!, onRetry = { vm.refresh() }, onDismiss = { vm.clearError() })
+                ErrorBar(error!!, onRetry = { vm.refresh(session.store) }, onDismiss = { vm.clearError() })
             }
+            // Live connection banner (green Live vs amber Reconnecting).
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Start) {
+                LiveBanner(connected = wsConnected, reconnecting = wsReconnecting)
+                AssistChip(onClick = { vm.refresh(session.store) }, label = { Text("Refresh") })
+            }
+            MapLayerPill(current = mapLayer, onPick = { mapLayer = it })
 
             // Filters
             Row(
@@ -353,7 +396,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 }
                 item {
                     AssistChip(
-                        onClick = { vm.refresh() },
+                        onClick = { vm.refresh(session.store) },
                         label = { Text(if (loading) tr("live.updating") else "${devices.size} ${tr("live.devices")}") }
                     )
                 }
@@ -445,7 +488,13 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 GoogleMap(
                     modifier = Modifier.fillMaxWidth().height(300.dp),
                     cameraPositionState = camera,
-                    properties = MapProperties(isMyLocationEnabled = locationGranted),
+                    properties = MapProperties(
+                        isMyLocationEnabled = locationGranted,
+                        mapType = when (mapLayer) {
+                            MapLayer.SATELLITE -> com.google.maps.android.compose.MapType.HYBRID
+                            else -> com.google.maps.android.compose.MapType.NORMAL
+                        }
+                    ),
                     uiSettings = MapUiSettings(
                         zoomControlsEnabled = true,
                         myLocationButtonEnabled = false
@@ -486,7 +535,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     }
                 }
                 } else {
-                    val darkMap = !useGoogleMap && rememberAppDarkTheme()
+                    val darkMap = mapLayer == MapLayer.DARK || (!useGoogleMap && rememberAppDarkTheme())
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { ctx ->
                             com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
@@ -580,6 +629,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
 
 @Composable
 private fun DeviceRow(device: Device, isSelected: Boolean, onClick: () -> Unit) {
+    val state = vehicleStateOf(device)
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
             .clickable(onClick = onClick),
@@ -590,10 +640,13 @@ private fun DeviceRow(device: Device, isSelected: Boolean, onClick: () -> Unit) 
         }
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OnlineDot(online = device.online)
+            Text("●", color = vehicleStateColor(state))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(device.displayName, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(device.displayName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    AssistChip(onClick = onClick, label = { Text(vehicleStateLabel(state)) })
+                }
                 Text(
                     device.imei,
                     style = MaterialTheme.typography.labelMedium,
@@ -602,7 +655,7 @@ private fun DeviceRow(device: Device, isSelected: Boolean, onClick: () -> Unit) 
                 val pos = device.latest
                 if (pos != null) {
                     Text(
-                        "${pos.speed} km/h • ${formatDateTime(pos.timestamp_ms)}",
+                        "${pos.speed} km/h • ${formatDateTime(pos.timestamp_ms)} • ${timeAgo(pos.timestamp_ms)}",
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
@@ -632,6 +685,9 @@ private fun VehicleBarCard(
 ) {
     var expandedAddr by remember { mutableStateOf(false) }
     var showCan by remember { mutableStateOf(false) }
+    var showCommands by remember { mutableStateOf(false) }
+    var cmdNotice by remember { mutableStateOf<String?>(null) }
+    val state = vehicleStateOf(device)
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -640,11 +696,19 @@ private fun VehicleBarCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onClose) { Text("←") }
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        device.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            device.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AssistChip(
+                            onClick = {},
+                            label = { Text(vehicleStateLabel(state)) },
+                            leadingIcon = { Text("●", color = vehicleStateColor(state)) }
+                        )
+                    }
                     if (device.displayName != device.imei) {
                         Text(
                             device.imei,
@@ -653,20 +717,26 @@ private fun VehicleBarCard(
                         )
                     }
                     val pos = device.latest
-                    val status = if (device.online) "● ${tr("live.online")}"
-                    else "○ ${tr("live.offline")}" + if (pos != null) " • ${timeAgo(pos.timestamp_ms)}" else ""
+                    val seen = if (pos != null) " • ${timeAgo(pos.timestamp_ms)}" else ""
                     Text(
-                        status,
+                        vehicleStateLabel(state) + seen,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (device.online) Color(0xFF0E9F6E) else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = vehicleStateColor(state)
                     )
-                }
-                Button(onClick = onToggleFollow) {
-                    Text(if (following) tr("live.following") else tr("live.follow"))
                 }
                 IconButton(onClick = onClose) {
                     Icon(Icons.Filled.Close, contentDescription = tr("live.close"))
                 }
+            }
+            // Quick actions: Follow / Replay / Trips / Commands.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                FilterChip(selected = following, onClick = onToggleFollow, label = { Text(if (following) "Following" else "Follow") })
+                AssistChip(onClick = { cmdNotice = "Open Replay tab for ${device.displayName} — Today" }, label = { Text("Replay") })
+                AssistChip(onClick = { cmdNotice = "Open Trips tab for ${device.displayName}" }, label = { Text("Trips") })
+                AssistChip(onClick = { showCommands = true }, label = { Text("Commands") })
+            }
+            if (cmdNotice != null) {
+                Text(cmdNotice!!, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
             val pos = device.latest
             if (pos != null) {
@@ -681,12 +751,15 @@ private fun VehicleBarCard(
                     modifier = Modifier.fillMaxWidth().clickable { expandedAddr = !expandedAddr }
                 )
                 Text(
-                    "%.6f, %.6f • alt %dm • %d sats".format(pos.latitude, pos.longitude, pos.altitude, pos.satellites),
+                    "%.6f, %.6f • alt %dm • %d sats • GSM %s".format(
+                        pos.latitude, pos.longitude, pos.altitude, pos.satellites,
+                        pos.gsm_signal?.toString() ?: "–"
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "${tr("live.fixtime")}: ${fixClock(pos.timestamp_ms)}",
+                    "${tr("live.fixtime")}: ${fixClock(pos.timestamp_ms)} (${timeAgo(pos.timestamp_ms)})",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(4.dp))
@@ -694,6 +767,13 @@ private fun VehicleBarCard(
                 TextButton(onClick = { showCan = !showCan }) {
                     Text(if (showCan) tr("live.can_hide") else tr("live.can_details"))
                 }
+            }
+            if (showCommands) {
+                DeviceCommandSheet(
+                    device = device,
+                    onDismiss = { showCommands = false },
+                    onSent = { cmd -> cmdNotice = "Command “$cmd” validated locally — server has no command endpoint yet" }
+                )
             }
             if (feed.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
@@ -772,9 +852,21 @@ fun EventRow(event: Event) {
             event.eventType.contains("geofence", true) -> Color(0xFFAF52DE)
             event.eventType.contains("online", true) -> Color(0xFF0E9F6E)
             event.eventType.contains("offline", true) -> Color.Gray
+            event.eventType.contains("ignition", true) -> Color(0xFF2563EB)
+            event.eventType.contains("tow", true) || event.eventType.contains("vibration", true) -> Color(0xFFDC2626)
+            event.eventType.contains("battery", true) || event.eventType.contains("power", true) -> Color(0xFFF59E0B)
             else -> MaterialTheme.colorScheme.primary
         }
-        AssistChip(onClick = {}, label = { Text("●") },
+        val icon = when {
+            event.eventType.contains("overspeed", true) -> "⚠"
+            event.eventType.contains("geofence", true) -> "⬢"
+            event.eventType.contains("idle", true) -> "⏸"
+            event.eventType.contains("online", true) -> "●"
+            event.eventType.contains("offline", true) -> "○"
+            event.eventType.contains("ignition", true) -> "🔑"
+            else -> "●"
+        }
+        AssistChip(onClick = {}, label = { Text(icon) },
             colors = AssistChipDefaults.assistChipColors(labelColor = dot))
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
@@ -784,11 +876,12 @@ fun EventRow(event: Event) {
                 fontWeight = FontWeight.Medium
             )
             Text(
-                "${event.imei} • ${formatDateTime(event.timestamp_ms)}",
+                "${event.imei} • ${formatDateTime(event.timestamp_ms)} • ${timeAgo(event.timestamp_ms)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        AssistChip(onClick = {}, label = { Text(event.eventType.take(10)) })
     }
 }
 

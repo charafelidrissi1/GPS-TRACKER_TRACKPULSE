@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        // v0.2.2 configurable server + full platform features.
-        versionName = "0.2.2"
+        versionCode = 10
+        // v0.3.0 pro-grade fleet & telemetry: resilient WS, cache, pro map + replay.
+        versionName = "0.3.0"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).
@@ -25,7 +25,7 @@ android {
                 ?: ""
         manifestPlaceholders["MAPS_API_KEY"] = mapsKey
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsKey\"")
-        buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:8080\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://track.giggty.com\"")
         // The app is EN/FR/AR (see Lang.kt); drop other library translations.
         resourceConfigurations.addAll(listOf("en", "fr", "ar"))
         vectorDrawables {

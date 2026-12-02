@@ -192,10 +192,23 @@ fun SettingsScreen(
                         label = { Text("Server URL") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
-                        onClick = { session.setServerUrl(serverEdit) },
-                        enabled = serverEdit.trim() != serverUrl
-                    ) { Text("Apply server URL") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { session.setServerUrl(serverEdit) },
+                            enabled = serverEdit.trim() != serverUrl
+                        ) { Text("Apply server URL") }
+                        OutlinedButton(
+                            onClick = {
+                                serverEdit = com.trackpulse.app.BuildConfig.DEFAULT_SERVER_URL
+                                session.setServerUrl(com.trackpulse.app.BuildConfig.DEFAULT_SERVER_URL)
+                            }
+                        ) { Text("Reset to default") }
+                    }
+                    Text(
+                        "Default: ${com.trackpulse.app.BuildConfig.DEFAULT_SERVER_URL}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

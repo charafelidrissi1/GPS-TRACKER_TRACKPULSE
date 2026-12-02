@@ -17,6 +17,7 @@ class SessionStore(private val appContext: Context) {
 
     private val serverUrlKey = stringPreferencesKey("server_url")
     private val tokenKey = stringPreferencesKey("session_token")
+    private val cachedDevicesKey = stringPreferencesKey("cached_devices_json")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val langKey = stringPreferencesKey("app_lang")
 
@@ -62,6 +63,17 @@ class SessionStore(private val appContext: Context) {
 
     suspend fun setServerUrl(url: String) {
         appContext.dataStore.edit { it[serverUrlKey] = url.trim().trimEnd('/') }
+    }
+
+    /** Last-known device list JSON for instant cold-start render (offline cache).
+     *  Best-effort: empty on first run or parse failure. */
+    val cachedDevicesJson: Flow<String> =
+        appContext.dataStore.data.map { prefs -> prefs[cachedDevicesKey] ?: "" }
+
+    suspend fun setCachedDevicesJson(json: String) {
+        // Cap size to avoid bloating DataStore (~200KB is plenty for a fleet list).
+        val v = if (json.length > 200_000) "" else json
+        appContext.dataStore.edit { it[cachedDevicesKey] = v }
     }
 
     suspend fun setToken(value: String?) {

@@ -83,7 +83,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 
-private val SPEEDS = listOf(0.5f, 1f, 2f, 4f, 8f, 16f, 32f, 64f)
+private val SPEEDS = listOf(1f, 2f, 5f, 10f)
 
 /** One same-color run (adjacent equal buckets merged, like web buildSegGroups). */
 data class SegGroup(
@@ -148,6 +148,9 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
 
     private val _points = MutableStateFlow<List<Position>>(emptyList())
     val points: StateFlow<List<Position>> = _points.asStateFlow()
+
+    private val _stops = MutableStateFlow<List<com.trackpulse.app.data.Stop>>(emptyList())
+    val stops: StateFlow<List<com.trackpulse.app.data.Stop>> = _stops.asStateFlow()
 
     private val _index = MutableStateFlow(0)
     val index: StateFlow<Int> = _index.asStateFlow()
@@ -226,6 +229,10 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
                 _points.value = it.positions
                 _index.value = 0
             }.onFailure { _error.value = it.message }
+            // Stops overlay for P markers (same range, best-effort).
+            runCatching {
+                safeCall(provider, { it.stops(id, from, null, limit = 5000) }, serverUrl).getOrNull()
+            }.getOrNull()?.let { _stops.value = it.stops }
             _loading.value = false
         }
     }
@@ -302,6 +309,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     val loading by vm.loading.collectAsState()
     val error by vm.error.collectAsState()
     val fromDays by vm.fromDays.collectAsState()
+    val stops by vm.stops.collectAsState()
     val camera = rememberCameraPositionState()
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
@@ -448,10 +456,35 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                             Marker(
                                 state = MarkerState(LatLng(it.latitude, it.longitude)),
                                 title = "${it.speed} km/h",
-                                snippet = formatDateTime(it.timestamp_ms),
+                                snippet = formatDateTime(it.timestamp_ms) + " • ign ${com.trackpulse.app.ui.fmtIgn(it)}",
                                 icon = carIcon ?: navArrowIconSized(context, true, false, 48),
                                 rotation = it.angle.toFloat(),
                                 anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
+                            )
+                        }
+                        // Distinct Start / End markers + Stop P markers with duration.
+                        points.firstOrNull()?.let { s ->
+                            Marker(
+                                state = MarkerState(LatLng(s.latitude, s.longitude)),
+                                title = "Start",
+                                snippet = formatDateTime(s.timestamp_ms)
+                            )
+                        }
+                        if (points.size > 1) {
+                            points.last().let { e ->
+                                Marker(
+                                    state = MarkerState(LatLng(e.latitude, e.longitude)),
+                                    title = "End",
+                                    snippet = formatDateTime(e.timestamp_ms)
+                                )
+                            }
+                        }
+                        // Stop P markers (stops ≥5 min) with duration labels.
+                        stops.take(50).forEach { s ->
+                            Marker(
+                                state = MarkerState(LatLng(s.latitude, s.longitude)),
+                                title = "P • ${com.trackpulse.app.ui.formatDuration(s.duration_secs)}",
+                                snippet = formatDateTime(s.start_ms)
                             )
                         }
                     }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -71,11 +72,25 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
     private var attached = false
     private var refreshJob: Job? = null
 
-    fun attach(url: String) {
+    fun attach(url: String, store: com.trackpulse.app.data.SessionStore? = null) {
         serverUrl = url
         if (!attached) {
             attached = true
-            refresh()
+            // Instant cold-start: render last-known fleet from local cache first.
+            if (store != null) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        val json: String = store.cachedDevicesJson.first()
+                        if (json.isNotBlank()) {
+                            val parsed: com.trackpulse.app.data.DeviceList? =
+                                com.google.gson.Gson().fromJson(json, com.trackpulse.app.data.DeviceList::class.java)
+                            val list: List<Device> = parsed?.devices ?: emptyList()
+                            if (list.isNotEmpty()) _devices.value = list
+                        }
+                    }
+                }
+            }
+            refresh(store)
         }
     }
 
@@ -83,7 +98,7 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
         attached = false
     }
 
-    fun refresh() {
+    fun refresh(store: com.trackpulse.app.data.SessionStore? = null) {
         if (serverUrl.isBlank()) return
         // Cancel an in-flight refresh (e.g. pull-to-refresh spam) and fetch
         // devices + events concurrently — roughly halves load time.
@@ -97,6 +112,15 @@ class DashboardViewModel(private val provider: ApiProvider) : ViewModel() {
                 _devices.value = list.devices
                 _selected.value?.let { sel ->
                     _selected.value = list.devices.find { it.imei == sel.imei }
+                }
+                // Persist fleet snapshot for the next cold start (offline cache).
+                if (store != null && list.devices.isNotEmpty()) {
+                    runCatching {
+                        val json = com.google.gson.Gson().toJson(
+                            com.trackpulse.app.data.DeviceList(list.devices.take(200))
+                        )
+                        store.setCachedDevicesJson(json)
+                    }
                 }
             }.onFailure { _error.value = it.message }
             evDeferred.await().onSuccess { _feed.value = it.events }

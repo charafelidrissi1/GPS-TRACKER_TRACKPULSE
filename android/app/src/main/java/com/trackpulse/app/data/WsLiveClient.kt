@@ -46,6 +46,10 @@ class WsLiveClient(
     @Volatile private var running = false
     @Volatile private var socket: WebSocket? = null
     @Volatile private var reconnectAttempt = 0
+    @Volatile private var backgrounded = false
+
+    private val _reconnecting = MutableStateFlow(false)
+    val reconnecting: StateFlow<Boolean> = _reconnecting.asStateFlow()
 
     fun start(serverUrl: String, token: String?) {
         if (running) return
@@ -68,8 +72,28 @@ class WsLiveClient(
         connect(serverUrl, token)
     }
 
-    private fun connect(serverUrl: String, token: String?) {
+    /** Lifecycle awareness: pause socket work when the app goes to background
+     *  (saves battery), keep the running flag so foreground resumes instantly. */
+    fun onBackground() {
+        backgrounded = true
+        runCatching { socket?.close(1000, "background") }
+        socket = null
+        _connected.value = false
+    }
+
+    /** Foreground: reconnect immediately (reset backoff) for instant live sync. */
+    fun onForeground(serverUrl: String, token: String?) {
+        backgrounded = false
         if (!running) return
+        reconnectAttempt = 0
+        _reconnecting.value = false
+        runCatching { socket?.close(1000, "foreground-refresh") }
+        socket = null
+        connect(serverUrl, token)
+    }
+
+    private fun connect(serverUrl: String, token: String?) {
+        if (!running || backgrounded) return
         val request = Request.Builder()
             .url(ApiProvider.wsUrl(serverUrl))
             .apply {
@@ -79,6 +103,7 @@ class WsLiveClient(
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 _connected.value = true
+                _reconnecting.value = false
                 reconnectAttempt = 0
             }
 
@@ -103,8 +128,9 @@ class WsLiveClient(
     }
 
     private fun scheduleReconnect(serverUrl: String, token: String?) {
-        if (!running) return
+        if (!running || backgrounded) return
         reconnectAttempt++
+        _reconnecting.value = true
         // Exponential backoff with jitter: 2s, 4s, 8s… capped at 30s.
         // Saves battery instead of hammering a dead server on a fixed delay.
         val exp = (2000L shl (reconnectAttempt - 1).coerceAtMost(4)).coerceAtMost(30_000L)

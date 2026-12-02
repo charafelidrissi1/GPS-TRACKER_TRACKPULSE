@@ -2,6 +2,7 @@ package com.trackpulse.app.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.trackpulse.app.LocalSession
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
+import kotlinx.coroutines.launch
 
 @Composable
 fun SplashScreen(onNeedSetup: () -> Unit, onNeedLogin: () -> Unit, onReady: () -> Unit) {
@@ -75,19 +77,49 @@ private fun ServerUrlField() {
     val url by session.serverUrl.collectAsState()
     var editing by remember(url) { mutableStateOf(url) }
     var dirty by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var statusOk by remember { mutableStateOf<Boolean?>(null) }
+    var checking by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = if (dirty) editing else url,
-        onValueChange = { editing = it; dirty = true },
+        onValueChange = { editing = it; dirty = true; status = null; statusOk = null },
         label = { Text("Server URL") },
-        placeholder = { Text("http://10.0.2.2:8080") },
+        placeholder = { Text("https://track.giggty.com") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         modifier = Modifier.fillMaxWidth()
     )
-    if (dirty && editing.trim() != url) {
-        TextButton(onClick = { session.setServerUrl(editing); dirty = false }) {
-            Text("Apply server URL")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (dirty && editing.trim() != url) {
+            TextButton(onClick = { session.setServerUrl(editing); dirty = false }) {
+                Text("Apply server URL")
+            }
         }
+        TextButton(
+            onClick = {
+                checking = true; status = null; statusOk = null
+                val target = if (dirty) editing else url
+                val t0 = System.currentTimeMillis()
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val ok = runCatching {
+                        com.trackpulse.app.data.ServiceLocator.provider?.let { p ->
+                            com.trackpulse.app.data.safeCall(p, { it.status() }, target).isSuccess
+                        } == true
+                    }.getOrDefault(false)
+                    val ms = System.currentTimeMillis() - t0
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        checking = false
+                        statusOk = ok
+                        status = if (ok) "Server Online • ${ms}ms" else "Unreachable — check URL/network"
+                    }
+                }
+            },
+            enabled = !checking
+        ) { Text(if (checking) "Testing…" else "Test connection") }
+    }
+    if (status != null) {
+        val c = if (statusOk == true) androidx.compose.ui.graphics.Color(0xFF0E9F6E) else MaterialTheme.colorScheme.error
+        Text(status!!, color = c, style = MaterialTheme.typography.labelMedium)
     }
 }
 

@@ -1,0 +1,234 @@
+package com.trackpulse.app.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.trackpulse.app.data.Device
+import com.trackpulse.app.data.Position
+
+// ---------------------------------------------------------------------------
+// Pro vehicle status: Moving / Idle / Parked / Offline (backend-field based).
+// ---------------------------------------------------------------------------
+
+enum class VehicleState { MOVING, IDLE, PARKED, OFFLINE }
+
+fun vehicleStateOf(d: Device): VehicleState {
+    if (!d.online) return VehicleState.OFFLINE
+    val pos = d.latest ?: return VehicleState.OFFLINE
+    if (pos.speed > 5) return VehicleState.MOVING
+    // Engine running but not moving -> idle (AVL 239, else rpm fallback).
+    val engOn = when (pos.ignition) { 1L -> true; 0L -> false; else -> (pos.rpm ?: 0L) > 400 }
+    if (engOn) return VehicleState.IDLE
+    return VehicleState.PARKED
+}
+
+fun vehicleStateLabel(s: VehicleState): String = when (s) {
+    VehicleState.MOVING -> "Moving"
+    VehicleState.IDLE -> "Idle"
+    VehicleState.PARKED -> "Parked"
+    VehicleState.OFFLINE -> "Offline"
+}
+
+fun vehicleStateColor(s: VehicleState): Color = when (s) {
+    VehicleState.MOVING -> Color(0xFF0E9F6E)
+    VehicleState.IDLE -> Color(0xFFF59E0B)
+    VehicleState.PARKED -> Color(0xFF64748B)
+    VehicleState.OFFLINE -> Color(0xFF9CA3AF)
+}
+
+// ---------------------------------------------------------------------------
+// Live connection banner: green "Live" vs amber "Reconnecting…".
+// ---------------------------------------------------------------------------
+
+@Composable
+fun LiveBanner(connected: Boolean, reconnecting: Boolean) {
+    val (dot, label) = when {
+        connected -> Color(0xFF0E9F6E) to "Live"
+        reconnecting -> Color(0xFFF59E0B) to "Reconnecting…"
+        else -> Color(0xFF9CA3AF) to "Connecting…"
+    }
+    AssistChip(
+        onClick = {},
+        label = { Text(label) },
+        leadingIcon = { Text("●", color = dot) },
+        colors = AssistChipDefaults.assistChipColors(),
+        modifier = Modifier.padding(horizontal = 12.dp)
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Map layer pill: Standard / Satellite / Dark (Google + OSM aware).
+// ---------------------------------------------------------------------------
+
+enum class MapLayer { STANDARD, SATELLITE, DARK }
+
+@Composable
+fun MapLayerPill(current: MapLayer, onPick: (MapLayer) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
+        FilterChip(selected = current == MapLayer.STANDARD, onClick = { onPick(MapLayer.STANDARD) }, label = { Text("Standard") })
+        FilterChip(selected = current == MapLayer.SATELLITE, onClick = { onPick(MapLayer.SATELLITE) }, label = { Text("Satellite") })
+        FilterChip(selected = current == MapLayer.DARK, onClick = { onPick(MapLayer.DARK) }, label = { Text("Dark") })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Teltonika GPRS command console (UI only: server has no command endpoint).
+// Presets + custom input, confirmation for immobilizer-class commands.
+// ---------------------------------------------------------------------------
+
+private val CMD_PRESETS = listOf("getinfo", "getgps", "getio", "cpureset", "setdigout 1", "setdigout 0")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DeviceCommandSheet(
+    device: Device,
+    onDismiss: () -> Unit,
+    onSent: (String) -> Unit
+) {
+    var preset by remember { mutableStateOf(CMD_PRESETS[0]) }
+    var custom by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(false) }
+    var confirmImmobilizer by remember { mutableStateOf(false) }
+    val command = custom.ifBlank { preset }
+    val needsConfirm = command.trim().startsWith("setdigout", ignoreCase = true)
+
+    if (!confirmImmobilizer) {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            elevation = CardDefaults.cardElevation(2.dp)
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Send command — ${device.displayName}", fontWeight = FontWeight.Bold)
+                Text(
+                    "Teltonika GPRS commands. The Rust server currently has no command endpoint, so commands are validated locally and reported — nothing is transmitted yet.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+                    OutlinedTextField(
+                        value = preset, onValueChange = {}, readOnly = true,
+                        label = { Text("Preset") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        CMD_PRESETS.forEach {
+                            DropdownMenuItem(text = { Text(it) }, onClick = { preset = it; expanded = false })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = custom, onValueChange = { custom = it },
+                    label = { Text("Custom command (optional override)") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            if (needsConfirm) confirmImmobilizer = true
+                            else { onSent(command); onDismiss() }
+                        },
+                        enabled = command.isNotBlank()
+                    ) { Text("Send") }
+                }
+            }
+        }
+    } else {
+        AlertDialog(
+            onDismissRequest = { confirmImmobilizer = false },
+            title = { Text("Confirm immobilizer command") },
+            text = { Text("“$command” can immobilize ${device.displayName}. Continue?") },
+            confirmButton = { Button(onClick = { onSent(command); onDismiss() }) { Text("Confirm") } },
+            dismissButton = { TextButton(onClick = { confirmImmobilizer = false }) { Text("Back") } }
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pro trip card extras (distance / driving / idle / max / fuel).
+// ---------------------------------------------------------------------------
+
+@Composable
+fun TripProCard(
+    title: String,
+    distanceKm: Double,
+    drivingSecs: Long,
+    idleSecs: Long,
+    maxKmh: Int,
+    fuelL: Double?
+) {
+    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("%.2f km".format(distanceKm), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text("drive ${com.trackpulse.app.ui.formatDuration(drivingSecs)}")
+                Text("idle ${com.trackpulse.app.ui.formatDuration(idleSecs)}")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("max $maxKmh km/h", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    fuelL?.let { "⛽ %.2f L".format(it) } ?: "fuel —",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun EventSeverityRow(imei: String, type: String, message: String, ts: Long) {
+    val dot = when {
+        type.contains("overspeed", true) -> Color(0xFFFF3B30)
+        type.contains("geofence", true) -> Color(0xFFAF52DE)
+        type.contains("idle", true) -> Color(0xFFFF9500)
+        type.contains("offline", true) -> Color.Gray
+        type.contains("online", true) -> Color(0xFF0E9F6E)
+        type.contains("ignition", true) -> Color(0xFF2563EB)
+        type.contains("tow", true) || type.contains("vibration", true) -> Color(0xFFDC2626)
+        type.contains("battery", true) -> Color(0xFFF59E0B)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("●", color = dot)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(message.ifBlank { type }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text("$imei • ${com.trackpulse.app.ui.formatDateTime(ts)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        AssistChip(onClick = {}, label = { Text(type.take(12)) })
+    }
+}
