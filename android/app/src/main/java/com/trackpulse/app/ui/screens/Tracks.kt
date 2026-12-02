@@ -25,7 +25,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -322,7 +321,16 @@ fun TracksScreen(vm: TracksViewModel = viewModel(factory = TracksVmFactory)) {
 private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
     val context = LocalContext.current
     val dark = com.trackpulse.app.ui.rememberAppDarkTheme()
-    val fitted = remember { mutableStateOf(false) }
+    // Rebuild overlays when the track changes: AndroidView factories run once,
+    // so without this key a track that loads after first composition would
+    // never get its polyline/markers (empty blue map).
+    androidx.compose.runtime.key(
+        points.size,
+        points.firstOrNull()?.timestamp_ms,
+        points.lastOrNull()?.timestamp_ms
+    ) {
+        val fitted = remember { mutableStateOf(false) }
+        var mapRef by remember { mutableStateOf<org.osmdroid.views.MapView?>(null) }
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
             com.trackpulse.app.ui.maps.createOsmMap(ctx).also { mv ->
@@ -360,12 +368,14 @@ private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
                         mv.overlays.add(m)
                     }
                 }
+                fitted.value = false
+                mapRef = mv
                 mv.invalidate()
             }
         },
         update = { mv ->
             com.trackpulse.app.ui.maps.setOsmDark(mv, dark)
-            // Deferred bounds fit: only once, after layout, guarding the ANR.
+            // Deferred bounds fit: once per track, after layout (guards the ANR).
             if (!fitted.value && points.size > 1 && mv.width > 0 && mv.height > 0) {
                 fitted.value = true
                 com.trackpulse.app.ui.maps.fitBoundsSafe(
@@ -378,6 +388,10 @@ private fun OsmTracksMap(points: List<com.trackpulse.app.data.Position>) {
         modifier = Modifier.fillMaxWidth().height(340.dp)
     )
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { }
+        onDispose {
+            try { mapRef?.onDetach() } catch (_: Exception) {}
+            mapRef = null
+        }
+    }
     }
 }
