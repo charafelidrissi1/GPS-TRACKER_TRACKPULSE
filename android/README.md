@@ -52,9 +52,9 @@ With a Google Maps key baked in (optional — also configurable server-side):
 ## Run
 
 1. Install the APK on a device/emulator.
-2. Open the app, set **Server URL** (default `http://10.0.2.2:8080`, which is
-   `localhost` from an emulator; use your LAN IP on a real phone, e.g.
-   `http://192.168.1.10:8080`).
+2. Open the app and sign in (default server `https://trackpulse.giggty.com`;
+   change it on Login/Setup/Settings if you self-host — `http://10.0.2.2:8080`
+   is `localhost` from an emulator, or use a LAN IP on a real phone).
 3. First run opens **Setup** (same as `/setup` on web): create the admin.
    Afterwards use **Login** (same users/roles as web; viewers only see
    assigned devices everywhere, enforced server-side).

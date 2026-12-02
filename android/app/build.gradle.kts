@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        // v0.7.0 status filters + tile studio + navigate + charts + alarm.
-        versionName = "0.7.0"
+        versionCode = 15
+        // v0.8.0 status filters + tile studio + navigate + charts + alarm.
+        versionName = "0.8.0"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).
@@ -25,11 +25,33 @@ android {
                 ?: ""
         manifestPlaceholders["MAPS_API_KEY"] = mapsKey
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsKey\"")
-        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://track.giggty.com\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://trackpulse.giggty.com\"")
         // The app is EN/FR/AR (see Lang.kt); drop other library translations.
         resourceConfigurations.addAll(listOf("en", "fr", "ar"))
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    // Persistent release keystore (~/.android/trackpulse-signing.properties).
+    // Falls back to debug signing when the properties file is absent (CI).
+    val signingPropsFile = File(System.getProperty("user.home"), ".android/trackpulse-signing.properties")
+    val hasReleaseKey = signingPropsFile.isFile
+    if (hasReleaseKey) {
+        val signingProps = mutableMapOf<String, String>()
+        signingPropsFile.readLines().forEach { line ->
+            val t = line.trim()
+            if (t.isNotEmpty() && !t.startsWith("#") && t.contains("=")) {
+                signingProps[t.substringBefore("=").trim()] = t.substringAfter("=").trim()
+            }
+        }
+        signingConfigs {
+            create("release") {
+                storeFile = file(signingProps.getValue("storeFile"))
+                storePassword = signingProps.getValue("storePassword")
+                keyAlias = signingProps.getValue("keyAlias")
+                keyPassword = signingProps.getValue("keyPassword")
+            }
         }
     }
 
@@ -42,6 +64,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             applicationIdSuffix = ".debug"

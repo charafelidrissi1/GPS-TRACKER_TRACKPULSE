@@ -4,22 +4,37 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Signal pulse rings -->
+    <!-- Radar rings (emerald, centered in the adaptive-icon safe zone) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#34D399"
+        android:strokeWidth="5"
+        android:pathData="M54,54 m-32,0 a32,32 0 1,0 64,0 a32,32 0 1,0 -64,0" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#4ADE80"
         android:strokeWidth="4"
-        android:pathData="M54,78 m-30,0 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0" />
+        android:pathData="M54,54 m-22,0 a22,22 0 1,0 44,0 a22,22 0 1,0 -44,0" />
+    <!-- Radar sweep -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#4ADE80"
-        android:strokeWidth="4"
-        android:pathData="M54,78 m-20,0 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0" />
-    <!-- Map pin -->
+        android:strokeColor="#A7F3D0"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:pathData="M54,54 L70,38" />
+    <!-- Location pin (emerald) -->
     <path
-        android:fillColor="#0E9F6E"
-        android:pathData="M54,26 c-9,0 -16,7 -16,16 0,12 16,30 16,30 0,0 16,-18 16,-30 0,-9 -7,-16 -16,-16z" />
+        android:fillColor="#10B981"
+        android:pathData="M54,34 c-9,0 -16,7 -16,16 0,11 16,26 16,26 0,0 16,-15 16,-26 0,-9 -7,-16 -16,-16z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,38 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+        android:pathData="M54,44 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0" />
+    <!-- Pulse wave -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4ADE80"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M26,80 L36,80 L41,71 L48,87 L55,76 L59,80 L82,80" />
 </vector>

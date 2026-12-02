@@ -161,6 +161,7 @@ fun SettingsScreen(
     val appLang by session.store.appLang.collectAsState(initial = "system")
     val alertsEnabled by session.store.alertsEnabled.collectAsState(initial = true)
     val criticalAlarm by session.store.criticalAlarm.collectAsState(initial = true)
+    val backgroundAlerts by session.store.backgroundAlertsEnabled.collectAsState(initial = false)
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
 
@@ -238,6 +239,30 @@ fun SettingsScreen(
                             Text(if (criticalAlarm) "Critical Alarm Tone: On" else "Critical Alarm Tone: Off")
                             Text(
                                 "Siren-grade alarm sound for tow / vibration.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.Switch(
+                            checked = backgroundAlerts,
+                            onCheckedChange = { on ->
+                                scope.launch {
+                                    session.store.setBackgroundAlertsEnabled(on)
+                                    val ctx = session.store.context()
+                                    if (on) {
+                                        com.trackpulse.app.data.TrackPulseMonitorService.start(ctx)
+                                    } else {
+                                        com.trackpulse.app.data.TrackPulseMonitorService.stop(ctx)
+                                    }
+                                }
+                            }
+                        )
+                        Column {
+                            Text(if (backgroundAlerts) "Background Alert Monitoring: On" else "Background Alert Monitoring: Off")
+                            Text(
+                                "Keeps a lightweight status notification active so tow, ignition and geofence alerts fire even when the app is closed or the screen is off.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -266,10 +266,16 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     LaunchedEffect(serverUrl) { vm.attach(serverUrl, session.store) }
 
     // Lifecycle awareness: pause WS in background, instant live sync on resume.
+    // While the monitor service is active it holds its own socket, so the
+    // activity socket stays open to avoid a reconnect storm on resume.
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_STOP -> session.ws.onBackground()
+                Lifecycle.Event.ON_STOP -> {
+                    if (!com.trackpulse.app.data.TrackPulseMonitorService.isActive) {
+                        session.ws.onBackground()
+                    }
+                }
                 Lifecycle.Event.ON_RESUME -> {
                     val cur = serverUrl.ifBlank { com.trackpulse.app.BuildConfig.DEFAULT_SERVER_URL }
                     session.ws.onForeground(cur, session.store.peekToken())
@@ -978,6 +984,24 @@ private fun VehicleBarCard(
                 AssistChip(onClick = { cmdNotice = "Open Replay tab for ${device.displayName} — Today" }, label = { Text("Replay") })
                 AssistChip(onClick = { cmdNotice = "Open Trips tab for ${device.displayName}" }, label = { Text("Trips") })
                 AssistChip(onClick = { showCommands = true }, label = { Text("Commands") })
+                AssistChip(
+                    onClick = {
+                        val p = device.latest
+                        if (p != null) {
+                            val text = "${device.displayName} • ${vehicleStateLabel(state)} • " +
+                                "${p.speed} km/h • ${formatDateTime(p.timestamp_ms)}\n" +
+                                "https://maps.google.com/?q=${p.latitude},${p.longitude}"
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(send, "Share location"))
+                            }
+                        }
+                    },
+                    label = { Text("Share") }
+                )
             }
             if (cmdNotice != null) {
                 Text(cmdNotice!!, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)

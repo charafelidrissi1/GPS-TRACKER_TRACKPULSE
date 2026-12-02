@@ -26,6 +26,7 @@ class SessionStore(private val appContext: Context) {
     private val lastAlertTsKey = longPreferencesKey("last_alert_ts")
     private val tilesConfigKey = stringPreferencesKey("tiles_config")
     private val criticalAlarmKey = booleanPreferencesKey("critical_alarm")
+    private val backgroundAlertsKey = booleanPreferencesKey("background_alerts")
 
     /** In-memory mirror so OkHttp interceptors can read the token synchronously. */
     @Volatile var token: String? = null
@@ -117,6 +118,17 @@ class SessionStore(private val appContext: Context) {
     suspend fun setCriticalAlarm(v: Boolean) {
         appContext.dataStore.edit { it[criticalAlarmKey] = v }
     }
+
+    /** Background alert monitoring via foreground service (default OFF). */
+    val backgroundAlertsEnabled: Flow<Boolean> =
+        appContext.dataStore.data.map { prefs -> prefs[backgroundAlertsKey] ?: false }
+
+    suspend fun setBackgroundAlertsEnabled(v: Boolean) {
+        appContext.dataStore.edit { it[backgroundAlertsKey] = v }
+    }
+
+    /** Application context for starting services from UI code. */
+    fun context(): android.content.Context = appContext
 
     suspend fun setToken(value: String?) {
         token = value

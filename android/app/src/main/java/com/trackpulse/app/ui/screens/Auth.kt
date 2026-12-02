@@ -84,7 +84,7 @@ private fun ServerUrlField() {
         value = if (dirty) editing else url,
         onValueChange = { editing = it; dirty = true; status = null; statusOk = null },
         label = { Text("Server URL") },
-        placeholder = { Text("https://track.giggty.com") },
+        placeholder = { Text("https://trackpulse.giggty.com") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         modifier = Modifier.fillMaxWidth()

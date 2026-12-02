@@ -1,14 +1,17 @@
 package com.trackpulse.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -43,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -68,6 +72,7 @@ import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.formatDateTime
+import com.trackpulse.app.ui.formatDuration
 import com.trackpulse.app.ui.navArrowIconSized
 import com.trackpulse.app.ui.speedBucketColor
 import com.trackpulse.app.ui.speedColorCompose
@@ -84,6 +89,58 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 private val SPEEDS = listOf(1f, 2f, 5f, 10f)
+
+/** HUD splits for the replay header: distance, running/idle/stop time, speeds, fuel. */
+data class ReplaySplits(
+    val distanceKm: Double,
+    val runningSecs: Long,
+    val idleSecs: Long,
+    val stopSecs: Long,
+    val maxSpeed: Int,
+    val avgSpeed: Double,
+    val fuelPer100: Double? = null,
+    val fuelPerHour: Double? = null
+)
+
+fun computeReplaySplits(points: List<Position>): ReplaySplits {
+    if (points.isEmpty()) return ReplaySplits(0.0, 0, 0, 0, 0, 0.0)
+    var run = 0L; var idle = 0L; var stop = 0L
+    var maxS = 0
+    var speedSum = 0L
+    var dist = 0.0
+    for (i in points.indices) {
+        val p = points[i]
+        if (p.speed > maxS) maxS = p.speed
+        speedSum += p.speed
+        if (i == 0) continue
+        val q = points[i - 1]
+        val dt = ((p.timestamp_ms - q.timestamp_ms) / 1000).coerceIn(0, 600)
+        dist += com.trackpulse.app.ui.haversineKm(q, p)
+        when {
+            p.speed > 5 -> run += dt
+            (p.ignition == 1L || (p.rpm ?: 0L) > 400) -> idle += dt
+            else -> stop += dt
+        }
+    }
+    val avg = if (points.isNotEmpty()) speedSum.toDouble() / points.size else 0.0
+    // Fuel from AVL level + odometer deltas when both ends are present.
+    var per100: Double? = null
+    var perHour: Double? = null
+    val odo0 = points.firstOrNull()?.odometer_m
+    val odo1 = points.lastOrNull()?.odometer_m
+    val f0 = points.firstOrNull()?.fuel_level
+    val f1 = points.lastOrNull()?.fuel_level
+    if (odo0 != null && odo1 != null && f0 != null && f1 != null) {
+        val odoKm = (odo1 - odo0) / 1000.0
+        val used = f0 - f1
+        if (odoKm > 0.5 && used >= 0) {
+            per100 = used / odoKm * 100.0
+            val hours = (run + idle + stop) / 3600.0
+            if (hours > 0.01) perHour = used / hours
+        }
+    }
+    return ReplaySplits(dist, run, idle, stop, maxS, avg, per100, perHour)
+}
 
 /** One same-color run (adjacent equal buckets merged, like web buildSegGroups). */
 data class SegGroup(
@@ -178,6 +235,12 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
     private val _stops = MutableStateFlow<List<com.trackpulse.app.data.Stop>>(emptyList())
     val stops: StateFlow<List<com.trackpulse.app.data.Stop>> = _stops.asStateFlow()
 
+    private val _trips = MutableStateFlow<List<com.trackpulse.app.data.Trip>>(emptyList())
+    val trips: StateFlow<List<com.trackpulse.app.data.Trip>> = _trips.asStateFlow()
+
+    private val _alerts = MutableStateFlow<List<com.trackpulse.app.data.Event>>(emptyList())
+    val alerts: StateFlow<List<com.trackpulse.app.data.Event>> = _alerts.asStateFlow()
+
     private val _index = MutableStateFlow(0)
     val index: StateFlow<Int> = _index.asStateFlow()
 
@@ -259,6 +322,15 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
             runCatching {
                 safeCall(provider, { it.stops(id, from, null, limit = 5000) }, serverUrl).getOrNull()
             }.getOrNull()?.let { _stops.value = it.stops }
+            // Trips + alerts for the Trips/Stops/Alerts sheet (same range).
+            runCatching {
+                safeCall(provider, { it.trips(id, from, null, limit = 5000) }, serverUrl).getOrNull()
+            }.getOrNull()?.let { _trips.value = it.trips }
+            runCatching {
+                safeCall(provider, { it.events(id, limit = 200) }, serverUrl).getOrNull()
+            }.getOrNull()?.let { ev ->
+                _alerts.value = ev.events.filter { e -> e.timestamp_ms >= from }
+            }
             _loading.value = false
         }
     }
@@ -303,6 +375,19 @@ class ReplayViewModel(val provider: ApiProvider) : ViewModel() {
         _index.value = ((fraction * (size - 1)).toInt()).coerceIn(0, size - 1)
     }
 
+    /** Seek to the point nearest to a timestamp (timeline tab taps). */
+    fun seekToTimestamp(ts: Long) {
+        val pts = _points.value
+        if (pts.isEmpty()) return
+        var best = 0
+        var bestD = Long.MAX_VALUE
+        for (i in pts.indices) {
+            val d = kotlin.math.abs(pts[i].timestamp_ms - ts)
+            if (d < bestD) { bestD = d; best = i }
+        }
+        _index.value = best
+    }
+
     override fun onCleared() {
         ticker?.cancel()
         super.onCleared()
@@ -336,7 +421,10 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     val error by vm.error.collectAsState()
     val fromDays by vm.fromDays.collectAsState()
     val stops by vm.stops.collectAsState()
+    val trips by vm.trips.collectAsState()
+    val alerts by vm.alerts.collectAsState()
     var heatMode by remember { mutableStateOf(false) }
+    var sheetTab by remember { mutableStateOf(0) }
     val camera = rememberCameraPositionState()
 
     LaunchedEffect(serverUrl) { vm.attach(serverUrl) }
@@ -564,6 +652,17 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
+                if (points.isNotEmpty()) {
+                    ReplayHudCard(splits = remember(points) { computeReplaySplits(points) })
+                    ReplayTimelineSheet(
+                        tab = sheetTab,
+                        onTab = { sheetTab = it },
+                        trips = trips,
+                        stops = stops,
+                        alerts = alerts,
+                        onSeekTo = { ts -> vm.seekToTimestamp(ts) }
+                    )
+                }
             }
         }
     }
@@ -591,6 +690,148 @@ private fun SpeedBracketLegend() {
             Text("0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("km/h brackets", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(">110", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ReplayHudCard(splits: ReplaySplits) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "%.2f km".format(splits.distanceKm),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "max ${splits.maxSpeed} • avg %.0f km/h".format(splits.avgSpeed),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HudSplit("Running", splits.runningSecs, Color(0xFF22C55E))
+                HudSplit("Idle", splits.idleSecs, Color(0xFFF59E0B))
+                HudSplit("Stopped", splits.stopSecs, Color(0xFF64748B))
+            }
+            Text(
+                splits.fuelPer100?.let { "⛽ %.1f L/100km".format(it) +
+                    (splits.fuelPerHour?.let { h -> " • %.1f L/h".format(h) } ?: "") }
+                    ?: "⛽ fuel —",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun HudSplit(label: String, secs: Long, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("●", color = color)
+        Spacer(Modifier.width(4.dp))
+        Text(
+            "$label ${formatDuration(secs)}",
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}
+
+@Composable
+private fun ReplayTimelineSheet(
+    tab: Int,
+    onTab: (Int) -> Unit,
+    trips: List<com.trackpulse.app.data.Trip>,
+    stops: List<com.trackpulse.app.data.Stop>,
+    alerts: List<com.trackpulse.app.data.Event>,
+    onSeekTo: (Long) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Trips", "Stops", "Alerts").forEachIndexed { i, label ->
+                    FilterChip(
+                        selected = tab == i,
+                        onClick = { onTab(i) },
+                        label = {
+                            val n = when (i) {
+                                0 -> trips.size
+                                1 -> stops.size
+                                else -> alerts.size
+                            }
+                            Text("$label ($n)")
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier.fillMaxWidth().height(170.dp)
+            ) {
+                when (tab) {
+                    0 -> items(trips.size) { i ->
+                        val t = trips[i]
+                        TimelineRow(
+                            dot = Color(0xFF22C55E),
+                            title = "${formatDateTime(t.start_ms)} → ${formatDateTime(t.end_ms)}",
+                            sub = "%.1f km • %s • max %d".format(
+                                t.distance_km, formatDuration(t.duration_secs), t.max_speed_kmh
+                            ),
+                            onClick = { onSeekTo(t.start_ms) }
+                        )
+                    }
+                    1 -> items(stops.size) { i ->
+                        val s = stops[i]
+                        TimelineRow(
+                            dot = Color(0xFF64748B),
+                            title = "P • ${formatDateTime(s.start_ms)} (${formatDuration(s.duration_secs)})",
+                            sub = "%.5f, %.5f".format(s.latitude, s.longitude),
+                            onClick = { onSeekTo(s.start_ms) }
+                        )
+                    }
+                    else -> items(alerts.size) { i ->
+                        val e = alerts[i]
+                        val c = when {
+                            e.eventType.contains("overspeed", true) -> Color(0xFFEF4444)
+                            e.eventType.contains("geofence", true) -> Color(0xFFAF52DE)
+                            e.eventType.contains("idle", true) -> Color(0xFFF59E0B)
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        TimelineRow(
+                            dot = c,
+                            title = e.message.ifBlank { e.eventType },
+                            sub = formatDateTime(e.timestamp_ms),
+                            onClick = { onSeekTo(e.timestamp_ms) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineRow(dot: Color, title: String, sub: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("●", color = dot)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
