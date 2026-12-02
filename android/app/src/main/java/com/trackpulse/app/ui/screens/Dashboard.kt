@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocation
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.FilterList
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Lock
@@ -219,6 +221,8 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
     }
     var mapLayer by remember { mutableStateOf(MapLayer.STANDARD) }
     var showCommandSheet by remember { mutableStateOf(false) }
+    // v1.0.0 two-mode Live view: fleet overview list vs full-bleed single-vehicle map.
+    var showMapView by remember { mutableStateOf(false) }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -381,6 +385,9 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
         onDispose { vm.detach() }
     }
 
+    // v1.0.0: FAB (map centering) only makes sense in full-bleed map mode.
+    val fabVisible = showMapView || selected != null
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -424,6 +431,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             )
         },
         floatingActionButton = {
+            if (fabVisible) {
             FloatingActionButton(onClick = {
                 val pos = selected?.latest
                     ?: devices.firstOrNull { it.online }?.latest
@@ -471,6 +479,7 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             }) {
                 Icon(Icons.Filled.MyLocation, contentDescription = "Center map")
             }
+            }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -483,21 +492,33 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
             if (error != null) {
                 ErrorBar(error!!, onRetry = { vm.refresh(session.store) }, onDismiss = { vm.clearError() })
             }
-            // Live connection banner (green Live vs amber Reconnecting).
-            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Start) {
-                LiveBanner(connected = wsConnected, reconnecting = wsReconnecting)
-                AssistChip(onClick = { vm.refresh(session.store) }, label = { Text("Refresh") })
+            // v1.0.0: Live banner + layer pills removed (status shown in top bar;
+            // layer/geofence toggles live in the floating map buttons).
+            val inMapMode = showMapView || selected != null
+            if (!inMapMode) {
+            // Top 4 status tiles: All / Running / Stop / Idle (tap filters list + map).
+            val statusFilterKey = when (statusFilter) {
+                VehicleState.MOVING -> "MOVING"
+                VehicleState.PARKED -> "PARKED"
+                VehicleState.IDLE -> "IDLE"
+                else -> null
             }
-            MapLayerPill(current = mapLayer, onPick = { mapLayer = it })
-
-            // Top 4 status cards: All / Running / Stop / Idle (tap filters list + map).
-            FleetStatusCards(
-                allCount = devices.size,
-                movingCount = statusCounts[VehicleState.MOVING] ?: 0,
-                stoppedCount = statusCounts[VehicleState.PARKED] ?: 0,
+            FleetStatusTileRow(
+                totalCount = devices.size,
+                runningCount = statusCounts[VehicleState.MOVING] ?: 0,
+                stopCount = statusCounts[VehicleState.PARKED] ?: 0,
                 idleCount = statusCounts[VehicleState.IDLE] ?: 0,
-                selected = statusFilter,
-                onSelect = { vm.toggleStatusFilter(it) }
+                selectedFilter = if (statusFilter == VehicleState.OFFLINE) "OFFLINE" else statusFilterKey,
+                onSelectFilter = { key ->
+                    vm.toggleStatusFilter(
+                        when (key) {
+                            "MOVING" -> VehicleState.MOVING
+                            "PARKED" -> VehicleState.PARKED
+                            "IDLE" -> VehicleState.IDLE
+                            else -> null
+                        }
+                    )
+                }
             )
             val offlineCount = statusCounts[VehicleState.OFFLINE] ?: 0
             if (offlineCount > 0) {
@@ -550,76 +571,9 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     }
                 }
             }
-            LazyRow(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = follow,
-                        onClick = { vm.toggleFollow() },
-                        label = { Text(if (follow) tr("live.following") else tr("live.follow")) }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = showHeat,
-                        onClick = { vm.toggleHeat() },
-                        label = { Text("Speed heatmap") }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = showGeofences,
-                        onClick = { vm.toggleGeofences() },
-                        label = { Text("Geofences") }
-                    )
-                }
-                item {
-                    AssistChip(
-                        onClick = {
-                            if (!locationGranted) {
-                                permLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
-                            } else {
-                                runCatching {
-                                    LocationServices.getFusedLocationProviderClient(context)
-                                        .lastLocation.addOnSuccessListener { loc ->
-                                            if (loc != null) {
-                                                if (useGoogleMap) {
-                                                    scope.launch {
-                                                        camera.animate(
-                                                            CameraUpdateFactory.newLatLngZoom(
-                                                                LatLng(loc.latitude, loc.longitude), 14f
-                                                            )
-                                                        )
-                                                    }
-                                                } else {
-                                                    osmViewRef?.controller?.animateTo(
-                                                        org.osmdroid.util.GeoPoint(loc.latitude, loc.longitude)
-                                                    )
-                                                    osmViewRef?.controller?.setZoom(14.0)
-                                                }
-                                            }
-                                        }
-                                }
-                            }
-                        },
-                        label = { Text("Me") },
-                        leadingIcon = { Icon(Icons.Filled.MyLocation, contentDescription = null) }
-                    )
-                }
-                item {
-                    AssistChip(
-                        onClick = { vm.refresh(session.store) },
-                        label = { Text(if (loading) tr("live.updating") else "${devices.size} ${tr("live.devices")}") }
-                    )
-                }
-            }
+            } // !inMapMode: fleet header (tiles + search)
+            // v1.0.0: Follow/heatmap/geofence chips removed — these toggles live
+            // in the floating circular map buttons (map mode).
 
             // Map (Google or free OpenStreetMap, per server setting)
             val useGoogle = useGoogleMap
@@ -718,15 +672,18 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                 }
                 mv.invalidate()
             }
+            // v1.0.0 two-mode Live view: fleet overview list vs full-bleed map.
+            // Fleet mode hides the map entirely; map mode is full-bleed with overlay sheet.
+            if (inMapMode) {
             Card(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(8.dp),
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
                 val mapSpeed = selected?.latest?.speed
                     ?: visibleDevices.firstOrNull { it.online }?.latest?.speed
                     ?: visibleDevices.firstNotNullOfOrNull { it.latest }?.speed
                     ?: 0
-                Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
+                Box(modifier = Modifier.fillMaxSize()) {
                     if (useGoogle) {
                     GoogleMap(
                         modifier = Modifier.fillMaxSize(),
@@ -848,11 +805,45 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                         }
                     }
                     // Right-side floating circular action buttons.
+                    // v1.0.0: Back + layer/geofence/heatmap toggles live here (chip rows removed).
                     Column(
                         modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(4.dp)
+                        ) {
+                            IconButton(onClick = { showMapView = false; vm.select(null) }) {
+                                Icon(Icons.Filled.ArrowBack, contentDescription = "Fleet list")
+                            }
+                        }
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (showGeofences) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surface
+                            ),
+                            elevation = CardDefaults.cardElevation(4.dp)
+                        ) {
+                            IconButton(onClick = { vm.toggleGeofences() }) {
+                                Icon(Icons.Filled.Place, contentDescription = "Geofences")
+                            }
+                        }
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (showHeat) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surface
+                            ),
+                            elevation = CardDefaults.cardElevation(4.dp)
+                        ) {
+                            IconButton(onClick = { vm.toggleHeat() }) {
+                                Icon(Icons.Filled.Whatshot, contentDescription = "Speed heatmap")
+                            }
+                        }
                         Card(
                             shape = CircleShape,
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -956,6 +947,31 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     }
                 }
             }
+            // Bottom sheet (map mode): vehicle detail + daily state chart.
+            selected?.let { d ->
+                VehicleBarCard(
+                    device = d,
+                    address = address,
+                    feed = feed.filter { it.imei == d.imei }.take(3),
+                    following = follow,
+                    onToggleFollow = { vm.toggleFollow() },
+                    onClose = { vm.select(null); showMapView = false }
+                )
+                val selState = vehicleStateOf(d)
+                val selPos = d.latest
+                val ago = if (selPos != null) timeAgo(selPos.timestamp_ms) else "—"
+                DailyStateBarChartCard(
+                    totalKm = selPos?.odometer_m?.let { "%.0f".format(it / 1000.0) } ?: "0",
+                    runningHours = if (selState == VehicleState.MOVING) 1f else 0.15f,
+                    runningLabel = if (selState == VehicleState.MOVING) ago else "00:00",
+                    stopHours = if (selState == VehicleState.PARKED) 1f else 0.15f,
+                    stopLabel = if (selState == VehicleState.PARKED) ago else "00:00",
+                    idleHours = if (selState == VehicleState.IDLE) 1f else 0.15f,
+                    idleLabel = if (selState == VehicleState.IDLE) ago else "00:00",
+                    inactiveHours = if (selPos == null) 1f else 0.15f,
+                    inactiveLabel = if (selPos == null) ago else "00:00"
+                )
+            }
             if (showCommandSheet && selected != null) {
                 DeviceCommandSheet(
                     device = selected!!,
@@ -963,30 +979,20 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     onSent = { _ -> showCommandSheet = false }
                 )
             }
-
+            } else {
+            // ---- Fleet overview mode: scrollable vehicle cards + Map View pill.
             if (loading && devices.isEmpty()) {
                 LoadingRow("Loading devices…")
             }
 
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                selected?.let { d ->
-                    item(key = "detail-${d.imei}") {
-                        VehicleBarCard(
-                            device = d,
-                            address = address,
-                            feed = feed.filter { it.imei == d.imei }.take(3),
-                            following = follow,
-                            onToggleFollow = { vm.toggleFollow() },
-                            onClose = { vm.select(null) }
-                        )
-                    }
-                }
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 items(visibleDevices, key = { it.imei }) { d ->
                     DeviceRow(
                         device = d,
-                        isSelected = selected?.imei == d.imei,
+                        isSelected = false,
                         onClick = {
                             vm.select(d)
+                            showMapView = true
                             val pos = d.latest
                             if (pos != null) {
                                 scope.launch {
@@ -1028,121 +1034,51 @@ fun DashboardScreen(vm: DashboardViewModel = viewModel(factory = DashboardVmFact
                     }
                 }
             }
+            // Floating "Map View" pill at the bottom of fleet mode.
+            Button(
+                onClick = { showMapView = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Filled.Map, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Map View")
+            }
+            } // else: fleet overview mode
         }
     }
 }
 
 @Composable
 private fun DeviceRow(device: Device, isSelected: Boolean, onClick: () -> Unit) {
+    // v1.0.0: exact reference card (56.dp speed ring + 6-icon telemetry row).
     val state = vehicleStateOf(device)
-    val stateColor = speedGaugeColor(state)
     val pos = device.latest
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = if (isSelected) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-        } else {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        },
-        elevation = CardDefaults.cardElevation(if (isSelected) 4.dp else 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SpeedGauge(
-                    speedKmh = pos?.speed ?: 0,
-                    state = state,
-                    modifier = Modifier.size(54.dp)
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            device.displayName,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                                .background(stateColor),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                fleetCardStatusLabel(state),
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (pos != null) {
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFFE3F2FD)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    timeAgo(pos.timestamp_ms),
-                                    color = Color(0xFF1D63DC),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                            Text(
-                                device.imei,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        } else {
-                            Text(
-                                device.imei,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    val locationText = if (pos != null) {
-                        "%.5f, %.5f".format(pos.latitude, pos.longitude)
-                    } else {
-                        "No positions yet"
-                    }
-                    Text(
-                        locationText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (pos != null) {
-                        Text(
-                            "${pos.speed} km/h • ${fixClock(pos.timestamp_ms)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-            if (pos != null) {
-                VehicleMiniBadges(pos = pos)
-            }
-        }
+    val (label, color) = when (state) {
+        VehicleState.MOVING -> "Running" to FleetGreen
+        VehicleState.PARKED -> "Stop" to FleetRed
+        VehicleState.IDLE -> "Idle" to FleetAmber
+        VehicleState.OFFLINE -> "Offline" to FleetSlate
     }
+    val addr = if (pos != null) {
+        "%.5f, %.5f • %s".format(pos.latitude, pos.longitude, device.imei)
+    } else {
+        "${device.imei} • No positions yet"
+    }
+    ReferenceVehicleCard(
+        name = device.displayName,
+        speedKmh = pos?.speed ?: 0,
+        statusLabel = label,
+        statusColor = color,
+        durationText = if (pos != null) timeAgo(pos.timestamp_ms) else "—",
+        addressText = addr,
+        gpsOk = (pos?.satellites ?: 0) > 0,
+        ignitionOn = pos?.ignition == 1L || (pos?.rpm ?: 0L) > 400L,
+        immobilized = pos?.handbrake == 1L || pos?.footbrake == 1L,
+        acOrCoolantOk = pos?.coolant_c != null,
+        batteryText = pos?.vehicle_battery_mv?.let { "%.1fV".format(it / 1000.0) } ?: "–",
+        obdWarning = (pos?.rpm ?: 0L) > 4000L,
+        onClick = onClick
+    )
 }
 
 /**

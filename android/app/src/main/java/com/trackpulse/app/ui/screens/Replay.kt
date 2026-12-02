@@ -2,6 +2,8 @@ package com.trackpulse.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,6 +82,7 @@ import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.formatDateTime
 import com.trackpulse.app.ui.formatDuration
+import com.trackpulse.app.ui.formatTime
 import com.trackpulse.app.ui.navArrowIconSized
 import com.trackpulse.app.ui.speedBucketColor
 import com.trackpulse.app.ui.speedColorCompose
@@ -587,7 +590,10 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(
+            Modifier.fillMaxSize().padding(padding)
+                .verticalScroll(rememberScrollState())
+        ) {
             if (error != null) {
                 ErrorBar(error!!, onRetry = { vm.load() }, onDismiss = { vm.clearError() })
             }
@@ -640,7 +646,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                     else EmptyState(tr("rpl.no_track"), tr("rpl.no_track_hint"))
                 } else if (useGoogleMap) {
                     GoogleMap(
-                        modifier = Modifier.fillMaxWidth().height(320.dp),
+                        modifier = Modifier.fillMaxWidth().height(240.dp),
                         cameraPositionState = camera,
                         properties = MapProperties(),
                         // Zoom +/- bottom-right (web parity).
@@ -1117,117 +1123,41 @@ private fun ReplayActivityTimeline(
             if (filtered.isEmpty()) {
                 EmptyState("No activity", "No segments match this filter.")
             } else {
-                androidx.compose.foundation.lazy.LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                // v1.0.0: exact reference trip/stop cards, rendered inline so they
+                // sit directly below the map + filter tabs (no nested scroller).
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    items(filtered.size) { idx ->
-                        when (val seg = filtered[idx]) {
+                    filtered.take(80).forEach { seg ->
+                        when (seg) {
                             is TimelineSeg.Running -> {
                                 val inRange = alerts.count { it.timestamp_ms in seg.startMs..seg.endMs }
-                                RunningTimelineCard(seg = seg, alertsInRange = inRange, onSeekTo = onSeekTo)
+                                val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
+                                ReferenceTimelineTripCard(
+                                    timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
+                                    durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                                    startAddress = "%.5f, %.5f".format(seg.startLat, seg.startLon),
+                                    endAddress = "%.5f, %.5f".format(seg.endLat, seg.endLon),
+                                    avgSpeed = seg.avgKmh.toInt(),
+                                    maxSpeed = seg.maxKmh,
+                                    alertCount = inRange,
+                                    onJumpMap = { onSeekTo(seg.startMs) }
+                                )
                             }
-                            is TimelineSeg.Stationary -> StationaryTimelineCard(seg = seg, onSeekTo = onSeekTo)
+                            is TimelineSeg.Stationary -> {
+                                val secs = ((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000)
+                                ReferenceTimelineStopCard(
+                                    timeRange = "${formatTime(seg.startMs)} - ${formatTime(seg.endMs)}",
+                                    durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                                    address = "%.5f, %.5f".format(seg.lat, seg.lon),
+                                    onJumpMap = { onSeekTo(seg.startMs) }
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun RunningTimelineCard(
-    seg: TimelineSeg.Running,
-    alertsInRange: Int,
-    onSeekTo: (Long) -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { onSeekTo(seg.startMs) },
-        elevation = CardDefaults.cardElevation(1.dp)
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.LocalShipping, contentDescription = null, tint = Color(0xFF22C55E))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "${formatDateTime(seg.startMs)} → ${formatDateTime(seg.endMs)}",
-                        fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        formatDuration((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFB45309)
-                    )
-                }
-                IconButton(onClick = { onSeekTo(seg.startMs) }) {
-                    Icon(Icons.Filled.PlayCircle, contentDescription = "Jump to segment", tint = Color(0xFF2563EB))
-                }
-            }
-            // Start → End vertical dot-connector.
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "● Start %.5f, %.5f".format(seg.startLat, seg.startLon),
-                    style = MaterialTheme.typography.labelMedium
-                )
-                Text(
-                    "│",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-                Text(
-                    "● End %.5f, %.5f".format(seg.endLat, seg.endLon),
-                    style = MaterialTheme.typography.labelMedium
-                )
-            }
-            Text(
-                "Avg %.0f km/h • Max %d km/h • %d alert(s) • %d pts".format(seg.avgKmh, seg.maxKmh, alertsInRange, seg.count),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun StationaryTimelineCard(seg: TimelineSeg.Stationary, onSeekTo: (Long) -> Unit) {
-    val idle = seg.idle
-    val tint = if (idle) Color(0xFFF59E0B) else Color(0xFFEF4444)
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { onSeekTo(seg.startMs) },
-        elevation = CardDefaults.cardElevation(1.dp)
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.PanTool,
-                    contentDescription = null,
-                    tint = tint
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "${if (idle) "Idle" else "Stop"} ${formatDateTime(seg.startMs)} → ${formatDateTime(seg.endMs)}",
-                        fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        formatDuration((seg.endMs - seg.startMs).coerceAtLeast(0L) / 1000),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tint
-                    )
-                }
-                IconButton(onClick = { onSeekTo(seg.startMs) }) {
-                    Icon(Icons.Filled.Place, contentDescription = "Jump to stop", tint = Color(0xFF2563EB))
-                }
-            }
-            Text(
-                "● %.5f, %.5f • %d pts".format(seg.lat, seg.lon, seg.count),
-                style = MaterialTheme.typography.labelMedium
-            )
         }
     }
 }
@@ -1406,7 +1336,7 @@ private fun OsmReplayMap(
             if (follow) mv.controller.animateTo(gp)
             mv.invalidate()
         },
-        modifier = Modifier.fillMaxWidth().height(320.dp)
+        modifier = Modifier.fillMaxWidth().height(240.dp)
     )
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {

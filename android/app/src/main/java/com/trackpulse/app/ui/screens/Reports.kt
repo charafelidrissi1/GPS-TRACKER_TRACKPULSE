@@ -82,6 +82,7 @@ import com.trackpulse.app.ui.fmtVoltPos
 import com.trackpulse.app.ui.formatDateTime
 import com.trackpulse.app.ui.formatDuration
 import com.trackpulse.app.ui.formatKm
+import com.trackpulse.app.ui.formatTime
 import com.trackpulse.app.ui.shareCsv
 import com.trackpulse.app.ui.tr
 import kotlinx.coroutines.launch
@@ -150,7 +151,8 @@ fun ReportsScreen(
             if (error != null) {
                 ErrorBar(error!!, onRetry = { vm.reload() }, onDismiss = { vm.clearError() })
             }
-            // Device + range pickers
+            // Device + range pickers (hidden on Travel: it has its own single clean row).
+            if (tab != ReportTab.TRAVEL) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -184,6 +186,7 @@ fun ReportsScreen(
                     label = { Text("7d") }
                 )
             }
+            }
             // Tabs (CAN included, web parity)
             androidx.compose.foundation.lazy.LazyRow(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -207,7 +210,8 @@ fun ReportsScreen(
                     toDays = toDays,
                     onToday = { vm.useToday() },
                     onYesterday = { vm.useYesterday() },
-                    onWeek = { vm.useThisWeek() }
+                    onWeek = { vm.useThisWeek() },
+                    onOpenExpenses = onOpenExpenses
                 )
                 ReportTab.SUMMARY -> SummaryPane(vm.summary.collectAsState().value)
                 ReportTab.TRIPS -> TripsPane(vm.trips.collectAsState().value)
@@ -353,28 +357,19 @@ private fun TripsPane(trips: List<Trip>) {
             }
         }
         items(trips) { t ->
-            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(
-                        "${formatDateTime(t.start_ms)} → ${formatDateTime(t.end_ms)}",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text("${formatKm(t.distance_km)} • ${formatDuration(t.duration_secs)} • avg %.1f km/h • max %d km/h".format(t.avg_speed_kmh, t.max_speed_kmh))
-                    // Geofence-resolved From → To (web parity: place names).
-                    val from = t.start_place?.takeIf { it.isNotBlank() } ?: "%.4f,%.4f".format(t.start_lat, t.start_lon)
-                    val to = t.end_place?.takeIf { it.isNotBlank() } ?: "%.4f,%.4f".format(t.end_lat, t.end_lon)
-                    Text("$from → $to • ${t.points} pts", style = MaterialTheme.typography.labelSmall)
-                    // MAF fuel + engine columns (None without CAN).
-                    val canBits = buildList {
-                        t.est_fuel_l?.let { add("⛽ %.2f L".format(it)) }
-                        t.avg_rpm?.let { add("%.0f rpm".format(it)) }
-                        t.max_coolant_c?.let { add("$it °C") }
-                    }
-                    if (canBits.isNotEmpty()) {
-                        Text(canBits.joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
+            val secs = t.duration_secs
+            ReferenceTimelineTripCard(
+                timeRange = "${formatTime(t.start_ms)} - ${formatTime(t.end_ms)}",
+                durationText = "%02d:%02d hrs".format(secs / 3600, (secs % 3600) / 60),
+                startAddress = t.start_place?.takeIf { it.isNotBlank() }
+                    ?: "%.5f, %.5f".format(t.start_lat, t.start_lon),
+                endAddress = t.end_place?.takeIf { it.isNotBlank() }
+                    ?: "%.5f, %.5f".format(t.end_lat, t.end_lon),
+                avgSpeed = t.avg_speed_kmh.toInt(),
+                maxSpeed = t.max_speed_kmh,
+                alertCount = 0,
+                onJumpMap = {}
+            )
         }
     }
 }
@@ -615,6 +610,7 @@ private fun GpsPane(positions: List<Position>, onExport: () -> Unit) {
 // --- Travel Summary (fleet-wide per-vehicle cards) ---------------------------
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun TravelPane(
     fleet: List<FleetRow>,
     details: Map<String, FleetSummary>,
@@ -623,33 +619,65 @@ private fun TravelPane(
     toDays: String,
     onToday: () -> Unit,
     onYesterday: () -> Unit,
-    onWeek: () -> Unit
+    onWeek: () -> Unit,
+    onOpenExpenses: (String) -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
+    var rangeMenu by remember { mutableStateOf(false) }
+    var expandedImei by remember { mutableStateOf<String?>(null) }
+    // Label reflects the active VM range (useToday=1/0, useYesterday=2/1, useThisWeek=7/0).
+    val rangeLabel = when {
+        fromDays == "1" && toDays == "0" -> "Today"
+        fromDays == "2" && toDays == "1" -> "Yesterday"
+        else -> "This Week"
+    }
     val rangeSecs = remember(fromDays, toDays) {
         val f = fromDays.toLongOrNull()
         val t = toDays.toLongOrNull()
         if (f != null && t != null && f >= t) (f - t + 1) * 86400L else 7 * 86400L
     }
     Column(Modifier.fillMaxSize()) {
-        // Date selector bar: quick chips + search.
+        // Single clean top row: range dropdown + search.
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(selected = false, onClick = onToday, label = { Text("Today") })
-            FilterChip(selected = false, onClick = onYesterday, label = { Text("Yesterday") })
-            FilterChip(selected = false, onClick = onWeek, label = { Text("This Week") })
+            ExposedDropdownMenuBox(
+                expanded = rangeMenu,
+                onExpandedChange = { rangeMenu = !rangeMenu },
+                modifier = Modifier.weight(0.9f)
+            ) {
+                OutlinedTextField(
+                    value = rangeLabel, onValueChange = {}, readOnly = true,
+                    label = { Text("Range") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(rangeMenu) },
+                    modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                )
+                ExposedDropdownMenu(expanded = rangeMenu, onDismissRequest = { rangeMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Today") },
+                        onClick = { onToday(); rangeMenu = false }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Yesterday") },
+                        onClick = { onYesterday(); rangeMenu = false }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("This Week") },
+                        onClick = { onWeek(); rangeMenu = false }
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Search") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.weight(1.1f)
+            )
         }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text("Search vehicles") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-        )
         if (loading && fleet.isEmpty()) {
             LoadingRow("Loading travel summary…")
             return
@@ -664,153 +692,62 @@ private fun TravelPane(
         }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(filtered, key = { it.imei }) { row ->
-                TravelVehicleCard(
-                    row = row,
-                    summary = details[row.imei],
-                    rangeSecs = rangeSecs
+                val summary = details[row.imei]
+                val name = row.name?.takeIf { it.isNotBlank() } ?: row.imei
+                val distanceKm = summary?.distance_km ?: row.distance_km
+                val running = summary?.driving_secs ?: row.driving_secs
+                val idle = summary?.idle_secs ?: 0L
+                val stoppedTotal = summary?.stopped_secs ?: 0L
+                val stop = (stoppedTotal - idle).coerceAtLeast(0L)
+                val inactive = (rangeSecs - running - stop - idle).coerceAtLeast(0L)
+                val total4 = (running + stop + idle + inactive).coerceAtLeast(1L).toFloat()
+                ReferenceTravelSummaryCard(
+                    vehicleName = name,
+                    totalKm = "%.2f".format(distanceKm),
+                    runningText = formatDuration(running),
+                    runningFrac = running.toFloat() / total4,
+                    stopText = formatDuration(stop),
+                    stopFrac = stop.toFloat() / total4,
+                    idleText = formatDuration(idle),
+                    idleFrac = idle.toFloat() / total4,
+                    inactiveText = formatDuration(inactive),
+                    inactiveFrac = inactive.toFloat() / total4,
+                    avgSpeed = (summary?.avg_moving_speed_kmh ?: 0.0).toInt(),
+                    maxSpeed = summary?.max_speed_kmh ?: row.max_speed_kmh,
+                    onClick = {
+                        expandedImei = if (expandedImei == row.imei) null else row.imei
+                    }
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TravelVehicleCard(row: FleetRow, summary: FleetSummary?, rangeSecs: Long) {
-    var expanded by remember { mutableStateOf(true) }
-    val name = row.name?.takeIf { it.isNotBlank() } ?: row.imei
-    val distanceKm = summary?.distance_km ?: row.distance_km
-    val running = summary?.driving_secs ?: row.driving_secs
-    val idle = summary?.idle_secs ?: 0L
-    val stoppedTotal = summary?.stopped_secs ?: 0L
-    // stopped_secs includes idle server-side; split stop vs idle for display.
-    val stop = (stoppedTotal - idle).coerceAtLeast(0L)
-    val inactive = (rangeSecs - running - stop - idle).coerceAtLeast(0L)
-    val total4 = (running + stop + idle + inactive).coerceAtLeast(1L)
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        elevation = CardDefaults.cardElevation(1.dp)
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Soft blue header pill.
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .background(Color(0xFFDBEAFE), shape = RoundedCornerShape(8.dp))
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = Color(0xFF1D4ED8))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    name,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E3A8A),
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    "${"%.2f".format(distanceKm)} km >",
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1D4ED8)
-                )
-                Icon(
-                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = null,
-                    tint = Color(0xFF1D4ED8)
-                )
-            }
-            Text(row.imei, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            // 4-column segmented progress bars.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TravelSplit(
-                    label = "Running",
-                    secs = running,
-                    frac = running.toFloat() / total4,
-                    color = Color(0xFF22C55E),
-                    modifier = Modifier.weight(1f)
-                )
-                TravelSplit(
-                    label = "Stop",
-                    secs = stop,
-                    frac = stop.toFloat() / total4,
-                    color = Color(0xFFEF4444),
-                    modifier = Modifier.weight(1f)
-                )
-                TravelSplit(
-                    label = "Idle",
-                    secs = idle,
-                    frac = idle.toFloat() / total4,
-                    color = Color(0xFFF59E0B),
-                    modifier = Modifier.weight(1f)
-                )
-                TravelSplit(
-                    label = "Inactive",
-                    secs = inactive,
-                    frac = inactive.toFloat() / total4,
-                    color = Color(0xFF64748B),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            // Speed row.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "Avg. ${"%.0f".format(summary?.avg_moving_speed_kmh ?: 0.0)} km/h",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.TrendingUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "Max. ${summary?.max_speed_kmh ?: row.max_speed_kmh} km/h",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                if (expandedImei == row.imei) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        elevation = CardDefaults.cardElevation(1.dp)
+                    ) {
+                        Column(
+                            Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                row.imei,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (summary != null) {
+                                Text(
+                                    "Trips ${summary.trips_count} • Stops ${summary.stops_count} • Driving ${formatDuration(summary.driving_secs)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            AssistChip(
+                                onClick = { onOpenExpenses(row.imei) },
+                                label = { Text("Expenses") }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                 }
             }
-            if (expanded && summary != null) {
-                Text(
-                    "Trips ${summary.trips_count} • Stops ${summary.stops_count} • Driving ${formatDuration(summary.driving_secs)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
-    }
-}
-
-@Composable
-private fun TravelSplit(
-    label: String,
-    secs: Long,
-    frac: Float,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        LinearProgressIndicator(
-            progress = { frac.coerceIn(0f, 1f) },
-            color = color,
-            trackColor = color.copy(alpha = 0.2f),
-            modifier = Modifier.fillMaxWidth().height(6.dp)
-        )
-        Text(
-            formatDuration(secs),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium
-        )
     }
 }
