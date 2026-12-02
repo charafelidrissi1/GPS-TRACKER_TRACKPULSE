@@ -1,7 +1,6 @@
 package com.trackpulse.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,11 +40,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -85,14 +82,11 @@ import com.trackpulse.app.ui.EmptyState
 import com.trackpulse.app.ui.ErrorBar
 import com.trackpulse.app.ui.LoadingRow
 import com.trackpulse.app.ui.formatDateTime
-import com.trackpulse.app.ui.formatDuration
-import com.trackpulse.app.ui.formatTime
 import com.trackpulse.app.ui.navArrowIconSized
 import com.trackpulse.app.ui.speedBucketColor
 import com.trackpulse.app.ui.speedColorCompose
 import com.trackpulse.app.ui.trackDistanceKm
 import com.trackpulse.app.ui.tr
-import com.trackpulse.app.ui.turboRgb
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -591,24 +585,14 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(tr("rpl.title"), fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(onClick = { vm.load() }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Reload")
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        val scope = rememberCoroutineScope()
-        var topCollapsed by remember { mutableStateOf(false) }
-        var sheetCollapsed by remember { mutableStateOf(false) }
-        var chartVisible by remember { mutableStateOf(false) }
-        var fitSignal by remember { mutableStateOf(0) }
-        Box(Modifier.fillMaxSize().padding(padding)) {
+    val scope = rememberCoroutineScope()
+    // v1.1.1: top filter card defaults to a compact collapsed pill so the map dominates.
+    var topExpanded by remember { mutableStateOf(false) }
+    var sheetCollapsed by remember { mutableStateOf(false) }
+    var chartVisible by remember { mutableStateOf(false) }
+    var fitSignal by remember { mutableStateOf(0) }
+    // No solid header bar — the map extends edge-to-edge under the status bar.
+    Box(Modifier.fillMaxSize()) {
             // 1. Full-screen map layer (bottom-most, edge-to-edge to the bottom bar).
             if (points.isEmpty()) {
                 Column(
@@ -692,40 +676,56 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
             }
             if (error != null) {
                 Box(
-                    Modifier.align(Alignment.TopCenter).padding(top = 176.dp)
+                    Modifier.align(Alignment.TopCenter).padding(top = 76.dp)
                         .padding(horizontal = 12.dp)
                 ) {
                     ErrorBar(error!!, onRetry = { vm.load() }, onDismiss = { vm.clearError() })
                 }
             }
-            // 2. Floating top bar (device + MMM dd pills + play + collapse).
+            // Floating circular refresh (top-right, below the pill).
             Surface(
-                modifier = Modifier.align(Alignment.TopCenter).padding(12.dp).fillMaxWidth(),
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 12.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                shadowElevation = 4.dp
+            ) {
+                IconButton(onClick = { vm.load() }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Reload")
+                }
+            }
+            // 2. Collapsible floating top pill (collapsed by default for max map).
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 shadowElevation = 4.dp
             ) {
-                if (topCollapsed) {
+                if (!topExpanded) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            devices.find { it.imei == imei }?.displayName ?: tr("rpl.device"),
+                            (devices.find { it.imei == imei }?.displayName ?: tr("rpl.device")) +
+                                " • " + (points.firstOrNull()?.let { formatReplayPill(it.timestamp_ms) } ?: "—") +
+                                " – " + (points.lastOrNull()?.let { formatReplayPill(it.timestamp_ms) } ?: "—"),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = { if (playing) vm.pause() else vm.play() }, modifier = Modifier.size(32.dp)) {
+                        IconButton(
+                            onClick = { if (playing) vm.pause() else vm.play() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
                             Icon(
                                 if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (playing) "Pause" else "Play",
                                 tint = FleetBlue
                             )
                         }
-                        IconButton(onClick = { topCollapsed = false }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { topExpanded = true }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Filled.ExpandMore, contentDescription = "Expand")
                         }
                     }
@@ -753,7 +753,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                                     devices.forEach { d ->
                                         DropdownMenuItem(
                                             text = { Text(d.displayName, maxLines = 1, softWrap = false) },
-                                            onClick = { vm.setImei(d.imei); devExpanded = false }
+                                            onClick = { vm.setImei(d.imei); devExpanded = false; topExpanded = false }
                                         )
                                     }
                                 }
@@ -763,7 +763,10 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                                 label = { Text(tr("rpl.days")) }, singleLine = true,
                                 modifier = Modifier.weight(0.35f)
                             )
-                            IconButton(onClick = { topCollapsed = true }, modifier = Modifier.size(32.dp)) {
+                            IconButton(onClick = { vm.load() }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.Refresh, contentDescription = "Reload")
+                            }
+                            IconButton(onClick = { topExpanded = false }, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Filled.ExpandLess, contentDescription = "Minimize")
                             }
                         }
@@ -800,7 +803,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                                 )
                             }
                             Button(
-                                onClick = { if (playing) vm.pause() else vm.play() },
+                                onClick = { if (playing) vm.pause() else vm.play(); topExpanded = false },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color(0xFF2563EB),
                                     contentColor = Color.White
@@ -872,7 +875,7 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                 val size = points.size
                 val totalKm = trackDistanceKm(points)
                 Surface(
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                     shadowElevation = 6.dp
@@ -921,33 +924,33 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                             )
                         }
                         if (!sheetCollapsed) {
-                            Slider(
-                                value = if (size > 1) index.toFloat() / (size - 1) else 0f,
-                                onValueChange = { vm.seek(it) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(onClick = { vm.stepBy(-10) }) {
+                                IconButton(onClick = { vm.stepBy(-10) }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Filled.SkipPrevious, contentDescription = "Back")
                                 }
-                                IconButton(onClick = { if (playing) vm.pause() else vm.play() }) {
+                                IconButton(onClick = { if (playing) vm.pause() else vm.play() }, modifier = Modifier.size(40.dp)) {
                                     Icon(
                                         if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                         contentDescription = if (playing) "Pause" else "Play"
                                     )
                                 }
-                                IconButton(onClick = { vm.stepBy(10) }) {
-                                    Icon(Icons.Filled.SkipNext, contentDescription = "Forward")
-                                }
+                                Slider(
+                                    value = if (size > 1) index.toFloat() / (size - 1) else 0f,
+                                    onValueChange = { vm.seek(it) },
+                                    modifier = Modifier.weight(1f)
+                                )
                                 FilterChip(
                                     selected = false,
                                     onClick = { vm.cycleSpeed() },
                                     label = { Text("${speed}×", maxLines = 1, softWrap = false) }
                                 )
+                                IconButton(onClick = { vm.stepBy(10) }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Filled.SkipNext, contentDescription = "Forward")
+                                }
                             }
                         }
                     }
@@ -955,7 +958,6 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
             }
         }
     }
-}
 
 // Cache colored arrow descriptors by Turbo bucket (24 max, avoids 150 bitmaps).
 private val arrowCache = mutableMapOf<String, BitmapDescriptor>()
