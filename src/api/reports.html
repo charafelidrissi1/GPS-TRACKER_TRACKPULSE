@@ -492,6 +492,9 @@ function statusRows(){
   const MAXH=150, WIN=5000, MERGE_WIN=15000;
   const byBucket={};
   for(let i=0;i<hcan.length;i++){
+    // Stale heartbeats never merge into a GPS fix as "live" telemetry —
+    // they render as their own flagged CAN rows below.
+    if(hcan[i].stale) continue;
     const k=Math.round(hcan[i].arrival_ms/WIN);
     (byBucket[k]=byBucket[k]||[]).push(i);
   }

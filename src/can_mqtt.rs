@@ -132,37 +132,46 @@ impl CanSnapshot {
     /// lights — event-driven and valid on their own) and `obd_ok` (kept as a
     /// supporting signal, never the sole stale gate): equal fingerprints on
     /// consecutive publishes mean the bus delivered nothing new.
-    /// `spd`/`odo` are included — any real movement refreshes the run.
+    /// `spd_can` is included (direct sensor read); `odo_can_km` is
+    /// deliberately EXCLUDED — it integrates wheel speed, so a latched
+    /// non-zero speed (stuck 21.6 km/h on a parked van) would make the odo
+    /// creep forever and defeat the gate with phantom mileage. GPS speed
+    /// stays the motion authority; a genuinely moving van always flips
+    /// rpm/batt/coolant/tps bits within minutes.
     pub fn engine_fingerprint(&self) -> u64 {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
-        let mut h = DefaultHasher::new();
-        self.batt_mv.hash(&mut h);
-        self.coolant_c.hash(&mut h);
-        self.fuel_can_raw.hash(&mut h);
-        self.tps_pct.hash(&mut h);
-        self.map_kpa.hash(&mut h);
-        self.rpm.hash(&mut h);
-        self.maf.hash(&mut h);
-        self.rail_bar.hash(&mut h);
-        self.engine_load_pct.hash(&mut h);
-        self.spd_can.to_bits().hash(&mut h);
-        self.odo_can_km.to_bits().hash(&mut h);
-        h.finish()
+        let mut hasher = DefaultHasher::new();
+        self.batt_mv.hash(&mut hasher);
+        self.coolant_c.hash(&mut hasher);
+        self.fuel_can_raw.hash(&mut hasher);
+        self.tps_pct.hash(&mut hasher);
+        self.map_kpa.hash(&mut hasher);
+        self.rpm.hash(&mut hasher);
+        self.maf.hash(&mut hasher);
+        self.rail_bar.hash(&mut hasher);
+        self.engine_load_pct.hash(&mut hasher);
+        self.spd_can.to_bits().hash(&mut hasher);
+        hasher.finish()
     }
 }
 
-/// Mark frozen runs in an arrival-ordered history window: any maximal run of
-/// consecutive identical-[`engine_fingerprint`] frames spanning more than
-/// [`CAN_STALE_AFTER_MS`] gets `stale = Some(true)` and `last_changed_at`
-/// set to the run's first frame; all other rows get `stale = Some(false)`
-/// with `last_changed_at` = own arrival. Pure function of the window —
-/// no cache needed, so the Reports status tab and CSV can label parked-bus
-/// repeats without a live-cache lookup.
+/// Mark frozen runs in an arrival-ordered history window. Two passes:
+/// 1. find maximal consecutive same-[`engine_fingerprint`] runs spanning
+///    more than [`CAN_STALE_AFTER_MS`] — their fingerprints are stale;
+/// 2. mark every row whose fingerprint is in the stale set (this also
+///    catches single flapping frames that repeat an otherwise-frozen
+///    payload, e.g. one placeholder heartbeat between live ones).
+/// Non-matching rows get `stale = Some(false)` with `last_changed_at` =
+/// own arrival; stale rows get the fingerprint's first arrival in the
+/// window. Pure function of the window — no cache needed, so the Reports
+/// status tab and CSV can label parked-bus repeats without a live lookup.
 pub fn mark_history_stale(snaps: &mut [CanSnapshot]) {
     if snaps.is_empty() {
         return;
     }
+    // Pass 1: fingerprints of runs that span the gate.
+    let mut stale_fps: std::collections::HashSet<u64> = std::collections::HashSet::new();
     let mut run_start = 0usize;
     for i in 1..=snaps.len() {
         let boundary = i == snaps.len()
@@ -176,12 +185,28 @@ pub fn mark_history_stale(snaps: &mut [CanSnapshot]) {
             lo = lo.min(s.arrival_ms);
             hi = hi.max(s.arrival_ms);
         }
-        let frozen = hi.saturating_sub(lo) > CAN_STALE_AFTER_MS;
-        for s in &mut snaps[run_start..i] {
-            s.stale = Some(frozen);
-            s.last_changed_at = Some(if frozen { lo } else { s.arrival_ms });
+        if hi.saturating_sub(lo) > CAN_STALE_AFTER_MS {
+            stale_fps.insert(snaps[run_start].engine_fingerprint());
         }
         run_start = i;
+    }
+    // Pass 2: label every row.
+    let mut first_seen: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+    for s in snaps.iter() {
+        let fp = s.engine_fingerprint();
+        first_seen
+            .entry(fp)
+            .and_modify(|m| *m = (*m).min(s.arrival_ms))
+            .or_insert(s.arrival_ms);
+    }
+    for s in snaps.iter_mut() {
+        let frozen = stale_fps.contains(&s.engine_fingerprint());
+        s.stale = Some(frozen);
+        s.last_changed_at = Some(if frozen {
+            first_seen[&s.engine_fingerprint()]
+        } else {
+            s.arrival_ms
+        });
     }
 }
 
@@ -931,6 +956,48 @@ mod tests {
         snaps.push(tail);
         mark_history_stale(&mut snaps);
         assert_eq!(snaps.last().unwrap().stale, Some(false));
+    }
+
+    #[test]
+    fn history_cross_matching_flags_flapping_placeholders() {
+        let t0 = 1_700_000_000_000u64;
+        // Long frozen run, then two live frames, then ONE placeholder frame
+        // flapping back to the frozen payload (session dropout): the loan
+        // row matches a known-stale fingerprint, so it is labeled too.
+        let mut snaps: Vec<CanSnapshot> = (0..4)
+            .map(|i| {
+                let mut s = decode_binary(&build_test_frame(), t0 + i * 300_000).unwrap();
+                s.arrival_ms = t0 + i * 300_000;
+                s
+            })
+            .collect();
+        for i in 4..6 {
+            let mut s = decode_binary(&build_test_frame(), t0 + i * 300_000).unwrap();
+            s.arrival_ms = t0 + i * 300_000;
+            s.coolant_c = Some(80);
+            s.batt_mv = Some(13300);
+            snaps.push(s);
+        }
+        let mut flap = decode_binary(&build_test_frame(), t0 + 1_800_000).unwrap();
+        flap.arrival_ms = t0 + 1_800_000;
+        snaps.push(flap);
+        mark_history_stale(&mut snaps);
+        assert_eq!(snaps[5].stale, Some(false));
+        assert_eq!(snaps[6].stale, Some(true));
+        assert_eq!(snaps[6].last_changed_at, Some(t0));
+    }
+
+    #[test]
+    fn fingerprint_ignores_odo_creep() {
+        let mut a = decode_binary(&build_test_frame(), 1000).unwrap();
+        let mut b = decode_binary(&build_test_frame(), 2000).unwrap();
+        assert_eq!(a.engine_fingerprint(), b.engine_fingerprint());
+        // Ghost mileage must not refresh the freeze verdict...
+        b.odo_can_km = 142831.1;
+        assert_eq!(a.engine_fingerprint(), b.engine_fingerprint());
+        // ...but any real engine change must.
+        b.coolant_c = Some(65);
+        assert_ne!(a.engine_fingerprint(), b.engine_fingerprint());
     }
 
     #[test]

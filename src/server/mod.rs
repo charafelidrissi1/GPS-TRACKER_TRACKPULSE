@@ -348,7 +348,10 @@ pub(crate) fn enrich_position(
         // Frozen heartbeat (parked bus asleep): the engine telemetry is a
         // latched repeat, not a live read. Expose the last-known odometer
         // (RENAULT has no AVL odo) but redact every engine field so no UI
-        // or report can render 14.1 V / 94 °C as current state.
+        // or report can render 14.1 V / 94 °C as current state. Wheel speed
+        // is dropped from the JSON too — a latched non-zero speed (stuck
+        // 21.6 km/h from the smoothing filter) must never override the GPS
+        // speed, which stays the motion authority.
         let mut redacted = snap.clone();
         redacted.rpm = None;
         redacted.batt_mv = None;
@@ -360,9 +363,16 @@ pub(crate) fn enrich_position(
         redacted.maf = None;
         redacted.rail_bar = None;
         redacted.stale = Some(true);
+        let mut redacted_json = serde_json::to_value(&redacted).ok();
+        if let Some(obj) = redacted_json
+            .as_mut()
+            .and_then(|v| v.as_object_mut())
+        {
+            obj.remove("spd_can");
+        }
         pos.odo_can_km = Some(redacted.odo_can_km);
         pos.can_age_ms = Some(age as i64);
-        pos.can = serde_json::to_value(&redacted).ok();
+        pos.can = redacted_json;
         return;
     }
     pos.rpm = snap.rpm.map(|v| v as i64);
@@ -994,9 +1004,37 @@ mod enrich_tests {
         let can = pos.can.expect("stale attach keeps context json");
         assert_eq!(can.get("coolant_c"), None);
         assert_eq!(can.get("batt_mv"), None);
+        assert_eq!(can.get("spd_can"), None);
         assert_eq!(can.get("odo_can_km"), Some(&serde_json::json!(141920.0)));
         assert_eq!(can.get("stale"), Some(&serde_json::json!(true)));
         assert!(CAN_STALE_AFTER_MS >= 600_000);
+    }
+
+    #[test]
+    fn ghost_odo_does_not_refresh_freeze() {
+        use crate::can_mqtt::{CAN_STALE_AFTER_MS, CanSnapshot};
+        // A latched speed integrator creeps the odo while parked (ghost
+        // mileage). odo is excluded from the fingerprint, so the engine
+        // freeze is still detected.
+        let cache = CanCache::new();
+        let t = now_ms();
+        for i in 0..3 {
+            let a = t.saturating_sub((2 - i) as u64 * 330_000);
+            let mut s: CanSnapshot = snap(a);
+            s.odo_can_km = 142816.7 + i as f64 * 1.8;
+            cache.insert("867857031213783".to_string(), s);
+        }
+        assert!(cache.is_stale("867857031213783", t));
+        // ...while a real change (coolant moves a degree) refreshes it.
+        let mut live = snap(t);
+        live.coolant_c = Some(65);
+        cache.insert("867857031213783".to_string(), live);
+        assert!(!cache.is_stale("867857031213783", t));
+        assert_eq!(
+            cache.last_changed_at("867857031213783"),
+            Some(t),
+            "gate={CAN_STALE_AFTER_MS}"
+        );
     }
 }
 
