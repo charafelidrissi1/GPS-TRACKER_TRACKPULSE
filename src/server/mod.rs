@@ -61,6 +61,15 @@ pub async fn run(
     let geofence_state: GeofenceState = Arc::new(Mutex::new(HashMap::new()));
     let idle_state: IdleState = Arc::new(Mutex::new(HashMap::new()));
 
+    // Background watchdog: parked / dead trackers that never (re)connect
+    // would otherwise age silently. Sweep every minute and emit one
+    // `offline` event per silent device (deduped on the latest event).
+    {
+        let storage = Arc::clone(&storage);
+        let tx = tx.clone();
+        tokio::spawn(async move { offline_watchdog(storage, tx).await });
+    }
+
     loop {
         let (socket, peer) = listener.accept().await?;
         let storage = Arc::clone(&storage);
@@ -74,6 +83,85 @@ pub async fn run(
                 eprintln!("connection from {} error: {}", peer, e);
             }
         });
+    }
+}
+
+/// Seconds since `devices.last_seen` (`%Y-%m-%d %H:%M:%S` UTC).
+/// None when the timestamp cannot be parsed.
+fn offline_age_secs(last_seen: &str, now_secs: i64) -> Option<i64> {
+    chrono::NaiveDateTime::parse_from_str(last_seen, "%Y-%m-%d %H:%M:%S")
+        .ok()
+        .map(|ndt| now_secs - ndt.and_utc().timestamp())
+}
+
+/// Background watchdog: emit one `offline` event per device silent longer
+/// than the configured online timeout, so parked / dead trackers surface in
+/// the activity feed and over WebSocket instead of aging silently.
+/// Dedups on the latest stored event (no repeat while still silent); the next
+/// login emits `online` again as before.
+async fn offline_watchdog(
+    storage: Arc<Mutex<SqliteStorage>>,
+    tx: broadcast::Sender<ServerMessage>,
+) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        interval.tick().await;
+        let due: Vec<(String, String, Option<i64>)> = {
+            let guard = storage.lock().unwrap();
+            match guard.get_devices() {
+                Ok(devs) => devs
+                    .into_iter()
+                    .filter(|d| !d.online)
+                    .filter(|d| {
+                        // Already flagged while silent: stay quiet until it
+                        // reconnects (login emits `online`) or new data lands.
+                        guard
+                            .get_events(Some(&d.imei), 1)
+                            .map(|evs| {
+                                evs.first().map(|e| e.r#type.as_str()) != Some("offline")
+                            })
+                            .unwrap_or(true)
+                    })
+                    .map(|d| {
+                        let now = chrono::Utc::now().timestamp();
+                        let age = offline_age_secs(&d.last_seen, now);
+                        (d.imei, d.last_seen, age)
+                    })
+                    .collect(),
+                Err(e) => {
+                    eprintln!("offline watchdog: get_devices failed: {}", e);
+                    vec![]
+                }
+            }
+        };
+        if due.is_empty() {
+            continue;
+        }
+        let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+        for (imei, last_seen, age) in due {
+            let message = match age {
+                Some(s) if s >= 0 && !last_seen.starts_with("1970-") => {
+                    let m = s / 60;
+                    let age_txt = if m >= 60 {
+                        format!("{}h {}m", m / 60, m % 60)
+                    } else if m >= 1 {
+                        format!("{}m", m)
+                    } else {
+                        format!("{}s", s.max(0))
+                    };
+                    format!(
+                        "Device {} silent for {} (tracker offline, last seen {})",
+                        imei, age_txt, last_seen
+                    )
+                }
+                _ => format!(
+                    "Device {} registered but never connected (tracker offline)",
+                    imei
+                ),
+            };
+            emit_event(&storage, &tx, &imei, "offline", &message, now_ms);
+            println!("[{}] tracker offline (watchdog)", imei);
+        }
     }
 }
 
@@ -250,12 +338,36 @@ pub(crate) fn enrich_position(
     if now.saturating_sub(pos.timestamp_ms) > max_age {
         return;
     }
-    let Some((snap, age)) = can_cache.lookup_fresh(imei, now, max_age) else {
+    let Some((snap, age, stale, _changed)) =
+        can_cache.lookup_enrich(imei, now, max_age)
+    else {
         return;
     };
+    pos.can_stale = Some(stale);
+    if stale {
+        // Frozen heartbeat (parked bus asleep): the engine telemetry is a
+        // latched repeat, not a live read. Expose the last-known odometer
+        // (RENAULT has no AVL odo) but redact every engine field so no UI
+        // or report can render 14.1 V / 94 °C as current state.
+        let mut redacted = snap.clone();
+        redacted.rpm = None;
+        redacted.batt_mv = None;
+        redacted.coolant_c = None;
+        redacted.fuel_can_raw = None;
+        redacted.tps_pct = None;
+        redacted.map_kpa = None;
+        redacted.engine_load_pct = None;
+        redacted.maf = None;
+        redacted.rail_bar = None;
+        redacted.stale = Some(true);
+        pos.odo_can_km = Some(redacted.odo_can_km);
+        pos.can_age_ms = Some(age as i64);
+        pos.can = serde_json::to_value(&redacted).ok();
+        return;
+    }
     pos.rpm = snap.rpm.map(|v| v as i64);
-    pos.coolant_c = Some(snap.coolant_c as i64);
-    pos.tps_pct = Some(snap.tps_pct as f64);
+    pos.coolant_c = snap.coolant_c.map(|v| v as i64);
+    pos.tps_pct = snap.tps_pct.map(|v| v as f64);
     pos.spd_can = Some(snap.spd_can);
     pos.odo_can_km = Some(snap.odo_can_km);
     pos.handbrake = Some(if snap.handbrake { 1 } else { 0 });
@@ -313,6 +425,7 @@ async fn handle_records(
             handbrake: None,
             footbrake: None,
             can_age_ms: None,
+            can_stale: None,
             can: None,
         };
         // Server-side CAN merge: no hardware/firmware change required.
@@ -770,6 +883,7 @@ mod enrich_tests {
             handbrake: None,
             footbrake: None,
             can_age_ms: None,
+            can_stale: None,
             can: None,
         }
     }
@@ -853,6 +967,37 @@ mod enrich_tests {
         enrich_position(&mut pos, "867857031213783", &cache);
         assert_eq!(pos.rpm, None);
     }
+
+    #[test]
+    fn frozen_heartbeat_redacts_engine_fields_but_keeps_odo() {
+        use crate::can_mqtt::CAN_STALE_AFTER_MS;
+        let cache = CanCache::new();
+        let t = now_ms();
+        // Three identical heartbeats 5.5 min apart, newest arrival-fresh:
+        // content frozen for 11 min > 10 min gate, arrival age ~0.
+        for i in 0..3 {
+            let a = t.saturating_sub((2 - i) as u64 * 330_000);
+            let s = snap(a);
+            cache.insert("867857031213783".to_string(), s);
+        }
+        assert!(cache.is_stale("867857031213783", t));
+        let mut pos = avl_position();
+        pos.timestamp_ms = t;
+        enrich_position(&mut pos, "867857031213783", &cache);
+        // Last-known odo survives (RENAULT has no AVL odo); engine fields
+        // must not render as live.
+        assert_eq!(pos.can_stale, Some(true));
+        assert_eq!(pos.odo_can_km, Some(141920.0));
+        assert_eq!(pos.coolant_c, None);
+        assert_eq!(pos.rpm, None);
+        assert_eq!(pos.tps_pct, None);
+        let can = pos.can.expect("stale attach keeps context json");
+        assert_eq!(can.get("coolant_c"), None);
+        assert_eq!(can.get("batt_mv"), None);
+        assert_eq!(can.get("odo_can_km"), Some(&serde_json::json!(141920.0)));
+        assert_eq!(can.get("stale"), Some(&serde_json::json!(true)));
+        assert!(CAN_STALE_AFTER_MS >= 600_000);
+    }
 }
 
 #[cfg(test)]
@@ -868,6 +1013,28 @@ mod commands_tests {
     fn offline_lookup_yields_none() {
         let reg = empty_registry();
         assert!(reg.lock().unwrap().get("867857031213783").is_none());
+    }
+
+    #[test]
+    fn offline_age_parses_last_seen() {
+        // 2026-12-03 18:42:32 UTC -> 2026-12-05 11:44:55 UTC = 148943 s.
+        let then = chrono::NaiveDateTime::parse_from_str(
+            "2026-12-03 18:42:32",
+            "%Y-%m-%d %H:%M:%S",
+        )
+        .unwrap()
+        .and_utc()
+        .timestamp();
+        let now = chrono::NaiveDateTime::parse_from_str(
+            "2026-12-05 11:44:55",
+            "%Y-%m-%d %H:%M:%S",
+        )
+        .unwrap()
+        .and_utc()
+        .timestamp();
+        assert_eq!(offline_age_secs("2026-12-03 18:42:32", now), Some(now - then));
+        assert_eq!(offline_age_secs("not-a-time", now), None);
+        assert_eq!(offline_age_secs("2026-12-05 11:44:55", now), Some(0));
     }
 
     #[test]

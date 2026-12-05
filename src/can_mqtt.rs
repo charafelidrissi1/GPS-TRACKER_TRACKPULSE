@@ -42,6 +42,15 @@ pub const TELEMETRY_MAGIC: u8 = 0xEB;
 pub const TELEMETRY_VERSION: u8 = 0x01;
 pub const TELEMETRY_LEN: usize = 32;
 
+/// Engine telemetry frozen this long counts as stale (parked bus asleep,
+/// ESP32 republishing last values on its 5-minute heartbeat).
+/// 600_000 ms = 10 min = two consecutive identical 5-minute publishes.
+pub const CAN_STALE_AFTER_MS: u64 = 600_000;
+
+/// Binary `0xFF` / `0xFFFF` = sensor unanswered (never set by the firmware
+/// for live readings: 255 °C, 255 % throttle and 65.5 V are impossible on a
+/// 12 V K9J/K9K van, fuel raw never exceeds 102). Decodes to `None`.
+
 /// Door states.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct CanDoors {
@@ -69,13 +78,24 @@ pub struct CanSnapshot {
     pub rpm: Option<u16>,
     pub spd_can: f64,
     pub odo_can_km: f64,
-    pub fuel_can_raw: u8,
-    pub coolant_c: u8,
-    pub map_kpa: u8,
-    pub tps_pct: u8,
+    /// Fuel raw (0x6FB b3). None when the frame carries no reading
+    /// (binary 0xFF sentinel, JSON field absent) — never a fake 42.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuel_can_raw: Option<u8>,
+    /// Coolant °C (UDS PID 0x05). None when unanswered — never a fake 94.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coolant_c: Option<u8>,
+    /// Manifold kPa (UDS PID 0x0B). None when unanswered — never a fake 101.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_kpa: Option<u8>,
+    /// Throttle % (UDS PID 0x11). None when unanswered — never a fake 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tps_pct: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine_load_pct: Option<u8>,
-    pub batt_mv: u16,
+    /// Vehicle battery mV. None when unanswered — never a fake 14100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batt_mv: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maf: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,13 +113,93 @@ pub struct CanSnapshot {
     pub belts: CanBelts,
     pub can_ok: bool,
     pub obd_ok: bool,
+    /// Read-time staleness flag, never stored: set by
+    /// [`mark_history_stale`] (history rows) or the enrich path (live
+    /// positions carry it as `Position.can_stale`). True when this frame's
+    /// engine telemetry is a frozen repeat, not a live bus read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale: Option<bool>,
+    /// Read-time: arrival of the first frame of the current identical-content
+    /// run (i.e. when these values were last actually observed changing).
+    /// `None` = observed changing in this frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_changed_at: Option<u64>,
 }
 
-/// Latest CAN snapshot per IMEI (overwrites at up to 25 Hz — keeps memory
-/// bounded, no per-frame DB write).
+impl CanSnapshot {
+    /// Hash of the live engine telemetry. Ignores transport metadata
+    /// (`seq`, `fw_millis`, `arrival_ms`), passive body flags (doors, brakes,
+    /// lights — event-driven and valid on their own) and `obd_ok` (kept as a
+    /// supporting signal, never the sole stale gate): equal fingerprints on
+    /// consecutive publishes mean the bus delivered nothing new.
+    /// `spd`/`odo` are included — any real movement refreshes the run.
+    pub fn engine_fingerprint(&self) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        self.batt_mv.hash(&mut h);
+        self.coolant_c.hash(&mut h);
+        self.fuel_can_raw.hash(&mut h);
+        self.tps_pct.hash(&mut h);
+        self.map_kpa.hash(&mut h);
+        self.rpm.hash(&mut h);
+        self.maf.hash(&mut h);
+        self.rail_bar.hash(&mut h);
+        self.engine_load_pct.hash(&mut h);
+        self.spd_can.to_bits().hash(&mut h);
+        self.odo_can_km.to_bits().hash(&mut h);
+        h.finish()
+    }
+}
+
+/// Mark frozen runs in an arrival-ordered history window: any maximal run of
+/// consecutive identical-[`engine_fingerprint`] frames spanning more than
+/// [`CAN_STALE_AFTER_MS`] gets `stale = Some(true)` and `last_changed_at`
+/// set to the run's first frame; all other rows get `stale = Some(false)`
+/// with `last_changed_at` = own arrival. Pure function of the window —
+/// no cache needed, so the Reports status tab and CSV can label parked-bus
+/// repeats without a live-cache lookup.
+pub fn mark_history_stale(snaps: &mut [CanSnapshot]) {
+    if snaps.is_empty() {
+        return;
+    }
+    let mut run_start = 0usize;
+    for i in 1..=snaps.len() {
+        let boundary = i == snaps.len()
+            || snaps[i].engine_fingerprint() != snaps[run_start].engine_fingerprint();
+        if !boundary {
+            continue;
+        }
+        // Order-agnostic span of the run (history arrives newest-first).
+        let (mut lo, mut hi) = (u64::MAX, 0u64);
+        for s in &snaps[run_start..i] {
+            lo = lo.min(s.arrival_ms);
+            hi = hi.max(s.arrival_ms);
+        }
+        let frozen = hi.saturating_sub(lo) > CAN_STALE_AFTER_MS;
+        for s in &mut snaps[run_start..i] {
+            s.stale = Some(frozen);
+            s.last_changed_at = Some(if frozen { lo } else { s.arrival_ms });
+        }
+        run_start = i;
+    }
+}
+
+/// Latest CAN snapshot per IMEI plus content-freeze tracking (overwrites
+/// at up to 25 Hz — keeps memory bounded, no per-frame DB write).
+/// `last_change_ms` only moves when the engine fingerprint changes, so a
+/// 5-minute heartbeat republishing identical values goes stale on its own
+/// without any liveness signal from the ESP32.
 #[derive(Debug, Clone, Default)]
 pub struct CanCache {
-    inner: Arc<Mutex<HashMap<String, CanSnapshot>>>,
+    inner: Arc<Mutex<HashMap<String, CanEntry>>>,
+}
+
+#[derive(Debug, Clone)]
+struct CanEntry {
+    snap: CanSnapshot,
+    fingerprint: u64,
+    last_change_ms: u64,
 }
 
 impl CanCache {
@@ -110,8 +210,25 @@ impl CanCache {
     }
 
     pub fn insert(&self, imei: String, snap: CanSnapshot) {
+        let fingerprint = snap.engine_fingerprint();
         if let Ok(mut guard) = self.inner.lock() {
-            guard.insert(imei, snap);
+            match guard.get_mut(&imei) {
+                Some(e) if e.fingerprint == fingerprint => {
+                    // Identical engine telemetry (seq jumps and reboots
+                    // included): still frozen, keep the old change time.
+                    e.snap = snap;
+                }
+                _ => {
+                    guard.insert(
+                        imei,
+                        CanEntry {
+                            last_change_ms: snap.arrival_ms,
+                            snap,
+                            fingerprint,
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -119,16 +236,52 @@ impl CanCache {
         self.inner
             .lock()
             .ok()
-            .and_then(|guard| guard.get(imei).cloned())
+            .and_then(|guard| guard.get(imei).map(|e| e.snap.clone()))
+    }
+
+    /// True when the cached engine telemetry has been byte-identical for
+    /// longer than [`CAN_STALE_AFTER_MS`]. Unknown IMEI counts as not stale
+    /// (no data beats wrong data).
+    pub fn is_stale(&self, imei: &str, now_ms: u64) -> bool {
+        let guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        match guard.get(imei) {
+            Some(e) => now_ms.saturating_sub(e.last_change_ms) > CAN_STALE_AFTER_MS,
+            None => false,
+        }
+    }
+
+    /// Arrival time of the first frame of the current identical-content run.
+    pub fn last_changed_at(&self, imei: &str) -> Option<u64> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(imei).map(|e| e.last_change_ms))
     }
 
     /// Return `(snapshot, age_ms)` only when fresh:
     /// `now_ms.saturating_sub(arrival_ms) < max_age_ms`.
     pub fn lookup_fresh(&self, imei: &str, now_ms: u64, max_age_ms: u64) -> Option<(CanSnapshot, u64)> {
-        let snap = self.get(imei)?;
-        let age = now_ms.saturating_sub(snap.arrival_ms);
+        self.lookup_enrich(imei, now_ms, max_age_ms)
+            .map(|(snap, age, _, _)| (snap, age))
+    }
+
+    /// [`lookup_fresh`] plus the content-freeze verdict: `(snapshot,
+    /// age_ms, stale, last_changed_ms)`.
+    pub fn lookup_enrich(
+        &self,
+        imei: &str,
+        now_ms: u64,
+        max_age_ms: u64,
+    ) -> Option<(CanSnapshot, u64, bool, u64)> {
+        let guard = self.inner.lock().ok()?;
+        let e = guard.get(imei)?;
+        let age = now_ms.saturating_sub(e.snap.arrival_ms);
         if age < max_age_ms {
-            Some((snap, age))
+            let stale = now_ms.saturating_sub(e.last_change_ms) > CAN_STALE_AFTER_MS;
+            Some((e.snap.clone(), age, stale, e.last_change_ms))
         } else {
             None
         }
@@ -269,12 +422,30 @@ pub fn decode_binary(frame: &[u8], arrival_ms: u64) -> Result<CanSnapshot, &'sta
     let rpm_raw = le_u16(frame, 10);
     let spd10 = le_u16(frame, 12);
     let odo10 = le_u32(frame, 14);
-    let fuel_can_raw = frame[18];
-    let coolant_c = frame[19];
-    let map_kpa = frame[20];
-    let tps_pct = frame[21];
+    // 0xFF / 0xFFFF = sensor unanswered (bus asleep / gateway silent):
+    // decode to None so parked vans never render placeholders as live.
+    let fuel_can_raw = match frame[18] {
+        0xFF => None,
+        v => Some(v),
+    };
+    let coolant_c = match frame[19] {
+        0xFF => None,
+        v => Some(v),
+    };
+    let map_kpa = match frame[20] {
+        0xFF => None,
+        v => Some(v),
+    };
+    let tps_pct = match frame[21] {
+        0xFF => None,
+        v => Some(v),
+    };
     let load_raw = frame[22];
-    let batt_mv = le_u16(frame, 23);
+    let batt_raw = le_u16(frame, 23);
+    let batt_mv = match batt_raw {
+        0xFFFF => None,
+        v => Some(v),
+    };
     let maf_raw = le_u16(frame, 25);
     let rail_raw = le_u16(frame, 27);
     let flags1 = frame[29];
@@ -325,6 +496,8 @@ pub fn decode_binary(frame: &[u8], arrival_ms: u64) -> Result<CanSnapshot, &'sta
         },
         can_ok: flags2 & 0x01 != 0,
         obd_ok: flags2 & 0x02 != 0,
+        stale: None,
+        last_changed_at: None,
     })
 }
 
@@ -334,10 +507,6 @@ fn json_bool(v: &serde_json::Value) -> bool {
         serde_json::Value::Number(n) => n.as_i64().map(|i| i != 0).unwrap_or(false),
         _ => false,
     }
-}
-
-fn json_u8(v: Option<&serde_json::Value>, dflt: u8) -> u8 {
-    v.and_then(|x| x.as_u64()).map(|n| n as u8).unwrap_or(dflt)
 }
 
 fn json_f64(v: Option<&serde_json::Value>, dflt: f64) -> f64 {
@@ -354,18 +523,20 @@ pub fn decode_json(payload: &[u8], arrival_ms: u64) -> Result<CanSnapshot, &'sta
     let belts = v.get("belts");
     let left = json_bool(&v["left"]);
     let right = json_bool(&v["right"]);
-    // `batt` is volts in JSON (e.g. 14.2) → mV.
-    let batt_mv = match v.get("batt") {
+    // `batt` is volts in JSON (e.g. 14.2) → mV. Absent = unanswered bus:
+    // None, never a fake 14100 the way a parked van would otherwise wear
+    // a permanent "charging" badge.
+    let batt_mv: Option<u16> = match v.get("batt") {
         Some(serde_json::Value::Number(n)) => {
-            let volts = n.as_f64().unwrap_or(14.1);
+            let volts = n.as_f64().unwrap_or(0.0);
             // Heuristic: values > 100 are already mV (some loggers).
-            if volts > 100.0 {
+            Some(if volts > 100.0 {
                 volts as u16
             } else {
                 (volts * 1000.0).round() as u16
-            }
+            })
         }
-        _ => 14100,
+        _ => None,
     };
     Ok(CanSnapshot {
         seq: v
@@ -377,10 +548,10 @@ pub fn decode_json(payload: &[u8], arrival_ms: u64) -> Result<CanSnapshot, &'sta
         rpm: v.get("rpm").and_then(|x| x.as_u64()).map(|n| n as u16),
         spd_can: json_f64(v.get("spd"), 0.0),
         odo_can_km: json_f64(v.get("odo"), 0.0),
-        fuel_can_raw: json_u8(v.get("fuel"), 42),
-        coolant_c: json_u8(v.get("clt"), 94),
-        map_kpa: json_u8(v.get("map"), 101),
-        tps_pct: json_u8(v.get("tps"), 1),
+        fuel_can_raw: v.get("fuel").and_then(|x| x.as_u64()).map(|n| n as u8),
+        coolant_c: v.get("clt").and_then(|x| x.as_u64()).map(|n| n as u8),
+        map_kpa: v.get("map").and_then(|x| x.as_u64()).map(|n| n as u8),
+        tps_pct: v.get("tps").and_then(|x| x.as_u64()).map(|n| n as u8),
         engine_load_pct: v.get("load").and_then(|x| x.as_u64()).map(|n| n as u8),
         batt_mv,
         maf: v.get("maf").and_then(|x| x.as_u64()).map(|n| n as u16),
@@ -406,6 +577,8 @@ pub fn decode_json(payload: &[u8], arrival_ms: u64) -> Result<CanSnapshot, &'sta
         },
         can_ok: v.get("canOk").map(json_bool).unwrap_or(true),
         obd_ok: json_bool(&v["obdOk"]),
+        stale: None,
+        last_changed_at: None,
     })
 }
 
@@ -584,12 +757,12 @@ mod tests {
         assert_eq!(s.rpm, Some(1980));
         assert!((s.spd_can - 74.0).abs() < 1e-9);
         assert!((s.odo_can_km - 141920.0).abs() < 1e-9);
-        assert_eq!(s.fuel_can_raw, 42);
-        assert_eq!(s.coolant_c, 94);
-        assert_eq!(s.map_kpa, 164);
-        assert_eq!(s.tps_pct, 32);
+        assert_eq!(s.fuel_can_raw, Some(42));
+        assert_eq!(s.coolant_c, Some(94));
+        assert_eq!(s.map_kpa, Some(164));
+        assert_eq!(s.tps_pct, Some(32));
         assert_eq!(s.engine_load_pct, Some(58));
-        assert_eq!(s.batt_mv, 14200);
+        assert_eq!(s.batt_mv, Some(14200));
         assert_eq!(s.maf, None);
         assert_eq!(s.rail_bar, None);
         assert!(s.handbrake);
@@ -648,7 +821,9 @@ mod tests {
         let s = decode_json(payload, 999).unwrap();
         assert_eq!(s.rpm, Some(1500));
         assert!((s.spd_can - 50.5).abs() < 1e-9);
-        assert_eq!(s.batt_mv, 14200);
+        assert_eq!(s.batt_mv, Some(14200));
+        assert_eq!(s.fuel_can_raw, Some(40));
+        assert_eq!(s.coolant_c, Some(90));
         assert!(s.handbrake);
         assert!(s.low_beam);
         assert!(s.turn_right);
@@ -661,6 +836,101 @@ mod tests {
     fn json_rejects_garbage() {
         assert!(decode_json(b"not json", 0).is_err());
         assert!(decode_json(b"[1,2]", 0).is_err());
+    }
+
+    #[test]
+    fn binary_sentinels_decode_to_none() {
+        // Parked-bus frame: firmware sends 0xFF/0xFFFF for unanswered UDS.
+        let mut f = build_test_frame();
+        f[18] = 0xFF; // fuel
+        f[19] = 0xFF; // coolant
+        f[20] = 0xFF; // map
+        f[21] = 0xFF; // tps
+        f[22] = 0xFF; // load
+        f[23..25].copy_from_slice(&0xFFFFu16.to_le_bytes()); // batt
+        let mut xor: u8 = 0;
+        for x in &f[0..31] {
+            xor ^= *x;
+        }
+        f[31] = xor;
+        let s = decode_binary(&f, 0).unwrap();
+        assert_eq!(s.fuel_can_raw, None);
+        assert_eq!(s.coolant_c, None);
+        assert_eq!(s.map_kpa, None);
+        assert_eq!(s.tps_pct, None);
+        assert_eq!(s.engine_load_pct, None);
+        assert_eq!(s.batt_mv, None);
+        // Live fields survive: odo/spd/seq still decode.
+        assert!((s.odo_can_km - 141920.0).abs() < 1e-9);
+        assert_eq!(s.seq, 1234);
+    }
+
+    #[test]
+    fn json_missing_fields_decode_to_none_not_defaults() {
+        // A heartbeat with only transport fields must not fabricate a hot
+        // charging engine (the old 14100/94/42/1 defaults did exactly that).
+        let s = decode_json(br#"{"seq":7,"spd":0.0,"odo":142816.7}"#, 999).unwrap();
+        assert_eq!(s.batt_mv, None);
+        assert_eq!(s.coolant_c, None);
+        assert_eq!(s.fuel_can_raw, None);
+        assert_eq!(s.tps_pct, None);
+        assert_eq!(s.map_kpa, None);
+        assert_eq!(s.rpm, None);
+        assert!(!s.obd_ok);
+        assert!((s.odo_can_km - 142816.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn freeze_detection_flags_identical_runs() {
+        let cache = CanCache::new();
+        let t0 = 1_700_000_000_000u64;
+        // Three identical 5-minute heartbeats: last change stays at t0.
+        for i in 0..3 {
+            let mut s = decode_binary(&build_test_frame(), t0 + i * 300_000).unwrap();
+            s.arrival_ms = t0 + i * 300_000;
+            cache.insert("v".to_string(), s);
+        }
+        assert_eq!(cache.last_changed_at("v"), Some(t0));
+        assert!(!cache.is_stale("v", t0 + CAN_STALE_AFTER_MS));
+        assert!(cache.is_stale("v", t0 + CAN_STALE_AFTER_MS + 1));
+        // One changed frame refreshes the run...
+        let mut changed = decode_binary(&build_test_frame(), t0 + 900_000).unwrap();
+        changed.arrival_ms = t0 + 900_000;
+        changed.coolant_c = Some(91);
+        cache.insert("v".to_string(), changed);
+        assert_eq!(cache.last_changed_at("v"), Some(t0 + 900_000));
+        assert!(!cache.is_stale("v", t0 + 900_000 + CAN_STALE_AFTER_MS - 1));
+        // ...and a seq reset with identical content does NOT refresh it.
+        let mut reboot = decode_binary(&build_test_frame(), t0 + 1_200_000).unwrap();
+        reboot.arrival_ms = t0 + 1_200_000;
+        reboot.seq = 1;
+        reboot.coolant_c = Some(91);
+        cache.insert("v".to_string(), reboot);
+        assert_eq!(cache.last_changed_at("v"), Some(t0 + 900_000));
+        assert!(cache.is_stale("v", t0 + 900_000 + CAN_STALE_AFTER_MS + 1));
+    }
+
+    #[test]
+    fn history_marking_labels_frozen_runs() {
+        let t0 = 1_700_000_000_000u64;
+        let mut snaps: Vec<CanSnapshot> = (0..4)
+            .map(|i| {
+                let mut s = decode_binary(&build_test_frame(), t0 + i * 300_000).unwrap();
+                s.arrival_ms = t0 + i * 300_000;
+                s
+            })
+            .collect();
+        // 15-minute identical run (4 x 5 min) exceeds the 10-minute gate.
+        mark_history_stale(&mut snaps);
+        assert!(snaps.iter().all(|s| s.stale == Some(true)));
+        assert!(snaps.iter().all(|s| s.last_changed_at == Some(t0)));
+        // A changed tail frame stays fresh.
+        let mut tail = decode_binary(&build_test_frame(), t0 + 1_200_000).unwrap();
+        tail.arrival_ms = t0 + 1_200_000;
+        tail.coolant_c = Some(80);
+        snaps.push(tail);
+        mark_history_stale(&mut snaps);
+        assert_eq!(snaps.last().unwrap().stale, Some(false));
     }
 
     #[test]

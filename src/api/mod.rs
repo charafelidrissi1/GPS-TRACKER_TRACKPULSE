@@ -420,9 +420,12 @@ async fn get_can_history(
     if !device_visible(&storage, &user, &params.imei) {
         return forbidden("no access to this device");
     }
-    let snapshots = storage
+    let mut snapshots = storage
         .get_can_history(&params.imei, params.from, params.to, limit)
         .unwrap_or_default();
+    // Parked-bus repeats share one frozen payload: label the run so the
+    // status tab/CSV never present stale 14.1 V / 94 °C as live readings.
+    crate::can_mqtt::mark_history_stale(&mut snapshots);
     Json(CanHistoryResponse { snapshots }).into_response()
 }
 

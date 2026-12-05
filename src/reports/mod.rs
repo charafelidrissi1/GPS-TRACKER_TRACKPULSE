@@ -623,14 +623,33 @@ pub fn summarize(
     let idle_secs: i64 = idle_list.iter().map(|x| x.duration_secs).sum();
     let speeding_segments = detect_speeding_segments(positions, overspeed_threshold).len();
 
-    // Odometer delta when the device reports AVL 16.
+    // Odometer delta: prefer the ESP32 CAN odometer (operator-selected
+    // truth), fall back to AVL 16 when CAN coverage is missing. Stale-flagged
+    // CAN points (frozen heartbeat while parked) are excluded so a freeze
+    // mid-trip cannot understate the distance — AVL covers those spans.
     let mut odo_km: Option<f64> = None;
-    let with_odo: Vec<&Position> = positions.iter().filter(|p| p.odometer_m.is_some()).collect();
-    if with_odo.len() >= 2 {
-        let first = with_odo.first().unwrap().odometer_m.unwrap() as f64;
-        let last = with_odo.last().unwrap().odometer_m.unwrap() as f64;
+    let with_can_odo: Vec<&Position> = positions
+        .iter()
+        .filter(|p| p.odo_can_km.is_some() && p.can_stale != Some(true))
+        .collect();
+    if with_can_odo.len() >= 2 {
+        let first = with_can_odo.first().unwrap().odo_can_km.unwrap();
+        let last = with_can_odo.last().unwrap().odo_can_km.unwrap();
         if last >= first {
-            odo_km = Some((last - first) / 1000.0);
+            odo_km = Some(last - first);
+        }
+    }
+    if odo_km.is_none() {
+        let with_odo: Vec<&Position> = positions
+            .iter()
+            .filter(|p| p.odometer_m.is_some())
+            .collect();
+        if with_odo.len() >= 2 {
+            let first = with_odo.first().unwrap().odometer_m.unwrap() as f64;
+            let last = with_odo.last().unwrap().odometer_m.unwrap() as f64;
+            if last >= first {
+                odo_km = Some((last - first) / 1000.0);
+            }
         }
     }
 
@@ -1269,6 +1288,7 @@ mod tests {
             handbrake: None,
             footbrake: None,
             can_age_ms: None,
+            can_stale: None,
             can: None,
         }
     }
@@ -1856,6 +1876,57 @@ mod tests {
         assert!(s2.fuel_maf_l.is_none());
         assert_eq!(s2.rpm_points, 0);
         assert_eq!(s2.max_speed_kmh, 60);
+    }
+
+    #[test]
+    fn summary_prefers_can_odometer() {
+        let base = 1_700_000_000_000u64;
+        // Both sources present: CAN wins (10.5 km, not the AVL 8.0 km).
+        let mut a = p("1", base, 52.52, 13.405, 50);
+        a.odometer_m = Some(100_000_000);
+        a.odo_can_km = Some(142_700.0);
+        let mut b = p("1", base + 600_000, 52.53, 13.415, 55);
+        b.odometer_m = Some(100_008_000);
+        b.odo_can_km = Some(142_710.5);
+        let s = summarize("1", &[a, b], None, None, 80, DEFAULT_IDLE_SECS);
+        assert!((s.odometer_km.unwrap() - 10.5).abs() < 1e-9);
+        // CAN absent: AVL fallback (8.0 km).
+        let mut c = p("1", base, 52.52, 13.405, 50);
+        c.odometer_m = Some(100_000_000);
+        let mut d = p("1", base + 600_000, 52.53, 13.415, 55);
+        d.odometer_m = Some(100_008_000);
+        let s2 = summarize("1", &[c, d], None, None, 80, DEFAULT_IDLE_SECS);
+        assert!((s2.odometer_km.unwrap() - 8.0).abs() < 1e-9);
+        // Neither source: None.
+        let s3 = summarize(
+            "1",
+            &[
+                p("1", base, 52.52, 13.405, 50),
+                p("1", base + 600_000, 52.53, 13.415, 55),
+            ],
+            None,
+            None,
+            80,
+            DEFAULT_IDLE_SECS,
+        );
+        assert!(s3.odometer_km.is_none());
+    }
+
+    #[test]
+    fn summary_ignores_stale_can_odo() {
+        let base = 1_700_000_000_000u64;
+        // Frozen mid-trip CAN (same value, flagged stale) must not shrink
+        // the delta: AVL fallback (2.0 km) wins over the stale CAN pair.
+        let mut a = p("1", base, 52.52, 13.405, 50);
+        a.odometer_m = Some(100_000_000);
+        a.odo_can_km = Some(142_700.0);
+        a.can_stale = Some(true);
+        let mut b = p("1", base + 600_000, 52.53, 13.415, 55);
+        b.odometer_m = Some(100_002_000);
+        b.odo_can_km = Some(142_700.0);
+        b.can_stale = Some(true);
+        let s = summarize("1", &[a, b], None, None, 80, DEFAULT_IDLE_SECS);
+        assert!((s.odometer_km.unwrap() - 2.0).abs() < 1e-9);
     }
 
     #[test]

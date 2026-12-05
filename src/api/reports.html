@@ -671,17 +671,19 @@ function renderTab(){
         fillHistAddr(hown,p.latitude,p.longitude);
       } else {
         const s=r.s;
-        tr.innerHTML=`<td><span class="badge good" title="${esc(T('rep.status_hint'))}">CAN</span></td>`+
+        const staleTag = s.stale ? ' · stale' : '';
+        const staleTitle = s.stale && s.last_changed_at ? ` — frozen since ${fmtTime(s.last_changed_at)}` : '';
+        tr.innerHTML=`<td><span class="badge good" title="${esc(T('rep.status_hint') + staleTitle)}">CAN${staleTag}</span></td>`+
         `<td>${fmtTime(s.arrival_ms)}</td>`+
         `<td class="addr-cell"><span class="muted">—</span></td>`+
         `<td class="num">${Number(s.spd_can).toFixed(1)}</td>`+
         `<td><span class="muted">—</span></td>`+
-        `<td class="num">${(s.batt_mv/1000).toFixed(2)} V</td>`+
+        `<td class="num">${s.batt_mv!=null?(s.batt_mv/1000).toFixed(2)+' V':'<span class="muted">—</span>'}</td>`+
         `<td class="num">${Number(s.odo_can_km).toFixed(1)} km</td>`+
-        `<td class="num">${s.fuel_can_raw}</td>`+
+        `<td class="num">${s.fuel_can_raw!=null?s.fuel_can_raw:'<span class="muted">—</span>'}</td>`+
         `<td class="num">${s.rpm!=null?s.rpm+' rpm':'<span class="muted">—</span>'}</td>`+
-        `<td class="num">${s.coolant_c} °C</td>`+
-        `<td class="num">${s.tps_pct}%</td>`+
+        `<td class="num">${s.coolant_c!=null?s.coolant_c+' °C':'<span class="muted">—</span>'}</td>`+
+        `<td class="num">${s.tps_pct!=null?s.tps_pct+'%':'<span class="muted">—</span>'}</td>`+
         `<td>${s.handbrake?'ON':'OFF'}</td>`+
         `<td>${s.footbrake?'ON':'OFF'}</td>`+
         `<td>${esc(stDoors({can:s})||'—')}</td>`+
@@ -803,11 +805,11 @@ function downloadStatusCsv(){
         stDoors({can:effCan})||'',stLights({can:effCan})||'',stBelts({can:effCan})||'']);
     } else {
       const s=r.s;
-      rows.push(['CAN',new Date(s.arrival_ms).toISOString(),'','','',
+      rows.push([s.stale?'CAN (stale)':'CAN',new Date(s.arrival_ms).toISOString(),'','','',
         Number(s.spd_can).toFixed(1),'',
-        (s.batt_mv/1000),Number(s.odo_can_km).toFixed(1),s.fuel_can_raw,
+        s.batt_mv!=null?(s.batt_mv/1000):'',Number(s.odo_can_km).toFixed(1),s.fuel_can_raw!=null?s.fuel_can_raw:'',
         s.rpm!==undefined&&s.rpm!==null?s.rpm:'',
-        s.coolant_c,s.tps_pct,
+        s.coolant_c!=null?s.coolant_c:'',s.tps_pct!=null?s.tps_pct:'',
         s.handbrake?'ON':'OFF',s.footbrake?'ON':'OFF',
         stDoors({can:s})||'',stLights({can:s})||'',stBelts({can:s})||'']);
     }
