@@ -467,14 +467,15 @@ private fun StopsPane(stops: List<Stop>) {
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(stops) { s ->
-            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(
-                        "${formatDateTime(s.start_ms)} → ${formatDateTime(s.end_ms)} (${formatDuration(s.duration_secs)})",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text("%.6f, %.6f • %d pts".format(s.latitude, s.longitude, s.points))
-                }
+            ReportCard {
+                Text(
+                    "${formatDateTime(s.start_ms)} → ${formatTime(s.end_ms)}",
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                MetricRow("Duration", formatDuration(s.duration_secs), highlight = true)
+                MetricRow("Position", "%.5f, %.5f".format(s.latitude, s.longitude))
+                MetricRow("Fixes", "${s.points} pts")
             }
         }
     }
@@ -488,14 +489,17 @@ private fun SpeedingPane(segments: List<SpeedSegment>) {
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(segments) { s ->
-            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(
-                        "${formatDateTime(s.start_ms)} • max ${s.max_speed_kmh} km/h",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text("${formatKm(s.distance_km)} • ${formatDuration(s.duration_secs)} • avg %.1f km/h • %d pts".format(s.avg_speed_kmh, s.points))
-                }
+            ReportCard {
+                Text(
+                    "${formatDateTime(s.start_ms)} • max ${s.max_speed_kmh} km/h",
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                MetricRow("Distance", formatKm(s.distance_km), highlight = true)
+                MetricRow("Duration", formatDuration(s.duration_secs))
+                MetricRow("Avg speed", "%.1f km/h".format(s.avg_speed_kmh))
+                MetricRow("Fixes", "${s.points} pts")
             }
         }
     }
@@ -511,22 +515,29 @@ private fun IdlePane(periods: List<IdlePeriod>, summary: FleetSummary?) {
     val verified = (summary?.idle_rpm_points ?: 0) > 0
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
-            Text(
-                if (verified) tr("rep.idle_verified") else tr("rep.idle_legacy"),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    if (verified) tr("rep.idle_verified") else tr("rep.idle_legacy"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
         }
         items(periods) { p ->
-            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(
-                        "${formatDateTime(p.start_ms)} • ${formatDuration(p.duration_secs)}",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text("%.6f, %.6f • %d pts".format(p.latitude, p.longitude, p.points))
-                }
+            ReportCard {
+                Text(
+                    "${formatDateTime(p.start_ms)} • ${formatDuration(p.duration_secs)}",
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                MetricRow("Position", "%.5f, %.5f".format(p.latitude, p.longitude))
+                MetricRow("Fixes", "${p.points} pts")
             }
         }
     }
@@ -540,12 +551,17 @@ private fun HeatPane(cells: List<HeatCell>) {
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(cells.take(200)) { c ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("%.4f, %.4f".format(c.lat, c.lon), fontWeight = FontWeight.Medium)
-                Text("${c.count}× • max ${c.max_speed_kmh} • avg %.0f".format(c.avg_speed_kmh))
+            ReportCard {
+                MetricRow(
+                    "%.4f, %.4f".format(c.lat, c.lon),
+                    "${c.count}× • max ${c.max_speed_kmh}",
+                    highlight = true
+                )
+                Text(
+                    "avg %.0f km/h".format(c.avg_speed_kmh),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -559,12 +575,12 @@ private fun DailyPane(rows: List<DailyRow>) {
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(rows) { r ->
-            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(r.date, fontWeight = FontWeight.Bold)
-                    Text("${formatKm(r.distance_km)} • ${r.points} pts • ${r.trips} trips • ${r.stops} stops")
-                    Text("Driving ${formatDuration(r.driving_secs)} • max ${r.max_speed_kmh} km/h • overspeed ${r.overspeed_count} • idle ${r.idle_count}")
-                }
+            ReportCard {
+                Text(r.date, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                MetricRow("Distance", formatKm(r.distance_km), highlight = true)
+                MetricRow("Activity", "${r.points} pts • ${r.trips} trips • ${r.stops} stops")
+                MetricRow("Driving", "${formatDuration(r.driving_secs)} • max ${r.max_speed_kmh} km/h")
+                MetricRow("Alerts", "overspeed ${r.overspeed_count} • idle ${r.idle_count}")
             }
         }
     }
@@ -578,13 +594,20 @@ private fun FleetPane(rows: List<FleetRow>) {
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(rows) { r ->
-            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(r.name?.takeIf { it.isNotBlank() } ?: r.imei, fontWeight = FontWeight.Bold)
-                    Text(r.imei, style = MaterialTheme.typography.labelSmall)
-                    Text("${formatKm(r.distance_km)} • ${formatDuration(r.driving_secs)} • ${r.trips} trips • ${r.stops} stops")
-                    Text("Max ${r.max_speed_kmh} km/h • overspeed ${r.overspeed_count} • idle ${r.idle_count}")
-                }
+            ReportCard {
+                Text(
+                    r.name?.takeIf { it.isNotBlank() } ?: r.imei,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    r.imei,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                MetricRow("Distance", formatKm(r.distance_km), highlight = true)
+                MetricRow("Driving", "${formatDuration(r.driving_secs)} • ${r.trips} trips • ${r.stops} stops")
+                MetricRow("Alerts", "max ${r.max_speed_kmh} km/h • overspeed ${r.overspeed_count} • idle ${r.idle_count}")
             }
         }
     }
@@ -599,38 +622,52 @@ private fun CanPane(report: CanReport?) {
     }
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
-            Card(modifier = Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(1.dp)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Coverage %.1f%% (%d/%d points)".format(cov.coverage_pct, cov.can_points, cov.points), fontWeight = FontWeight.Bold)
-                    cov.eco_pct?.let { Text("ECO %.1f%% of CAN time".format(it)) }
-                    Text("RPM <1500 %.1f%% • 1500–2500 %.1f%% • 2500–3500 %.1f%% • >3500 %.1f%%".format(
+            ReportCard {
+                Text(
+                    "Coverage %.1f%% (%d/%d points)".format(cov.coverage_pct, cov.can_points, cov.points),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                cov.eco_pct?.let { MetricRow("ECO", "%.1f%% of CAN time".format(it), highlight = true) }
+                Text(
+                    "RPM <1500 %.1f%% • 1500–2500 %.1f%% • 2500–3500 %.1f%% • >3500 %.1f%%".format(
                         cov.bands.lt1500_pct, cov.bands.b1500_2500_pct, cov.bands.b2500_3500_pct, cov.bands.gt3500_pct
-                    ), style = MaterialTheme.typography.bodySmall)
-                    Text("Hard brakes ${cov.hard_brakes} • unbuckled ${formatKm(cov.unbuckled_km)} • door-ajar ${cov.door_ajar_alerts}",
-                        style = MaterialTheme.typography.bodySmall)
-                }
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                MetricRow(
+                    "Safety",
+                    "HB ${cov.hard_brakes} • unbuckled ${formatKm(cov.unbuckled_km)} • doors ${cov.door_ajar_alerts}"
+                )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
         }
         val trips = report.trips
         if (trips.isEmpty()) {
             item { Text("No CAN trips in range.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp)) }
         } else {
             items(trips) { t ->
-                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text("#${t.trip_no} ${formatDateTime(t.start_ms)} → ${formatDateTime(t.end_ms)}", fontWeight = FontWeight.SemiBold)
-                        val bits = buildList {
-                            t.est_fuel_l?.let { add("%.2f L".format(it)) }
-                            t.avg_rpm?.let { add("avg %.0f rpm".format(it)) }
-                            t.max_rpm?.let { add("max $it") }
-                            t.max_coolant_c?.let { add("$it °C") }
-                            t.max_rail_bar?.let { add("$it bar") }
-                            t.eco_pct?.let { add("ECO %.1f%%".format(it)) }
-                            add("HB ${t.hard_brakes}")
-                        }
-                        Text(bits.joinToString(" • "), style = MaterialTheme.typography.bodySmall)
+                ReportCard {
+                    Text(
+                        "#${t.trip_no} ${formatDateTime(t.start_ms)} → ${formatTime(t.end_ms)}",
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    val bits = buildList {
+                        t.est_fuel_l?.let { add("%.2f L".format(it)) }
+                        t.avg_rpm?.let { add("avg %.0f rpm".format(it)) }
+                        t.max_rpm?.let { add("max $it") }
+                        t.max_coolant_c?.let { add("$it °C") }
+                        t.max_rail_bar?.let { add("$it bar") }
+                        t.eco_pct?.let { add("ECO %.1f%%".format(it)) }
+                        add("HB ${t.hard_brakes}")
                     }
+                    Text(
+                        bits.joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -657,14 +694,16 @@ private fun GpsPane(positions: List<Position>, onExport: () -> Unit) {
         }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(positions.take(500)) { p ->
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                ReportCard {
                     Text(
                         "${formatDateTime(p.timestamp_ms)} • ${p.speed} km/h • ${fmtIgn(p)}",
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
                         "%.5f, %.5f • alt %d • sats %d".format(p.latitude, p.longitude, p.altitude, p.satellites),
-                        style = MaterialTheme.typography.labelSmall
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     // CAN/I-O columns (GPS Data tab parity with tracks CSV).
                     val canBits = buildList {

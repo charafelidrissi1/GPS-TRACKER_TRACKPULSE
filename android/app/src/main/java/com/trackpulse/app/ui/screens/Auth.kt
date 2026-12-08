@@ -105,6 +105,12 @@ fun SplashScreen(onNeedSetup: () -> Unit, onNeedLogin: () -> Unit, onReady: () -
         BrandHeader(branding.platform_name, "Fleet GPS tracking")
         Spacer(Modifier.height(28.dp))
         CircularProgressIndicator(strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
+        Spacer(Modifier.height(28.dp))
+        Text(
+            "v${com.trackpulse.app.BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
