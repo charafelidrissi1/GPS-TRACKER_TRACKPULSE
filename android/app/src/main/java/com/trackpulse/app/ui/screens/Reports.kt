@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -130,6 +131,9 @@ fun ReportsScreen(
         topBar = {
             TopAppBar(
                 title = { Text(tr("rep.title"), fontWeight = FontWeight.Bold) },
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
                 actions = {
                     IconButton(onClick = { vm.reload() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Reload")
@@ -190,14 +194,26 @@ fun ReportsScreen(
             }
             // Tabs (CAN included, web parity)
             androidx.compose.foundation.lazy.LazyRow(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(ReportTab.entries) { t ->
                     FilterChip(
                         selected = tab == t,
                         onClick = { vm.setTab(t) },
-                        label = { Text(tabLabel(t)) }
+                        label = { Text(tabLabel(t)) },
+                        leadingIcon = if (tab == t) {
+                            { Icon(Icons.Filled.DirectionsCar, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                        ),
+                        border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = tab == t,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                        )
                     )
                 }
             }
@@ -262,6 +278,7 @@ private fun DevicePicker(
             value = label, onValueChange = {},
             readOnly = true, label = { Text("Device") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
         )
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -285,8 +302,44 @@ private fun RangeField(
     OutlinedTextField(
         value = value, onValueChange = onChange,
         label = { Text(label) }, singleLine = true,
+        shape = MaterialTheme.shapes.medium,
         modifier = modifier
     )
+}
+
+/** Unified bordered report card (theme-aware in Light/Dark/Ocean). */
+@Composable
+private fun ReportCard(content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(1.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        )
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun MetricRow(label: String, value: String, highlight: Boolean = false) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        )
+    }
 }
 
 @Composable
@@ -309,32 +362,58 @@ private fun SummaryPane(s: FleetSummary?) {
     } else if (s.fuel_used_l != null) {
         "%.2f L (%s)".format(s.fuel_used_l, tr("rep.fuel_level"))
     } else "—"
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
-            Card(modifier = Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(1.dp)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(s.imei, fontWeight = FontWeight.Bold)
-                    Text("Points: ${s.points} • Trips: ${s.trips_count} • Stops: ${s.stops_count}")
-                    Text("Distance: ${formatKm(s.distance_km)}")
-                    s.odometer_km?.let { Text("Odometer: ${formatKm(it)}") }
-                    Text("Driving: ${formatDuration(s.driving_secs)} • Stopped: ${formatDuration(s.stopped_secs)}")
-                    Text("Max: ${s.max_speed_kmh} km/h • Avg moving: %.1f km/h".format(s.avg_moving_speed_kmh))
-                    Text("Overspeed (>${s.overspeed_threshold_kmh}): ${s.overspeed_count} • Segments: ${s.speeding_segments}")
-                    Text("Idle: ${s.idle_count} ($idleHint)")
-                    Text("${tr("rep.fuel_maf")}: $fuelLine")
-                    s.max_rpm?.let { Text("RPM max $it • avg ${s.avg_rpm?.let { "%.0f".format(it) } ?: "—"} • points ${s.rpm_points}") }
-                        ?: Text("RPM: — (no CAN)")
-                    if (s.max_coolant_c != null || s.max_rail_bar != null) {
-                        Text("Engine: ${s.max_coolant_c?.let { "$it °C" } ?: "—"} • ${s.max_rail_bar?.let { "$it bar" } ?: "—"}")
+            ReportCard {
+                Text(s.imei, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "${s.points} pts • ${s.trips_count} trips • ${s.stops_count} stops",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                androidx.compose.material3.HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                )
+                MetricRow("Distance", formatKm(s.distance_km), highlight = true)
+                s.odometer_km?.let { MetricRow("Odometer", formatKm(it)) }
+                MetricRow("Driving", formatDuration(s.driving_secs))
+                MetricRow("Stopped", formatDuration(s.stopped_secs))
+                MetricRow("Max / Avg", "${s.max_speed_kmh} km/h / %.1f km/h".format(s.avg_moving_speed_kmh))
+                MetricRow("Overspeed (>${s.overspeed_threshold_kmh})", "${s.overspeed_count} • ${s.speeding_segments} segs")
+                MetricRow("Idle", "${s.idle_count} ($idleHint)")
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            tr("rep.fuel_maf"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            fuelLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     }
-                    if (s.batt_min_mv != null && s.batt_max_mv != null) {
-                        // Battery clamp (7–16.5V) applied server-side; show V.
-                        Text("Battery: %.1f V → %.1f V".format(s.batt_min_mv / 1000.0, s.batt_max_mv / 1000.0))
-                    }
-                    s.peak_map_kpa?.let { Text("Boost peak: $it kPa") }
                 }
+                s.max_rpm?.let { MetricRow("RPM", "max $it • avg ${s.avg_rpm?.let { "%.0f".format(it) } ?: "—"} • ${s.rpm_points} pts") }
+                    ?: MetricRow("RPM", "— (no CAN)")
+                if (s.max_coolant_c != null || s.max_rail_bar != null) {
+                    MetricRow("Engine", "${s.max_coolant_c?.let { "$it °C" } ?: "—"} • ${s.max_rail_bar?.let { "$it bar" } ?: "—"}")
+                }
+                if (s.batt_min_mv != null && s.batt_max_mv != null) {
+                    // Battery clamp (7–16.5V) applied server-side; show V.
+                    MetricRow("Battery", "%.1f V → %.1f V".format(s.batt_min_mv / 1000.0, s.batt_max_mv / 1000.0))
+                }
+                s.peak_map_kpa?.let { MetricRow("Boost peak", "$it kPa") }
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }

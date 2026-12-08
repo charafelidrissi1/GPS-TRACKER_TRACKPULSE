@@ -303,12 +303,12 @@ fun TracksScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFE5E7EB),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             formatTime(last.timestamp_ms),
-                            color = Color(0xFF374151),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
@@ -333,11 +333,11 @@ fun TracksScreen(
                     elevation = CardDefaults.cardElevation(1.dp)
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(shape = RoundedCornerShape(8.dp), color = SoftBluePill) {
+                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                             Text(
                                 "%.2f km".format(trackDistanceKm(points)),
                                 fontWeight = FontWeight.Bold,
-                                color = FleetBlue,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
@@ -345,7 +345,7 @@ fun TracksScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth().height(8.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFFE5E7EB))
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                         ) {
                             if (total > 0) {
                                 Box(Modifier.weight(splits.runningSecs.toFloat()).fillMaxHeight().background(FleetGreen))

@@ -221,7 +221,7 @@ fun SpeedGauge(
     modifier: Modifier = Modifier
 ) {
     val ring = speedGaugeColor(state)
-    val track = Color(0xFFE5E7EB)
+    val track = MaterialTheme.colorScheme.outlineVariant
     val progress = (speedKmh.coerceAtLeast(0).toFloat() / 120f).coerceIn(0f, 1f)
     Box(
         modifier = modifier.size(54.dp),
@@ -251,13 +251,13 @@ fun SpeedGauge(
                 "$speedKmh",
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
-                color = Color(0xFF111827),
+                color = MaterialTheme.colorScheme.onSurface,
                 lineHeight = 15.sp
             )
             Text(
                 "km/h",
                 fontSize = 8.sp,
-                color = Color(0xFF6B7280),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 8.sp
             )
         }

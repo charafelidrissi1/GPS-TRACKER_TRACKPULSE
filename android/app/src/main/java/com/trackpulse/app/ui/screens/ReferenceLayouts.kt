@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -93,21 +94,22 @@ private fun StatusSquareTile(
     onClick: () -> Unit
 ) {
     Surface(
-        modifier = modifier.height(74.dp).clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.height(78.dp).clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
         color = bg,
         border = if (selected) BorderStroke(2.5.dp, Color.White) else null,
-        shadowElevation = if (selected) 4.dp else 1.dp
+        shadowElevation = if (selected) 6.dp else 2.dp,
+        tonalElevation = if (selected) 2.dp else 0.dp
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(8.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 label,
-                color = Color.White.copy(alpha = 0.9f),
+                color = Color.White.copy(alpha = 0.92f),
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false
             )
@@ -115,15 +117,15 @@ private fun StatusSquareTile(
                 Text(
                     count.toString(),
                     color = Color.White,
-                    fontSize = 22.sp,
+                    fontSize = 23.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
                 Box(
-                    modifier = Modifier.size(24.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier.size(26.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                 }
             }
         }
@@ -150,8 +152,9 @@ fun ReferenceVehicleCard(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        shadowElevation = 2.dp
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -166,7 +169,7 @@ fun ReferenceVehicleCard(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(speedKmh.toString(), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 16.sp)
-                        Text("km/h", color = Color.LightGray, fontSize = 9.sp, lineHeight = 10.sp)
+                        Text("km/h", color = Color(0xFFD1D5DB), fontSize = 9.sp, lineHeight = 10.sp)
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -176,13 +179,16 @@ fun ReferenceVehicleCard(
                             name,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
-                            color = Color(0xFF111827),
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Surface(shape = RoundedCornerShape(8.dp), color = SoftBluePill) {
-                            Text(durationText, color = Color(0xFF1E3A8A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(durationText, color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(statusLabel, color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -190,7 +196,7 @@ fun ReferenceVehicleCard(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         addressText,
-                        color = Color(0xFF4B5563),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -198,7 +204,7 @@ fun ReferenceVehicleCard(
                     )
                 }
             }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFF3F4F6))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             // Bottom 6-Icon Telemetry Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -211,12 +217,12 @@ fun ReferenceVehicleCard(
                 Icon(Icons.Filled.AcUnit, null, tint = if (acOrCoolantOk) FleetBlue else FleetSlate, modifier = Modifier.size(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.BatteryChargingFull, null, tint = FleetGreen, modifier = Modifier.size(16.dp))
-                    Text(batteryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF374151))
+                    Text(batteryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Warning, null, tint = if (obdWarning) FleetRed else FleetGreen, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text(if (obdWarning) "Critical" else "OK", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (obdWarning) FleetRed else Color(0xFF374151))
+                    Text(if (obdWarning) "Critical" else "OK", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (obdWarning) FleetRed else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -236,8 +242,9 @@ fun DailyStateBarChartCard(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        shadowElevation = 2.dp
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -247,9 +254,9 @@ fun DailyStateBarChartCard(
                 Icon(Icons.Filled.DirectionsCar, null, tint = FleetBlue, modifier = Modifier.size(28.dp))
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(totalKm, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827))
+                    Text(totalKm, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.width(3.dp))
-                    Text("km", fontSize = 12.sp, color = FleetSlate, modifier = Modifier.padding(bottom = 3.dp))
+                    Text("km", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 3.dp))
                 }
             }
             Row(
@@ -269,7 +276,7 @@ fun DailyStateBarChartCard(
 @Composable
 private fun StateBarCol(topTime: String, label: String, fraction: Float, barColor: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(topTime, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827))
+        Text(topTime, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(4.dp))
         Box(
             modifier = Modifier
@@ -279,7 +286,7 @@ private fun StateBarCol(topTime: String, label: String, fraction: Float, barColo
                 .background(barColor)
         )
         Spacer(Modifier.height(4.dp))
-        Text(label, fontSize = 11.sp, color = Color(0xFF374151))
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -300,19 +307,20 @@ fun ReferenceTravelSummaryCard(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        shadowElevation = 2.dp
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = SoftBluePill,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         vehicleName,
-                        color = FleetBlue,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         maxLines = 1,
@@ -321,7 +329,7 @@ fun ReferenceTravelSummaryCard(
                     )
                 }
                 Spacer(Modifier.width(10.dp))
-                Text("$totalKm km >", color = FleetBlue, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("$totalKm km >", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
             Spacer(Modifier.height(12.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -330,24 +338,24 @@ fun ReferenceTravelSummaryCard(
                 MiniProgressCol("Idle", idleText, idleFrac, FleetAmber, Modifier.weight(1f))
                 MiniProgressCol("Inactive", inactiveText, inactiveFrac, FleetBlue, Modifier.weight(1f))
             }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = Color(0xFFF3F4F6))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Speed, null, tint = FleetSlate, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Speed, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Avg. $avgSpeed km/h", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1F2937))
+                    Text("Avg. $avgSpeed km/h", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Speed, null, tint = FleetSlate, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Speed, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Max. $maxSpeed km/h", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1F2937))
+                    Text("Max. $maxSpeed km/h", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFF3F4F6))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Person, null, tint = FleetSlate, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.Person, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(driverName, fontSize = 12.sp, color = Color(0xFF374151))
+                Text(driverName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -356,13 +364,13 @@ fun ReferenceTravelSummaryCard(
 @Composable
 private fun MiniProgressCol(label: String, value: String, frac: Float, color: Color, modifier: Modifier) {
     Column(modifier = modifier) {
-        Text(label, fontSize = 11.sp, color = FleetSlate)
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
-        Box(modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color(0xFFE5E7EB))) {
+        Box(modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))) {
             Box(modifier = Modifier.fillMaxWidth(frac.coerceIn(0.05f, 1f)).fillMaxHeight().clip(CircleShape).background(color))
         }
         Spacer(Modifier.height(4.dp))
-        Text(value, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827))
+        Text(value, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -381,8 +389,9 @@ fun ReferenceTimelineTripCard(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).clickable(onClick = onJumpMap),
         shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        shadowElevation = 2.dp
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -390,27 +399,27 @@ fun ReferenceTimelineTripCard(
                     Icon(Icons.Filled.LocalShipping, null, tint = Color.White, modifier = Modifier.size(16.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(timeRange, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(timeRange, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 Text(durationText, color = FleetAmber, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.width(8.dp))
                 IconButton(onClick = onJumpMap, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Filled.PlayCircleFilled, null, tint = FleetBlue)
+                    Icon(Icons.Filled.PlayCircleFilled, null, tint = MaterialTheme.colorScheme.primary)
                 }
             }
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 4.dp, end = 10.dp)) {
-                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(FleetSlate))
-                    Box(modifier = Modifier.width(1.5.dp).height(26.dp).background(Color(0xFFD1D5DB)))
-                    Box(modifier = Modifier.size(10.dp).border(2.dp, FleetSlate, CircleShape))
+                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant))
+                    Box(modifier = Modifier.width(1.5.dp).height(26.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                    Box(modifier = Modifier.size(10.dp).border(2.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(startAddress, fontSize = 12.sp, color = Color(0xFF4B5563), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(startAddress, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(10.dp))
-                    Text(endAddress, fontSize = 12.sp, color = Color(0xFF4B5563), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(endAddress, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFF3F4F6))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("$avgSpeed km/h", color = FleetBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Text("$maxSpeed km/h", color = Color(0xFF6D28D9), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -430,8 +439,9 @@ fun ReferenceTimelineStopCard(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).clickable(onClick = onJumpMap),
         shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        shadowElevation = 2.dp
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -439,7 +449,7 @@ fun ReferenceTimelineStopCard(
                     Icon(Icons.Filled.PanTool, null, tint = Color.White, modifier = Modifier.size(15.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(timeRange, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(timeRange, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 Text(durationText, color = FleetRed, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.width(8.dp))
                 IconButton(onClick = onJumpMap, modifier = Modifier.size(28.dp)) {
@@ -448,9 +458,9 @@ fun ReferenceTimelineStopCard(
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(FleetSlate))
+                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant))
                 Spacer(Modifier.width(10.dp))
-                Text(address, fontSize = 12.sp, color = Color(0xFF4B5563), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(address, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

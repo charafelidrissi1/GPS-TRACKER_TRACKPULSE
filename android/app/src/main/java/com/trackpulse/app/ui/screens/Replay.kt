@@ -1,6 +1,5 @@
 package com.trackpulse.app.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +22,6 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
@@ -572,7 +570,6 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
     // v1.1.1: top filter card defaults to a compact collapsed pill so the map dominates.
     var topExpanded by remember { mutableStateOf(false) }
     var sheetCollapsed by remember { mutableStateOf(false) }
-    var chartVisible by remember { mutableStateOf(false) }
     var fitSignal by remember { mutableStateOf(0) }
     // No solid header bar — the map extends edge-to-edge under the status bar.
     Box(Modifier.fillMaxSize()) {
@@ -758,12 +755,12 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                             }
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFE5E7EB),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(
                                     points.lastOrNull()?.let { formatReplayPill(it.timestamp_ms) } ?: "—",
-                                    color = Color(0xFF374151),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -865,14 +862,6 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                                 maxLines = 1,
                                 softWrap = false
                             )
-                            IconButton(onClick = { chartVisible = !chartVisible }, modifier = Modifier.size(32.dp)) {
-                                Icon(
-                                    Icons.Filled.ShowChart,
-                                    contentDescription = "Chart",
-                                    tint = if (chartVisible) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                             IconButton(
                                 onClick = { sheetCollapsed = !sheetCollapsed },
                                 modifier = Modifier.size(32.dp)
@@ -883,15 +872,8 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
                                 )
                             }
                         }
-                        AnimatedVisibility(visible = chartVisible && !sheetCollapsed) {
-                            SpeedTelemetryChart(
-                                points = points,
-                                index = index,
-                                chartHeight = 140.dp,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
                         if (!sheetCollapsed) {
+                            current?.let { CanReadout(pos = it) }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.Center,
@@ -926,6 +908,51 @@ fun ReplayScreen(vm: ReplayViewModel = viewModel(factory = ReplayVmFactory)) {
             }
         }
     }
+
+/** Live CAN / engine readout for the current playback point. */
+@Composable
+private fun CanReadout(pos: Position) {
+    @Composable
+    fun Cell(label: String, value: String, modifier: Modifier = Modifier) {
+        Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Cell("RPM", pos.rpm?.let { "$it" } ?: "–", Modifier.weight(1f))
+            Cell("Coolant", pos.coolant_c?.let { "$it°C" } ?: "–", Modifier.weight(1f))
+            Cell("Throttle", pos.tps_pct?.let { "%.0f%%".format(it) } ?: "–", Modifier.weight(1f))
+            Cell("CAN spd", pos.spd_can?.let { "%.0f".format(it) } ?: "–", Modifier.weight(1f))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Cell("ODO CAN", pos.odo_can_km?.let { "%.1f".format(it) } ?: "–", Modifier.weight(1f))
+            Cell(
+                "Brakes",
+                "HB ${if (pos.handbrake == 1L) "ON" else "off"}/FB ${if (pos.footbrake == 1L) "ON" else "off"}",
+                Modifier.weight(1f)
+            )
+            Cell("Batt", pos.vehicle_battery_mv?.let { "%.1fV".format(it / 1000.0) } ?: "–", Modifier.weight(1f))
+            Cell("Fuel", pos.fuel_level?.let { "%.1f".format(it) } ?: "–", Modifier.weight(1f))
+        }
+    }
+}
 
 // Cache colored dot descriptors (one per color, avoids bitmap churn).
 private val dotDescriptorCache = mutableMapOf<String, BitmapDescriptor>()

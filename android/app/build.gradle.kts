@@ -12,9 +12,9 @@ android {
         applicationId = "com.trackpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        // v1.1.3 replay real-time 1x + opaque route.
-        versionName = "1.1.3"
+        versionCode = 26
+        // v1.1.4 replay CAN readout replaces chart.
+        versionName = "1.1.4"
 
         // Google Maps API key: -PMAPS_API_KEY=... > $MAPS_API_KEY env > gradle.properties.
         // Empty is allowed (app builds + runs; the map shows a setup hint).

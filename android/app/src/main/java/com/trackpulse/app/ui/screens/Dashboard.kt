@@ -364,16 +364,27 @@ fun DashboardScreen(
             if (!inMapModeTop) {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(branding.platform_name, fontWeight = FontWeight.Bold)
-                        Text(
-                            "${stats.devices_online}/${stats.devices_total} ${tr("live.devices")}" +
-                                (if (wsConnected) " • live" else " • reconnecting…"),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        com.trackpulse.app.ui.OnlineDot(
+                            online = wsConnected,
+                            modifier = Modifier.padding(end = 10.dp)
                         )
+                        Column {
+                            Text(branding.platform_name, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${stats.devices_online}/${stats.devices_total} ${tr("live.devices")}" +
+                                    (if (wsConnected) " • live" else if (wsReconnecting) " • reconnecting…" else " • connecting…"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (wsConnected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (wsConnected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
                     }
                 },
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
                 actions = {
                     IconButton(onClick = { vm.refresh(session.store) }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
@@ -502,16 +513,16 @@ fun DashboardScreen(
                 )
             }
 
-            // Search bar + filter button directly below status cards.
+            // Search bar + online-only toggle directly below status cards.
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { vm.setQuery(it) },
-                    label = { Text(tr("live.search")) },
+                    placeholder = { Text(tr("live.search")) },
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
@@ -521,26 +532,22 @@ fun DashboardScreen(
                             }
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.weight(1f)
                 )
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = if (onlineOnly) {
-                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                    } else {
-                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    },
-                    elevation = CardDefaults.cardElevation(1.dp)
+                androidx.compose.material3.FilledTonalIconButton(
+                    onClick = { vm.toggleOnlineOnly() },
+                    colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = if (onlineOnly) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
                 ) {
-                    IconButton(onClick = { vm.toggleOnlineOnly() }) {
-                        Icon(
-                            Icons.Filled.FilterList,
-                            contentDescription = tr("live.online"),
-                            tint = if (onlineOnly) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Icon(
+                        Icons.Filled.FilterList,
+                        contentDescription = tr("live.online"),
+                        tint = if (onlineOnly) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             } // !inMapMode: fleet header (tiles + search)
@@ -998,11 +1005,13 @@ fun DashboardScreen(
             // Floating "Map View" pill at the bottom of fleet mode.
             Button(
                 onClick = { showMapView = true },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(52.dp),
+                shape = MaterialTheme.shapes.medium,
+                elevation = androidx.compose.material3.ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
             ) {
                 Icon(Icons.Filled.Map, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Map View")
+                Text("Map View", style = MaterialTheme.typography.titleSmall)
             }
             } // else: fleet overview mode
         }
@@ -1096,8 +1105,11 @@ private fun MapBottomCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        shadowElevation = 6.dp
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 6.dp,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        )
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
